@@ -153,7 +153,7 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown]
+        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|helpers]
         /// [WxH] [page] [arg]: the window at that client size in 96-DPI pixels (default 1140x800; narrower than 940
         /// shrinks the side bar to icons, and a narrow overview stacks in one column), showing page:
         /// overview (default), ipsuper|ippure|netcoffee (loads the real site; arg = milliseconds to wait,
@@ -240,6 +240,13 @@ namespace ClashGuard
                 // v2rayN and its core still run after setup (it starts at login): the network comes and goes.
                 case "others": l.OtherClients = new System.Collections.Generic.List<string> { "v2rayN", "xray" }; break;
                 case "othersdown": l.OtherClients = new System.Collections.Generic.List<string> { "v2rayN", "xray" }; x.Overseas = new ExitInfo { Ok = false, Error = "超时" }; streak = 2; break;
+                // Clash Verge was quit (or did not start at login) while protection is on: nothing gets online.
+                // After an update: the watchdog in the guard dir is still the old version's.
+                case "helpers": l.HelpersOutdated = true; break;
+                case "vergeclosed":
+                    l.ClientRunning = false; l.TunUp = false;
+                    x.Domestic = new ExitInfo { Ok = false, Error = "超时" }; x.Overseas = new ExitInfo { Ok = false, Error = "超时" }; streak = 2;
+                    break;
             }
             Verdict v = Probe.Evaluate(l, x, streak);
             var run = new LastRun { LogPath = "run-acceptance.log", Time = DateTime.Now.AddMinutes(-42), Finished = true, Tests = new System.Collections.Generic.List<TestResult>() };
@@ -348,7 +355,7 @@ namespace ClashGuard
             return Shot(RunnerForm.Preview(state), png);
         }
 
-        /// <summary>ClashGuard.exe --preview-dialog &lt;png&gt; [off|close|info|error]: the themed message box with sample text.</summary>
+        /// <summary>ClashGuard.exe --preview-dialog &lt;png&gt; [off|close|quit|info|error]: the themed message box with sample text.</summary>
         public static int Dialog(string png, string kind)
         {
             DialogForm f;
@@ -362,6 +369,10 @@ namespace ClashGuard
                     var r = new Release { Tag = "v0.4.2", Notes = "## 新功能\n- **一键更新**：有新版本时在左边和托盘菜单提示\n- 部署向导卡住时可以直接导出诊断包\n- 深色界面，概览改成线路图\n\n## 修复\n- 直连（只走跳板）部署时不再要求住宅" };
                     f = new DialogForm("当前版本为 0.4.1。本次更新内容：\n" + Updater.Summary(r) + "\n\n将从 GitHub 下载新版本，校验后替换程序文件夹中的文件，并自动重新启动 ClashGuard，约需半分钟。期间断网保护持续有效，节点和设置均会保留。",
                         "ClashGuard · 更新到 v0.4.2？", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, "下载并更新", "稍后再说");
+                    break;
+                case "quit":
+                    f = new DialogForm(TrayApp.QuitText, TrayApp.QuitCaption, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2, TrayApp.QuitOffLabel, TrayApp.QuitKeepLabel);
                     break;
                 case "info":
                     f = new DialogForm("已在桌面创建「ClashGuard 恢复网络」。\n无法上网且托盘程序无法打开时，双击它并在管理员确认中选择「是」。", "ClashGuard",

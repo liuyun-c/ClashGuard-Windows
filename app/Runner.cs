@@ -146,6 +146,23 @@ namespace ClashGuard
             };
         }
 
+        /// <summary>
+        /// 更新自愈任务: copies this version's helper scripts (the watchdog, wfp.cs, off.ps1...) into
+        /// the admin-only guard dir and runs the watchdog once (scripts\pause.ps1 -Helpers). An update
+        /// of the app does not touch them, so the tasks run the old code until this or 开启保护.
+        /// </summary>
+        public static ScriptAction UpdateHelpers()
+        {
+            return new ScriptAction
+            {
+                Key = "helpers", Title = L.T("更新自愈任务", "Update the watchdog"), Script = RepoScript("pause.ps1"),
+                Args = "-Helpers", Elevated = true, MustNotInterrupt = true,
+                Running = L.T("正在把自愈任务和应急脚本更新到这一版，并检查一次过滤规则…", "Bringing the watchdog and the emergency scripts up to this version, then checking the filters once…"),
+                Success = L.T("自愈任务已更新到这一版，断网保护照常生效。", "The watchdog is up to date, and protection is on as before."),
+                Failure = L.T("更新未完成，请查看日志中的 FAIL 行。断网保护不受影响，自愈任务继续用旧版本运行。", "The update did not finish; see the FAIL lines in the log. Protection is not affected, and the watchdog keeps running the old version."),
+            };
+        }
+
         /// <summary>立即恢复: ends a pause now (scripts\pause.ps1 -Resume).</summary>
         public static ScriptAction Resume()
         {

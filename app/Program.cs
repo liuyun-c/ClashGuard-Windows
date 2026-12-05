@@ -198,7 +198,9 @@ namespace ClashGuard
 
                 string marker = Path.Combine(Paths.DataDir, "first-run.done");
                 bool firstRun = !File.Exists(marker);
-                App.Log("start " + App.Version + " scripts=" + (Paths.ScriptsDir ?? "none") + " firstRun=" + firstRun);
+                // (uptime: a start within a few minutes of boot was the login autostart)
+                App.Log("start " + App.Version + " scripts=" + (Paths.ScriptsDir ?? "none") + " firstRun=" + firstRun +
+                        " uptime=" + (int)Diagnostics.Uptime.TotalMinutes + "m verge=" + (System.Diagnostics.Process.GetProcessesByName("clash-verge").Length > 0 ? "running" : "closed"));
                 try { if (firstRun) File.WriteAllText(marker, DateTime.Now.ToString("o")); } catch { }
 
                 Application.Run(new TrayApp(show, firstRun));

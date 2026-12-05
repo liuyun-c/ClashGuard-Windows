@@ -8,12 +8,15 @@
                          time, then puts them back (within a minute of it), whether or not the tray
                          is running, also after a restart.
   pause.ps1 -Resume      Ends the pause now: removes pause-until.txt and runs the watchdog once.
+  pause.ps1 -Helpers     更新自愈任务: brings the helper scripts in the guard dir up to this version
+                         (an app update does not touch them) and runs the watchdog once.
 
   Only an administrator can write the guard dir, so no other program can start or stretch a pause.
 #>
 param(
     [int]$Minutes = 0,
-    [switch]$Resume
+    [switch]$Resume,
+    [switch]$Helpers
 )
 $ErrorActionPreference = 'Stop'
 $guard = 'C:\Program Files\ClashGuard'
@@ -31,20 +34,37 @@ function Fail($m) {
 
 if (-not (Test-Path -LiteralPath (Join-Path $guard 'off.ps1'))) { Fail 'ClashGuard is not deployed on this machine' }
 if (Test-Path -LiteralPath (Join-Path $guard 'off.flag')) { Fail 'protection is turned off (off.flag): there is nothing to pause or resume' }
-if (-not $Resume -and ($Minutes -lt 1 -or $Minutes -gt 1440)) { Fail ('minutes must be 1-1440, not ' + $Minutes) }
+if (-not $Resume -and -not $Helpers -and ($Minutes -lt 1 -or $Minutes -gt 1440)) { Fail ('minutes must be 1-1440, not ' + $Minutes) }
 
 # The watchdog in the guard dir must know about pauses (an install before 0.7 has one that does
-# not, and it would put the filters straight back): bring it and its wfp.cs up to this version.
-foreach ($pair in @(@('killswitch_watchdog.ps1', 'watchdog.ps1'), @('wfp.cs', 'wfp.cs'))) {
+# not, and it would put the filters straight back): bring it and its wfp.cs up to this version, and
+# the other helpers deploy copies there (the app's 更新自愈任务 compares the same five files).
+$pairs = @(@('killswitch_watchdog.ps1', 'watchdog.ps1'), @('wfp.cs', 'wfp.cs'), @('killswitch_off.ps1', 'off.ps1'),
+           @('acceptance.ps1', 'acceptance.ps1'), @('restore.ps1', 'restore.ps1'))
+foreach ($pair in $pairs) {
     $from = Join-Path $PSScriptRoot $pair[0]
     $to = Join-Path $guard $pair[1]
-    if (-not (Test-Path -LiteralPath $from)) { Fail ('missing next to this script: ' + $pair[0]) }
+    if (-not (Test-Path -LiteralPath $from)) {
+        if ($pair[0] -eq 'restore.ps1') { continue } # (deploy copies it only when it is there too)
+        Fail ('missing next to this script: ' + $pair[0])
+    }
     if (-not (Test-Path -LiteralPath $to) -or (Get-FileHash -LiteralPath $from).Hash -ne (Get-FileHash -LiteralPath $to).Hash) {
         Copy-Item -LiteralPath $from -Destination $to -Force
         Log ('updated ' + $to)
     }
 }
 try { if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $guard 'wfp.cs') } } catch { Fail ('cannot compile wfp.cs: ' + $_) }
+
+if ($Helpers) {
+    Log 'helpers start'
+    # One watchdog run with the new copies: it checks (and if need be rewrites) the filters.
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $guard 'watchdog.ps1')
+    $s = [ClashGuardWfp.Guard]::Read()
+    Log ('WFP filters: ' + $s)
+    if (-not $s.On -and -not (Test-Path -LiteralPath $pauseFile)) { Fail 'the filters are not in place after the watchdog run; it tries again every minute (see watchdog.log)' }
+    Log 'helpers OK: the helper scripts are up to date'
+    exit 0
+}
 
 if ($Resume) {
     Log 'resume start'

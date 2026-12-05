@@ -2,7 +2,8 @@
   ClashGuard watchdog: runs as SYSTEM at startup, every minute (task ClashGuard) and every
   5 minutes (task ClashGuardRepair). Puts the WFP filters back in one transaction when any is
   missing, disabled or different from what this machine needs (a new Clash core path, a TUN
-  address that changed, the programs in direct-apps.txt), and re-registers its own tasks.
+  address that changed, the programs in direct-apps.txt), starts Clash Verge's service when
+  it stays stopped, and re-registers its own tasks.
 #>
 param(
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge'
@@ -74,6 +75,20 @@ function Stop-IfPaused {
     Log ('pause over' + $(if ($until) { ' (it was until ' + $until.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss') + ')' } else { ' (pause-until.txt unreadable)' }))
     $script:pauseOver = $true
 }
+# Clash Verge's service runs the core that holds the TUN. Stopped (it failed at boot, or crashed),
+# nothing gets online even with Clash Verge open, so it is started again once it has been stopped
+# for 90 s. Not when it is disabled, or manual with Clash Verge closed (Clash Verge starts it then),
+# nor while a Clash Verge setup or the service's (un)installer runs, nor while the disruptive
+# acceptance has it stopped. Returns clear (not stopped, or not ours to start: forget when it
+# stopped), note (first seen stopped), wait, setup, test or start.
+function Get-ServiceStep([string]$Status, [string]$StartType, [bool]$VergeUp, $Since, [datetime]$Now, [string[]]$Setup, [bool]$Testing) {
+    if ($Status -ne 'Stopped' -or $StartType -eq 'Disabled' -or ($StartType -ne 'Automatic' -and -not $VergeUp)) { return 'clear' }
+    if (-not $Since -or $Since -gt $Now) { return 'note' }
+    if (($Now - $Since).TotalSeconds -lt 90) { return 'wait' }
+    if ($Setup.Count -gt 0) { return 'setup' }
+    if ($Testing) { return 'test' }
+    return 'start'
+}
 
 try {
     Stop-IfOff
@@ -112,7 +127,45 @@ try {
     }
     Stop-IfOff
 
-    # 2. Self-heal both watchdog tasks.
+    # 2. Clash Verge's service (see Get-ServiceStep).
+    $svcSince = Join-Path $guard 'service-stopped.txt'
+    $svc = Get-Service -Name 'clash_verge_service' -ErrorAction SilentlyContinue
+    $status = if ($svc) { [string]$svc.Status } else { '' }
+    $startType = if ($svc) { [string]$svc.StartType } else { '' }
+    $vergeUp = [bool](Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue)
+    $since = $null
+    $setup = @()
+    $testing = $false
+    if ($status -eq 'Stopped') {
+        try {
+            $since = [datetime]::Parse(([System.IO.File]::ReadAllText($svcSince)).Trim(), [Globalization.CultureInfo]::InvariantCulture,
+                [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+        } catch { $since = $null }
+        $setup = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '(?i)verge.*(setup|install)|clash-verge-service-(un)?install' } |
+            ForEach-Object { $_.ProcessName } | Select-Object -Unique)
+        $test = Join-Path $guard 'service-test.txt'
+        $testing = (Test-Path -LiteralPath $test) -and (((Get-Date) - (Get-Item -LiteralPath $test).LastWriteTime).TotalMinutes -lt 10)
+    }
+    $now = [datetime]::UtcNow
+    $step = Get-ServiceStep $status $startType $vergeUp $since $now ([string[]]$setup) $testing
+    if ($step -eq 'clear') {
+        if (Test-Path -LiteralPath $svcSince) { Remove-Item -LiteralPath $svcSince -Force -ErrorAction SilentlyContinue }
+    } elseif ($step -eq 'note') {
+        [System.IO.File]::WriteAllText($svcSince, $now.ToString('o'))
+        Log ('Clash Verge service is stopped (start type ' + $startType + ', Clash Verge ' + $(if ($vergeUp) { 'open' } else { 'closed' }) + '); starting it if it stays stopped')
+    } elseif ($step -eq 'setup') {
+        Log ('Clash Verge service is stopped; left alone while ' + ($setup -join ',') + ' runs')
+    } elseif ($step -eq 'test') {
+        Log 'Clash Verge service is stopped by the disruptive acceptance; left alone'
+    } elseif ($step -eq 'start') {
+        try {
+            Start-Service -Name 'clash_verge_service' -ErrorAction Stop
+            Remove-Item -LiteralPath $svcSince -Force -ErrorAction SilentlyContinue
+            Log ('Clash Verge service was stopped since ' + $since.ToLocalTime().ToString('HH:mm:ss') + '; started it')
+        } catch { Log ('Clash Verge service is stopped; could not start it: ' + $_.Exception.Message) }
+    }
+
+    # 3. Self-heal both watchdog tasks.
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\watchdog.ps1"'
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest

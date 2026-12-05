@@ -185,6 +185,10 @@ Click the icon to open the main window; the side bar switches pages:
 
 Closing the main window leaves ClashGuard running in the tray; right-click the icon and choose Quit ClashGuard to quit. The tray app runs with normal rights and asks for UAC only for actions that need it. The kill switch is kept in place by scheduled tasks and stays active even when the tray app is not running.
 
+Protection only lets traffic out through Clash Verge, so quitting Clash Verge while it is on cuts the network (and so does a restart). To go online without the proxy, turn protection off first, then quit Clash Verge. Quitting ClashGuard while protection is on asks whether to Turn off and quit or Keep it on and quit. When Clash Verge is not running, the overview says so and offers Open Clash Verge.
+
+The watchdog and emergency scripts are copied to `C:\Program Files\ClashGuard\`, and updating ClashGuard does not replace them; when the overview finds them older than this version it offers Update the watchdog (administrator approval; protection stays on). The watchdog checks every minute and starts Clash Verge's service again when it has been stopped for more than 90 seconds.
+
 ## Checks and privacy
 
 | Check | Source | How often |

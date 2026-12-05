@@ -95,7 +95,7 @@ namespace ClashGuard
             sub.DropDownItems.Add(Item(L.T("关于 ClashGuard ", "About ClashGuard ") + App.Version, Theme.GlyphInfo, () => Shell.Open(Paths.RepoUrl)));
             _menu.Items.Add(sub);
             _menu.Items.Add(Item(L.T("无法上网怎么办？", "Cannot get online?"), Theme.GlyphHelp, () => ShowOfflineHelp(null)));
-            _menu.Items.Add(Item(L.T("退出 ClashGuard", "Quit ClashGuard"), Theme.GlyphCancel, ExitThread));
+            _menu.Items.Add(Item(L.T("退出 ClashGuard", "Quit ClashGuard"), Theme.GlyphCancel, () => Quit(null)));
             foreach (ToolStripItem it in _menu.Items) MenuRenderer.Item(it);
             _menu.Opening += (s, e) => UpdateMenu();
 
@@ -804,6 +804,12 @@ namespace ClashGuard
             RunAction(ScriptAction.Resume(), owner);
         }
 
+        /// <summary>更新自愈任务: this version's helper scripts into the guard dir (UAC), protection stays on.</summary>
+        public void UpdateHelpers(IWin32Window owner)
+        {
+            RunAction(ScriptAction.UpdateHelpers(), owner);
+        }
+
         /// <summary>
         /// Asks before turning protection off: once UAC is accepted the script cannot be
         /// stopped midway (it is rewriting the firewall). "No" is the default button.
@@ -1007,7 +1013,47 @@ namespace ClashGuard
             }
         }
 
-        public void Quit() { ExitThread(); }
+        public static string QuitCaption { get { return L.T("ClashGuard · 退出 ClashGuard？", "ClashGuard · Quit ClashGuard?"); } }
+        public static string QuitOffLabel { get { return L.T("关闭保护并退出", "Turn off and quit"); } }
+        public static string QuitKeepLabel { get { return L.T("保持保护并退出", "Keep it on and quit"); } }
+        public static string QuitText
+        {
+            get
+            {
+                return L.T("退出后断网保护仍然有效，重启电脑也不会解除：\n\n", "Protection stays on after you quit, even across a restart:\n\n") +
+                       L.T("• Clash Verge 开着：照常上网，海外流量走代理。\n", "• With Clash Verge open: you get online as usual, overseas traffic through the proxy.\n") +
+                       L.T("• Clash Verge 也退出：所有程序都无法联网，这样真实 IP 不会泄漏。\n\n", "• With Clash Verge closed too: no program can get online, so your real IP cannot leak.\n\n") +
+                       L.T("想不走代理、直接上网，请选「关闭保护并退出」（会弹出管理员确认），之后就可以退出 Clash Verge 了。", "To go online without the proxy, choose Turn off and quit (Windows asks for administrator approval); after that you can quit Clash Verge.");
+            }
+        }
+
+        /// <summary>
+        /// 退出 ClashGuard from the menu or 设置. While protection is on it says what quitting leaves
+        /// behind (the filters stay; with Clash Verge closed too nothing gets online) and offers to turn
+        /// it off first, for going online without the proxy. Updates and signing out quit through
+        /// ExitThread and do not ask.
+        /// </summary>
+        public void Quit(IWin32Window owner)
+        {
+            LocalState l = _local;
+            bool on = l != null && l.Deployed && !l.OffFlag && l.KillSwitchOn;
+            if (!on) { ExitThread(); return; }
+            DialogResult r = Dialog.Show(owner, QuitText, QuitCaption, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2, QuitOffLabel, QuitKeepLabel);
+            if (r == DialogResult.No) { ExitThread(); return; }
+            if (r != DialogResult.Yes) return;
+            RunAction(ScriptAction.Off(), owner, code =>
+            {
+                if (code != 0) return; // the runner page says what went wrong; ClashGuard stays
+                App.Log("quit: protection turned off first");
+                Post(() =>
+                {
+                    Dialog.Show(_form, L.T("断网保护已关闭，现在可以退出 Clash Verge，直接上网。\n\n需要时打开 ClashGuard，重新开启断网保护。", "Protection is off. You can quit Clash Verge now and go online directly.\n\nWhen you need it again, open ClashGuard and turn protection back on."),
+                        "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    ExitThread();
+                });
+            });
+        }
 
         // ------------------------------------------------------------ updates
 

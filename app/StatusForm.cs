@@ -71,6 +71,8 @@ namespace ClashGuard
         PictureBox _icon;
         Label _headline, _advice, _checked;
         FlatButton _refresh, _hide;
+        FlatButton _heroVerge, _heroOff, _heroHelpers; // under the advice: Clash Verge not running / old helper scripts
+        readonly List<FlatButton> _heroShown = new List<FlatButton>(); // which of them (Visible reads false until the window is shown)
         StatTile _kSuper, _kPure, _kTrust;
         SourceRow _rOverseas, _rClaude, _rType, _rDomestic;
         Section _exitCard, _protCard;     // side by side when wide: the two columns end on one line
@@ -766,7 +768,9 @@ namespace ClashGuard
                 case Overall.Leak: title = L.T("IP 泄漏", "IP leak"); break;
                 case Overall.TunDown:
                 case Overall.OverseasDown:
-                case Overall.AllDown: title = L.T("已断网：代理不可用", "Cut off: proxy down"); break;
+                case Overall.AllDown:
+                    title = v.VergeClosed ? L.T("Clash Verge 未运行", "Clash Verge closed") : L.T("已断网：代理不可用", "Cut off: proxy down");
+                    break;
                 case Overall.Abnormal: title = L.T("保护异常", "Protection fault"); break;
                 case Overall.NotDeployed: title = L.T("尚未部署", "Not set up"); break;
                 default: title = L.T("正在检查…", "Checking…"); break;
@@ -990,7 +994,7 @@ namespace ClashGuard
             row.Controls.Add(Btn(L.T("GitHub 主页", "GitHub page"), ButtonKind.Secondary, Theme.GlyphLink, () => Shell.Open(Paths.RepoUrl)));
             row.Controls.Add(Btn(L.T("程序文件夹", "Program folder"), ButtonKind.Ghost, Theme.GlyphFolder, () => Shell.Open(Paths.ExeDir)));
             row.Controls.Add(Btn(L.T("数据文件夹", "Data folder"), ButtonKind.Ghost, Theme.GlyphFolder, () => Shell.Open(Paths.DataDir)));
-            row.Controls.Add(Btn(L.T("退出 ClashGuard", "Quit ClashGuard"), ButtonKind.Ghost, Theme.GlyphCancel, () => { if (_app != null) _app.Quit(); }));
+            row.Controls.Add(Btn(L.T("退出 ClashGuard", "Quit ClashGuard"), ButtonKind.Ghost, Theme.GlyphCancel, () => { if (_app != null) _app.Quit(this); }));
             foreach (Control b in row.Controls) b.Margin = Ui.Pad(0, 0, 8, 0);
             about.Add(row);
             col.Controls.Add(about);
@@ -1182,12 +1186,23 @@ namespace ClashGuard
             _hide = new FlatButton(_hideIps ? L.T("显示 IP", "Show IP") : L.T("隐藏 IP", "Hide IP"), ButtonKind.Ghost, _hideIps ? Theme.GlyphView : Theme.GlyphHide) { Margin = Padding.Empty };
             _hide.Click += (s, e) => ToggleHideIps();
             _pageTips.SetToolTip(_hide, L.T("隐藏界面上的 IP 地址，便于截图分享", "Hides IP addresses on screen, for sharing screenshots"));
+            _heroVerge = new FlatButton(L.T("打开 Clash Verge", "Open Clash Verge"), ButtonKind.Primary, Theme.GlyphOpen) { Margin = Padding.Empty, Visible = false };
+            _heroVerge.Click += (s, e) => { if (_app != null) _app.OpenClashVerge(); };
+            _heroOff = new FlatButton(L.T("关闭断网保护…", "Turn protection off…"), ButtonKind.Ghost, Theme.GlyphPower) { Margin = Padding.Empty, Visible = false };
+            _heroOff.Click += (s, e) => { if (_app != null) _app.TurnOff(this); };
+            _pageTips.SetToolTip(_heroOff, L.T("不走代理、直接上网时用；用完后记得重新开启", "For going online without the proxy; turn it back on when you are done"));
+            _heroHelpers = new FlatButton(L.T("更新自愈任务", "Update the watchdog"), ButtonKind.Secondary, Theme.GlyphRefresh) { Margin = Padding.Empty, Visible = false };
+            _heroHelpers.Click += (s, e) => { if (_app != null) _app.UpdateHelpers(this); };
+            _pageTips.SetToolTip(_heroHelpers, L.T("把系统里的自愈任务和应急脚本换成这一版，约 10 秒，断网保护不中断", "Replaces the system's watchdog and emergency scripts with this version's; about 10 seconds, protection stays on"));
             _hero.Controls.Add(_icon);
             _hero.Controls.Add(_headline);
             _hero.Controls.Add(_advice);
             _hero.Controls.Add(_checked);
             _hero.Controls.Add(_hide);
             _hero.Controls.Add(_refresh);
+            _hero.Controls.Add(_heroVerge);
+            _hero.Controls.Add(_heroOff);
+            _hero.Controls.Add(_heroHelpers);
             _hero.Controls.Add(_route);
             _main.Controls.Add(_hero);
 
@@ -1608,6 +1623,10 @@ namespace ClashGuard
             _headline.ForeColor = hc == Icons.Green ? Theme.GoodText : hc == Icons.Amber ? Theme.WarnText : hc == Icons.Red ? Theme.BadText :
                                   hc == Icons.Brand ? Theme.Info : Theme.Text;
             _advice.Text = M(v.Advice);
+            _heroShown.Clear();
+            if (v.VergeClosed) { _heroShown.Add(_heroVerge); _heroShown.Add(_heroOff); }
+            if (v.UpdateHelpers) _heroShown.Add(_heroHelpers);
+            foreach (FlatButton b in new[] { _heroVerge, _heroOff, _heroHelpers }) b.Visible = _heroShown.Contains(b);
             DrawRoute(_l, _x);
             LayoutHero();
             _hero.Invalidate(true);
@@ -1627,6 +1646,14 @@ namespace ClashGuard
             _icon.Top = _headline.Top + Math.Max(0, (_headline.Height - _icon.Height) / 2);
             _advice.Location = new Point(tx, _headline.Bottom + Ui.Px(4));
             int bottom = Math.Max(_icon.Bottom, _advice.Bottom);
+            // 打开 Clash Verge / 关闭断网保护 / 更新自愈任务 in a row under the advice, lined up with its text
+            int hx = tx;
+            foreach (FlatButton b in _heroShown)
+            {
+                b.Location = new Point(hx, _advice.Bottom + Ui.Px(12));
+                hx = b.Right + Ui.Px(8);
+                bottom = Math.Max(bottom, b.Bottom);
+            }
             if (side)
             {
                 // the buttons top right, when it was checked under them (lined up with the text in the button)
@@ -1669,7 +1696,7 @@ namespace ClashGuard
             var nic = new RouteMap.Stop { Glyph = Theme.GlyphLock, Title = L.T("虚拟网卡 TUN", "Virtual adapter TUN") };
             if (l == null) nic.Line1 = L.T("检查中…", "Checking…");
             else if (tun) { nic.Mark = Mark.Ok; nic.Line1 = L.T("已连接", "Connected"); nic.Line2 = l.ServiceRunning ? L.T("Clash Verge 服务运行中", "Clash Verge service running") : L.T("Clash Verge 服务未运行", "Clash Verge service not running"); }
-            else { nic.Mark = deployed ? Mark.Fail : Mark.Wait; nic.Line1 = L.T("未连接", "Not connected"); nic.Line2 = deployed ? L.T("请在 Clash Verge 中开启虚拟网卡模式", "Turn on TUN mode in Clash Verge") : L.T("尚未部署", "Not installed"); }
+            else { nic.Mark = deployed ? Mark.Fail : Mark.Wait; nic.Line1 = L.T("未连接", "Not connected"); nic.Line2 = !deployed ? L.T("尚未部署", "Not installed") : !l.ClientRunning ? L.T("Clash Verge 没有运行", "Clash Verge is not running") : L.T("请在 Clash Verge 中开启虚拟网卡模式", "Turn on TUN mode in Clash Verge"); }
 
             var exit = new RouteMap.Stop { Glyph = Theme.GlyphPin2, Title = L.T("代理出口", "Proxy exit") };
             string kind = ExitKind(x);

@@ -248,6 +248,7 @@ namespace ClashGuard
                 case "off": return L.T("关闭断网保护", "Turn protection off");
                 case "pause": return L.T("暂停断网保护", "Pause protection");
                 case "resume": return L.T("立即恢复断网保护", "Resume protection now");
+                case "helpers": return L.T("更新自愈任务", "Update the watchdog");
                 case "restore": return L.T("恢复到部署前", "Restore the pre-install state");
                 case "install-profile": return L.T("写入 Clash Verge 配置", "Write the Clash Verge profile");
                 case "winget-clash-verge": return L.T("安装 Clash Verge Rev", "Install Clash Verge Rev");

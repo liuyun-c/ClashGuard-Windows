@@ -38,6 +38,7 @@ namespace ClashGuard
                 new KeyValuePair<string, string>("01-firewall.txt", Safe(Firewall)),
                 new KeyValuePair<string, string>("02-network.txt", Safe(Network)),
                 new KeyValuePair<string, string>("03-clash-verge.txt", Safe(Verge)),
+                new KeyValuePair<string, string>("04-startup.txt", Safe(Startup)),
             };
             foreach (KeyValuePair<string, string> f in LogFiles())
                 entries.Add(new KeyValuePair<string, string>("logs/" + f.Key, Safe(() => TailLines(f.Value, 400))));
@@ -165,6 +166,8 @@ namespace ClashGuard
                 sb.AppendLine("ClashGuard 规则数: " + l.GuardRules + "   其他启用的出站放行规则(持久存储): " + l.OtherOutboundAllow +
                               "   读取来源: " + l.FirewallSource + (l.FirewallError != null ? "   错误: " + l.FirewallError : ""));
                 sb.AppendLine("TUN(Meta) Up: " + l.TunUp + "   服务已装: " + l.ServiceInstalled + "   服务运行: " + l.ServiceRunning + "   客户端运行: " + l.ClientRunning);
+                sb.AppendLine(Safe(StartupLine) + "（详见 04-startup.txt）");
+                sb.AppendLine("系统里的自愈任务脚本: " + (l.HelpersOutdated ? "旧版本（概览里有「更新自愈任务」）" : "与本版本一致"));
                 sb.AppendLine("watchdog 最近: " + (l.WatchdogLast.HasValue ? l.WatchdogLast.Value.ToString("yyyy-MM-dd HH:mm:ss") : "无") + "   " + l.WatchdogLastLine);
                 sb.AppendLine("程序文件夹权限: " + FolderAcl.Describe(l.Folder));
                 sb.AppendLine("直连程序: " + l.DirectApps.Count + " 个，文件不存在 " + l.MissingDirectApps.Count + " 个");
@@ -480,6 +483,180 @@ namespace ClashGuard
             if (Directory.Exists(pd))
                 foreach (string f in Directory.GetFiles(pd)) sb.AppendLine(Path.GetFileName(f) + "  " + new FileInfo(f).Length + " B");
             return sb.ToString();
+        }
+
+        // ------------------------------------------------------------ 开机与自启
+
+        [DllImport("kernel32.dll")]
+        static extern ulong GetTickCount64();
+
+        /// <summary>Time since Windows started (with 快速启动, since the last restart rather than the last shutdown).</summary>
+        public static TimeSpan Uptime { get { return TimeSpan.FromMilliseconds(GetTickCount64()); } }
+
+        static string Span(TimeSpan t)
+        {
+            return t.TotalDays >= 1 ? (int)t.TotalDays + " 天 " + t.Hours + " 小时" : t.TotalHours >= 1 ? (int)t.TotalHours + " 小时 " + t.Minutes + " 分钟" : (int)t.TotalMinutes + " 分钟";
+        }
+
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
+
+        /// <summary>For the summary: when Windows started, and whether ClashGuard, Clash Verge and its service start with it.</summary>
+        static string StartupLine()
+        {
+            TimeSpan up = Uptime;
+            return "开机时间: " + (DateTime.Now - up).ToString("yyyy-MM-dd HH:mm") + "（已运行 " + Span(up) + "）   ClashGuard 自启: " + (RunValue("ClashGuard") == null ? "无" : Disabled("Run", "ClashGuard") ? "已在任务管理器中禁用" : "有") +
+                   "   Clash Verge 自启: " + (VergeAutostart().Count == 0 ? "无" : string.Join("，", VergeAutostart().Select(e => e.Key + (e.Value ? "（已禁用）" : "")))) +
+                   "   Verge 服务启动方式: " + ServiceStart();
+        }
+
+        static string RunValue(string name)
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
+                return k == null ? null : k.GetValue(name) as string;
+        }
+
+        /// <summary>
+        /// Task Manager's 启动应用 switch for a Run value (sub "Run") or a Startup-folder shortcut
+        /// (sub "StartupFolder"): its first byte is odd when turned off.
+        /// </summary>
+        static bool Disabled(string sub, string name)
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(ApprovedKey + sub))
+            {
+                byte[] b = k == null ? null : k.GetValue(name) as byte[];
+                return b != null && b.Length > 0 && (b[0] & 1) == 1;
+            }
+        }
+
+        /// <summary>The program a Run command starts: the quoted path, or what comes before the first space.</summary>
+        static string ExeOf(string cmd)
+        {
+            cmd = (cmd ?? "").Trim();
+            if (cmd.StartsWith("\"")) { int q = cmd.IndexOf('"', 1); return q > 1 ? cmd.Substring(1, q - 1) : cmd.Trim('"'); }
+            int sp = cmd.IndexOf(' ');
+            return sp > 0 && !File.Exists(cmd) ? cmd.Substring(0, sp) : cmd;
+        }
+
+        /// <summary>How Clash Verge starts at login (Run value, Startup-folder shortcut, scheduled task) → turned off in Task Manager.</summary>
+        static List<KeyValuePair<string, bool>> VergeAutostart()
+        {
+            var list = new List<KeyValuePair<string, bool>>();
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
+                if (k != null)
+                    foreach (string n in k.GetValueNames().Where(n => n.IndexOf("verge", StringComparison.OrdinalIgnoreCase) >= 0))
+                        list.Add(new KeyValuePair<string, bool>("Run「" + n + "」", Disabled("Run", n)));
+            string folder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+            if (Directory.Exists(folder))
+                foreach (string f in Directory.GetFiles(folder).Where(f => Path.GetFileName(f).IndexOf("verge", StringComparison.OrdinalIgnoreCase) >= 0))
+                    list.Add(new KeyValuePair<string, bool>("启动文件夹「" + Path.GetFileName(f) + "」", Disabled("StartupFolder", Path.GetFileName(f))));
+            foreach (string t in VergeTasks())
+                list.Add(new KeyValuePair<string, bool>("计划任务「" + t + "」", false));
+            return list;
+        }
+
+        static List<string> _vergeTasks;
+
+        /// <summary>Scheduled tasks with Verge in their name (schtasks, once per export).</summary>
+        static List<string> VergeTasks()
+        {
+            if (_vergeTasks != null) return _vergeTasks;
+            var list = new List<string>();
+            foreach (string line in RunCapture("schtasks.exe", "/query /fo csv /nh").Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string name = line.Split(',')[0].Trim('"');
+                if (name.IndexOf("verge", StringComparison.OrdinalIgnoreCase) >= 0 && !list.Contains(name)) list.Add(name);
+            }
+            return _vergeTasks = list;
+        }
+
+        /// <summary>clash_verge_service's start type, "（延迟）" when delayed; 未安装 without it.</summary>
+        static string ServiceStart()
+        {
+            try
+            {
+                using (var sc = new System.ServiceProcess.ServiceController("clash_verge_service"))
+                {
+                    System.ServiceProcess.ServiceStartMode m = sc.StartType;
+                    string word = m == System.ServiceProcess.ServiceStartMode.Automatic ? "自动" : m == System.ServiceProcess.ServiceStartMode.Manual ? "手动" :
+                                  m == System.ServiceProcess.ServiceStartMode.Disabled ? "禁用" : m.ToString();
+                    using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\clash_verge_service"))
+                        if (k != null && Convert.ToInt32(k.GetValue("DelayedAutostart") ?? 0) == 1) word += "（延迟）";
+                    return word + "，现在" + (sc.Status == System.ServiceProcess.ServiceControllerStatus.Running ? "运行中" : sc.Status.ToString());
+                }
+            }
+            catch (InvalidOperationException) { return "未安装"; }
+        }
+
+        /// <summary>
+        /// 04-startup.txt: when Windows started and stopped, what starts at login, and what the
+        /// Service Control Manager logged about Clash Verge's service. Tells "did not start at
+        /// login" from "was quit", and a service that failed at boot.
+        /// </summary>
+        static string Startup()
+        {
+            var sb = new StringBuilder();
+            TimeSpan up = Uptime;
+            sb.AppendLine("== 开机 ==");
+            sb.AppendLine("本次开机: " + (DateTime.Now - up).ToString("yyyy-MM-dd HH:mm:ss") + "（已运行 " + Span(up) + "；开着快速启动时，关机再开机不算重启）");
+            sb.AppendLine();
+            sb.AppendLine("== 登录后自动启动 ==");
+            string cg = RunValue("ClashGuard");
+            sb.AppendLine("ClashGuard（Run）: " + (cg == null ? "无（托盘菜单 更多 → 开机自动启动 没勾）" : cg + (File.Exists(ExeOf(cg)) ? "" : "（程序不存在）") + (Disabled("Run", "ClashGuard") ? "（已在任务管理器的「启动应用」中禁用）" : "")));
+            string cv = RunValue("Clash Verge");
+            sb.AppendLine("Clash Verge（Run）: " + (cv == null ? "无" : cv + (File.Exists(ExeOf(cv)) ? "" : "（程序不存在）") + (Disabled("Run", "Clash Verge") ? "（已在任务管理器的「启动应用」中禁用）" : "")));
+            List<KeyValuePair<string, bool>> verge = VergeAutostart();
+            sb.AppendLine("Clash Verge 全部自启项: " + (verge.Count == 0 ? "无" : string.Join("；", verge.Select(e => e.Key + (e.Value ? "（已禁用）" : "")))));
+            sb.AppendLine("Clash Verge 服务: " + Safe(ServiceStart));
+            sb.AppendLine();
+            sb.AppendLine("== 最近 3 天的开机、关机（系统日志） ==");
+            sb.AppendLine(Safe(() => Events(new[]
+            {
+                "*[System[Provider[@Name='EventLog'] and (EventID=6005 or EventID=6006 or EventID=6008) and TimeCreated[timediff(@SystemTime) <= 259200000]]]",
+                "*[System[Provider[@Name='User32'] and EventID=1074 and TimeCreated[timediff(@SystemTime) <= 259200000]]]",
+            }, null, 40)));
+            sb.AppendLine("== 最近 3 天 Clash Verge 服务的启动、停止和出错（系统日志） ==");
+            sb.AppendLine(Safe(() => Events(new[]
+            {
+                "*[System[Provider[@Name='Service Control Manager'] and (EventID=7000 or EventID=7001 or EventID=7009 or EventID=7011 or EventID=7022 or EventID=7023 or EventID=7024 or EventID=7031 or EventID=7034 or EventID=7036 or EventID=7040 or EventID=7045) and TimeCreated[timediff(@SystemTime) <= 259200000]]]",
+            }, "clash", 60)));
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// The System log's events for <paramref name="queries"/>, newest first, as "time id text";
+        /// with <paramref name="mention"/>, only those whose data mentions it (looks at no more than
+        /// 20000 events). At most <paramref name="max"/>.
+        /// </summary>
+        static string Events(string[] queries, string mention, int max)
+        {
+            var found = new List<KeyValuePair<DateTime, string>>();
+            foreach (string q in queries)
+            {
+                var query = new System.Diagnostics.Eventing.Reader.EventLogQuery("System", System.Diagnostics.Eventing.Reader.PathType.LogName, q) { ReverseDirection = true };
+                using (var reader = new System.Diagnostics.Eventing.Reader.EventLogReader(query))
+                {
+                    int seen = 0, kept = 0;
+                    for (System.Diagnostics.Eventing.Reader.EventRecord r = reader.ReadEvent(); r != null && seen < 20000 && kept < max; r = reader.ReadEvent())
+                    {
+                        using (r)
+                        {
+                            seen++;
+                            if (mention != null && !r.Properties.Any(p => Convert.ToString(p.Value).IndexOf(mention, StringComparison.OrdinalIgnoreCase) >= 0)) continue;
+                            string text = null;
+                            try { text = r.FormatDescription(); } catch { }
+                            if (string.IsNullOrEmpty(text)) text = string.Join(" | ", r.Properties.Select(p => Convert.ToString(p.Value)));
+                            text = text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+                            string what = r.Id == 6005 ? "开机" : r.Id == 6006 ? "正常关机" : r.Id == 6008 ? "意外关机（断电、死机或强制关机）" : text.Trim();
+                            DateTime t = r.TimeCreated ?? DateTime.MinValue;
+                            found.Add(new KeyValuePair<DateTime, string>(t, t.ToString("MM-dd HH:mm:ss") + "  " + r.Id + "  " + what));
+                            kept++;
+                        }
+                    }
+                }
+            }
+            if (found.Count == 0) return "（无）\r\n";
+            return string.Join("\r\n", found.OrderByDescending(e => e.Key).Take(max).Select(e => e.Value)) + "\r\n";
         }
 
         static string Pick(string path, Regex keys)

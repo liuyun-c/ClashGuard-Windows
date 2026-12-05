@@ -578,6 +578,39 @@ $got = $pauseGot -join ' '
 $want = 'future:paused past:on/True/False junk:on/True/False far:on/True/False none:on/False/False'
 if ($got -eq $want) { Write-Host 'PASS watchdog pause handling' } else { Write-Host "FAIL watchdog pause : $got"; $fail++ }
 
+# Clash Verge's service: the watchdog's Get-ServiceStep, cut out of the script. Started again only
+# once it has been stopped 90 s, set to start with Windows (or Clash Verge is open), and no setup or
+# disruptive test is going on. Plus the process names it waits for.
+$fn = [regex]::Match($wd, '(?s)function Get-ServiceStep.*?\r?\n\}\r?\n').Value
+$setupRe = [regex]::Match($wd, "ProcessName -match '([^']+)'").Groups[1].Value
+$svcCase = Join-Path $work 'service-step.ps1'
+$body = $fn + @'
+$now = [datetime]::UtcNow
+$cases = [ordered]@{
+    running     = @('Running', 'Automatic', $false, $null, @(), $false)
+    disabled    = @('Stopped', 'Disabled', $true, $now.AddMinutes(-5), @(), $false)
+    manualshut  = @('Stopped', 'Manual', $false, $now.AddMinutes(-5), @(), $false)
+    manualopen  = @('Stopped', 'Manual', $true, $now.AddMinutes(-5), @(), $false)
+    first       = @('Stopped', 'Automatic', $false, $null, @(), $false)
+    future      = @('Stopped', 'Automatic', $false, $now.AddMinutes(5), @(), $false)
+    recent      = @('Stopped', 'Automatic', $false, $now.AddSeconds(-30), @(), $false)
+    long        = @('Stopped', 'Automatic', $false, $now.AddSeconds(-120), @(), $false)
+    setup       = @('Stopped', 'Automatic', $false, $now.AddSeconds(-120), @('Clash.Verge_2.5.11_x64-setup'), $false)
+    test        = @('Stopped', 'Automatic', $false, $now.AddSeconds(-120), @(), $true)
+    none        = @('', '', $false, $null, @(), $false)
+}
+$out = foreach ($k in $cases.Keys) { $c = $cases[$k]; $k + ':' + (Get-ServiceStep $c[0] $c[1] $c[2] $c[3] $now ([string[]]$c[4]) $c[5]) }
+Write-Host ('STEPS ' + ($out -join ' '))
+'@
+[IO.File]::WriteAllText($svcCase, $body, (New-Object Text.UTF8Encoding($true)))
+$o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $svcCase 2>&1 | Out-String)
+$names = @('Clash.Verge_2.5.11_x64-setup', 'clash-verge-service-install', 'clash-verge-service-uninstall', 'clash-verge', 'verge-mihomo', 'clash-verge-service') |
+    ForEach-Object { $_ + '=' + ($_ -match $setupRe) }
+$got = $(if ($o -match 'STEPS (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() }) + ' | ' + ($names -join ' ')
+$want = 'running:clear disabled:clear manualshut:clear manualopen:start first:note future:note recent:wait long:start setup:setup test:test none:clear | ' +
+        'Clash.Verge_2.5.11_x64-setup=True clash-verge-service-install=True clash-verge-service-uninstall=True clash-verge=False verge-mihomo=False clash-verge-service=False'
+if ($got -eq $want) { Write-Host 'PASS watchdog Clash Verge service handling' } else { Write-Host "FAIL watchdog service : $got"; $fail++ }
+
 if ($fail -gt 0) { Write-Host "$fail failed"; exit 1 }
 Write-Host 'all passed'
 exit 0

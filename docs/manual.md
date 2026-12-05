@@ -106,7 +106,7 @@ Add-Type -Path 'C:\Program Files\ClashGuard\wfp.cs'
 
 | 任务 | 触发 | 作用 |
 |---|---|---|
-| `ClashGuard` | 开机、每 1 分钟 | 运行 `C:\Program Files\ClashGuard\watchdog.ps1`：规则缺失、被禁用或与本机不符时整体重写，另一个任务被删时重建 |
+| `ClashGuard` | 开机、每 1 分钟 | 运行 `C:\Program Files\ClashGuard\watchdog.ps1`：规则缺失、被禁用或与本机不符时整体重写；Clash Verge 服务停止超过 90 秒时重新启动它；另一个任务被删时重建 |
 | `ClashGuardRepair` | 开机、每 5 分钟 | 同一个脚本，作为备份 |
 
 `C:\Program Files\ClashGuard\off.flag` 存在时，两个任务什么都不做。

@@ -187,7 +187,10 @@ WFP 的事务让开和关都是原子的，不存在旧方案那种“顺序错�
 
 1. 有 `off.flag` → 什么都不做（用户主动关闭了）。
 2. 按这台电脑重新生成计划（Clash Verge 换了安装位置、内核换了路径、TUN 地址变了都会反映进来），和已装的规则逐条比较；有缺失、被禁用或不一致的，在一个事务里整体重写，并在 `watchdog.log` 记一行 `WFP filters repaired`。
-3. 两个计划任务互相检查，被删就重建。
+3. Clash Verge 服务（`clash_verge_service`）停止了：第一次看到时记下时间（`service-stopped.txt`），停满 90 秒仍未恢复就 `Start-Service`。启动方式为「禁用」、为「手动」且 Clash Verge 没开、正在运行 Clash Verge 的安装程序或服务安装/卸载程序、或破坏性验收 10 留下了 `service-test.txt`（10 分钟内）时不动它。判断写在 `Get-ServiceStep` 里，`app\test.ps1` 逐项测试。
+4. 两个计划任务互相检查，被删就重建。
+
+这些脚本复制在 `C:\Program Files\ClashGuard\`，更新 ClashGuard 不会替换它们。托盘程序比较 `watchdog.ps1`、`wfp.cs`、`off.ps1`、`acceptance.ps1`、`restore.ps1` 与程序文件夹里的版本，不一致时在概览提供「更新自愈任务」：以管理员身份运行 `pause.ps1 -Helpers`，复制这五个文件并运行一次自愈。
 
 两个任务可能同时运行，日志写入用命名互斥锁串行化。
 

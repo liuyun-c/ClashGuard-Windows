@@ -48,6 +48,7 @@ namespace ClashGuard
         public string VergeVersion = "";  // clash-verge.exe's file version; "" when not found
         public List<string> OtherClients = new List<string>(); // other proxy clients running (v2rayN, sing-box, xray...)
         public string ForeignProxy;       // the system proxy when it points somewhere other than Clash Verge; else null
+        public bool HelpersOutdated;      // the watchdog (or another helper) in the guard dir is not this version's: 更新自愈任务
 
         /// <summary>
         /// Paused (暂停保护): a pause is set and the filters are off. Once the time has come the
@@ -233,6 +234,10 @@ namespace ClashGuard
         public Severity Severity;
         public string Headline = "";
         public string Advice = "";
+        /// <summary>TunDown because Clash Verge is not running (quit, or not started at login): the overview offers to open it.</summary>
+        public bool VergeClosed;
+        /// <summary>Protected, but the helper scripts in the guard dir are older than this version: the overview offers 更新自愈任务.</summary>
+        public bool UpdateHelpers;
     }
 
     static class Probe
@@ -346,7 +351,52 @@ namespace ClashGuard
             catch (Exception e) { App.Log("folder acl: " + e.Message); }
             s.PauseUntil = ReadPause();
             s.VergeVersion = VergeVersion();
+            s.HelpersOutdated = s.Deployed && HelpersOutdated();
             return s;
+        }
+
+        static string _helpersKey;
+        static bool _helpersOld;
+
+        /// <summary>
+        /// A helper script in the guard dir differs from this version's (scripts\pause.ps1 -Helpers
+        /// copies the same five). Read again only when a file's size or time changes.
+        /// </summary>
+        static bool HelpersOutdated()
+        {
+            string sd = Paths.ScriptsDir;
+            if (sd == null) return false;
+            string[,] pairs =
+            {
+                { "killswitch_watchdog.ps1", "watchdog.ps1" }, { "wfp.cs", "wfp.cs" }, { "killswitch_off.ps1", "off.ps1" },
+                { "acceptance.ps1", "acceptance.ps1" }, { "restore.ps1", "restore.ps1" },
+            };
+            try
+            {
+                var key = new StringBuilder();
+                var both = new List<KeyValuePair<string, string>>();
+                for (int i = 0; i < pairs.GetLength(0); i++)
+                {
+                    var mine = new FileInfo(Path.Combine(sd, pairs[i, 0]));
+                    var theirs = new FileInfo(Path.Combine(Paths.GuardDir, pairs[i, 1]));
+                    key.Append(mine.Exists ? mine.Length + ":" + mine.LastWriteTimeUtc.Ticks : "-").Append('|')
+                       .Append(theirs.Exists ? theirs.Length + ":" + theirs.LastWriteTimeUtc.Ticks : "-").Append('|');
+                    if (mine.Exists && theirs.Exists) both.Add(new KeyValuePair<string, string>(mine.FullName, theirs.FullName));
+                    else if (i == 0) return false; // no watchdog on one side: not deployed from this folder, nothing to compare
+                }
+                string k = key.ToString();
+                if (k == _helpersKey) return _helpersOld;
+                bool old = both.Any(p => !File.ReadAllBytes(p.Key).SequenceEqual(File.ReadAllBytes(p.Value)));
+                if (old != _helpersOld || _helpersKey == null) App.Log("helper scripts in the guard dir: " + (old ? "older than this version" : "up to date"));
+                _helpersKey = k;
+                _helpersOld = old;
+                return old;
+            }
+            catch (Exception e)
+            {
+                App.Log("helper scripts check: " + e.Message);
+                return false;
+            }
         }
 
         /// <summary>When the pause in pause-until.txt ends (local time), or null.</summary>
@@ -973,6 +1023,17 @@ namespace ClashGuard
                            L.T("请在 Clash Verge 中确认「DNS 覆写」已关闭，再打开「管理节点」点击「保存并生效」；如果仍然如此，请导出诊断包并提交到 GitHub Issues。", "Make sure DNS override is off in Clash Verge, then open Nodes and click Save and apply. If it stays like this, export diagnostics and send them to GitHub Issues.");
                 return v;
             }
+            if (!l.ClientRunning && !l.TunUp)
+            {
+                // Quit on purpose (to go online without the proxy) or not started at login: the
+                // filters let nothing out without its TUN. Say so, rather than send people to its settings.
+                v.State = Overall.TunDown; v.Severity = Severity.Warn; v.VergeClosed = true;
+                v.Headline = L.T("Clash Verge 没有运行，网络已断开", "Clash Verge is not running: offline");
+                v.Advice = L.T("断网保护只放行经过 Clash Verge 的流量，所以 Clash Verge 退出后网络会断开，这样真实 IP 不会泄漏。重启电脑也不会解除。\n", "Protection only lets traffic out through Clash Verge, so the network is cut while Clash Verge is closed and your real IP cannot leak. Restarting the PC does not change that.\n") +
+                           L.T("点击「打开 Clash Verge」，连上后网络会自动恢复。想不走代理直接上网，请先关闭断网保护，再退出 Clash Verge。", "Click Open Clash Verge; the network comes back once it connects. To go online without the proxy, turn protection off first, then quit Clash Verge.") +
+                           OthersAdvice(l, "\n");
+                return v;
+            }
             if (!l.ServiceRunning || !l.TunUp)
             {
                 v.State = Overall.TunDown; v.Severity = Severity.Warn;
@@ -1031,6 +1092,12 @@ namespace ClashGuard
             {
                 v.Severity = Severity.Info;
                 v.Advice += L.T("\n自愈任务已超过 ", "\nThe watchdog has not run for more than ") + WatchdogStaleMinutes + L.T(" 分钟未运行：请先运行普通验收；如需重新部署，关闭再重新开启「断网保护」即可。", " minutes: run the acceptance first. To set it up again, turn Protection off and on again.");
+            }
+            if (l.HelpersOutdated && l.KillSwitchReadError == null)
+            {
+                v.Severity = Severity.Info;
+                v.UpdateHelpers = true;
+                v.Advice += L.T("\n自愈任务还在用旧版本的脚本（更新 ClashGuard 不会替换它们）：点击「更新自愈任务」，会弹出管理员确认。", "\nThe watchdog still runs the scripts of an older version (updating ClashGuard does not replace them): click Update the watchdog; Windows asks for administrator approval.");
             }
             string others = OthersAdvice(l, "");
             if (others != null)

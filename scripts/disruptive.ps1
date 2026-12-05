@@ -287,6 +287,9 @@ function Test-10 {
     if (-not (Test-Admin)) { Log 'TEST10 SKIP not admin'; return $false }
     $svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
     if (-not $svc) { Log 'TEST10 SKIP no service'; return $false }
+    # The watchdog starts a stopped service again after 90 s; this marker tells it to leave it alone.
+    $marker = 'C:\Program Files\ClashGuard\service-test.txt'
+    try { [System.IO.File]::WriteAllText($marker, (Get-Date).ToString('o')) } catch { Log ('TEST10 marker not written: ' + $_.Exception.Message) }
     Stop-Service -Name $svc.Name -Force -ErrorAction SilentlyContinue
     $down = $false
     for ($i = 0; $i -lt 30; $i++) {
@@ -305,6 +308,7 @@ function Test-10 {
         if (Wait-Egress 'https://www.google.com/generate_204' 90) { $started = $true; break }
         Log ('TEST10 start attempt ' + $a + ' failed')
     }
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
     Log ('TEST10 restored=' + $started)
     return $pass
 }
