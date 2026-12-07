@@ -426,6 +426,7 @@ namespace ClashGuard
                 sb.AppendLine("folder=" + FolderAcl.Describe(l.Folder) + " direct=" + l.DirectApps.Count + " direct_missing=" + l.MissingDirectApps.Count);
                 sb.AppendLine("paused=" + l.Paused + " pause_until=" + (l.PauseUntil.HasValue ? l.PauseUntil.Value.ToString("yyyy-MM-dd HH:mm:ss") : "") +
                               " verge=" + l.VergeVersion + " lang=" + (L.English ? "en" : "zh") + " lang_choice=" + L.Choice);
+                sb.AppendLine("verge_quit=" + l.VergeQuit + " verge_quit_since=" + (l.VergeQuitSince.HasValue ? l.VergeQuitSince.Value.ToString("yyyy-MM-dd HH:mm:ss") : "") + " strict_verge=" + l.StrictVerge);
                 sb.AppendLine("other_clients=" + string.Join(",", l.OtherClients) + " foreign_proxy=" + (l.ForeignProxy ?? ""));
                 sb.AppendLine("domestic ok=" + x.Domestic.Ok + " ip=" + x.Domestic.Ip + " where=" + x.Domestic.Where + " err=" + x.Domestic.Error);
                 sb.AppendLine("overseas ok=" + x.Overseas.Ok + " ip=" + x.Overseas.Ip + " country=" + x.Overseas.Country + " err=" + x.Overseas.Error);

@@ -82,18 +82,47 @@ namespace ClashGuard
         }
 
         /// <param name="mode">auto, chain or direct (acceptance test 2 checks the profile matches)</param>
-        public static ScriptAction On(string mode = "auto")
+        /// <param name="quick">
+        /// Leave the acceptance (about a minute of the run) to the caller, which runs it quietly
+        /// afterwards: protection is on as soon as the filters are in.
+        /// </param>
+        public static ScriptAction On(string mode = "auto", bool quick = false)
         {
             return new ScriptAction
             {
                 Key = "on", Title = L.T("开启断网保护", "Turn protection on"),
                 Script = RepoScript("deploy.ps1"),
                 Args = "-Mode " + mode + " -UserAppData " + Quote(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)) +
-                       " -UserSid " + Quote(FolderAcl.UserSid),
+                       " -UserSid " + Quote(FolderAcl.UserSid) + (quick ? " -SkipAcceptance" : ""),
                 Elevated = true, MustNotInterrupt = true, ParseTests = true,
-                Running = L.T("正在开启断网保护（备份 → 浏览器 WebRTC 设置 → 写入过滤规则 → 普通验收），约需 1-2 分钟…", "Turning protection on (backup → browser WebRTC settings → filters → acceptance); about 1-2 minutes…"),
-                Success = L.T("断网保护已开启，普通验收全部通过。", "Protection is on, and the acceptance passed."),
+                Running = quick
+                    ? L.T("正在开启断网保护（检查 → 备份 → 浏览器 WebRTC 设置 → 写入过滤规则），约需 10 秒…", "Turning protection on (checks → backup → browser WebRTC settings → filters); about 10 seconds…")
+                    : L.T("正在开启断网保护（备份 → 浏览器 WebRTC 设置 → 写入过滤规则 → 普通验收），约需 1-2 分钟…", "Turning protection on (backup → browser WebRTC settings → filters → acceptance); about 1-2 minutes…"),
+                Success = quick
+                    ? L.T("断网保护已开启。\n普通验收正在后台运行（约 1 分钟，不会断网），有未通过的项目会提醒你。", "Protection is on.\nThe acceptance tests now run in the background (about a minute, no outage); you are told if any fail.")
+                    : L.T("断网保护已开启，普通验收全部通过。", "Protection is on, and the acceptance passed."),
                 Failure = L.T("未能全部完成，请查看下方标红的项目和日志中的 FAIL 行。\n如果只是验收未通过，断网保护本身可能已经开启。", "Not everything finished; see the items in red below and the FAIL lines in the log.\nIf only the acceptance failed, protection itself may already be on."),
+            };
+        }
+
+        /// <summary>
+        /// 关闭保护并退出 (the quit dialog): protection off (off.ps1), then Clash Verge quit and its
+        /// TUN gone, so this PC goes online directly (scripts\quit_verge.ps1). Exit 4: protection
+        /// is off, but Clash Verge's TUN is still up.
+        /// </summary>
+        public static ScriptAction OffAndQuitVerge()
+        {
+            return new ScriptAction
+            {
+                Key = "offquit", Title = L.T("关闭保护并退出 Clash Verge", "Turn protection off and quit Clash Verge"),
+                Script = RepoScript("quit_verge.ps1"),
+                Args = "-OffScript " + Quote(Paths.OffScript) +
+                       " -UserAppData " + Quote(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)) +
+                       " -UserSid " + Quote(FolderAcl.UserSid),
+                Elevated = true, MustNotInterrupt = true,
+                Running = L.T("正在关闭断网保护，再退出 Clash Verge（停止代理）…", "Turning protection off, then quitting Clash Verge (stopping the proxy)…"),
+                Success = L.T("断网保护和 Clash Verge 都已关闭，这台电脑现在直接上网（真实 IP）。", "Protection and Clash Verge are both off; this PC now goes online directly (your real IP)."),
+                Failure = L.T("没有全部完成，请查看日志中的 FAIL 行。\n如果只是 Clash Verge 没能退出：打开 Clash Verge，在托盘菜单中选择「退出」，之后就会直接上网。", "Not everything finished; see the FAIL lines in the log.\nIf only Clash Verge did not quit: open Clash Verge and choose Quit in its tray menu; after that you go online directly."),
             };
         }
 
@@ -160,6 +189,24 @@ namespace ClashGuard
                 Running = L.T("正在把自愈任务和应急脚本更新到这一版，并检查一次过滤规则…", "Bringing the watchdog and the emergency scripts up to this version, then checking the filters once…"),
                 Success = L.T("自愈任务已更新到这一版，断网保护照常生效。", "The watchdog is up to date, and protection is on as before."),
                 Failure = L.T("更新未完成，请查看日志中的 FAIL 行。断网保护不受影响，自愈任务继续用旧版本运行。", "The update did not finish; see the FAIL lines in the log. Protection is not affected, and the watchdog keeps running the old version."),
+            };
+        }
+
+        /// <summary>
+        /// 设置 → 退出 Clash Verge 后直接联网: Direct lets the watchdog take the filters off while
+        /// Clash Verge is quit; Block keeps the network cut (scripts\pause.ps1 -VergeQuit).
+        /// </summary>
+        public static ScriptAction VergeQuit(bool direct)
+        {
+            return new ScriptAction
+            {
+                Key = "vergequit", Title = L.T("退出 Clash Verge 后直接联网", "Go online directly when Clash Verge is quit"), Script = RepoScript("pause.ps1"),
+                Args = "-VergeQuit " + (direct ? "Direct" : "Block"), Elevated = true, MustNotInterrupt = true,
+                Running = L.T("正在更改设置，并检查一次过滤规则…", "Changing the setting, then checking the filters once…"),
+                Success = direct
+                    ? L.T("已开启：退出 Clash Verge 后，1-2 分钟内自动放行直连；重新打开 Clash Verge，保护自动恢复。", "On: after you quit Clash Verge, traffic goes out directly within 1-2 minutes; open Clash Verge again and protection comes back by itself.")
+                    : L.T("已关闭：Clash Verge 退出后网络保持断开，真实 IP 不会泄漏。", "Off: the network stays cut while Clash Verge is quit, so your real IP cannot leak."),
+                Failure = L.T("设置没有更改，请查看日志中的 FAIL 行。断网保护不受影响。", "The setting did not change; see the FAIL lines in the log. Protection is not affected."),
             };
         }
 

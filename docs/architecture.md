@@ -163,10 +163,11 @@ Windows 防火墙本身也是建立在 Windows 筛选平台（WFP）之上的。
 
 ```
 preflight：Meta Up、默认路由经 Meta、服务 Running、内核存在、7897 监听、经 TUN 能拿到 204
+          （deploy.ps1 调用时带 -EgressChecked：204 它已测过）
   │
   1. 按这台电脑生成计划：存在的内核 / 服务程序路径、TUN 的地址
   2. 一个事务里写入全部过滤规则：要么全部生效，要么一条都没有；写完逐条核对
-  3. 验证：经 TUN 204、经 7897 代理 204，并且一个绑定物理网卡、绕过 TUN 的连接被拒绝
+  3. 验证：经 TUN 204、经 7897 代理 204（两个同时测），并且一个绑定物理网卡、绕过 TUN 的连接被拒绝
   4. 复制 watchdog / off / restore / acceptance 和 wfp.cs 到 C:\Program Files\ClashGuard（只有管理员能改）
   5. 从 0.4 升级的电脑：此时 WFP 已经接手，才把旧版改过的 Windows 防火墙恢复原样，再验证一次绕过被拒绝
   6. 注册两个自愈任务，删除 off.flag
@@ -181,14 +182,26 @@ preflight：Meta Up、默认路由经 Meta、服务 Running、内核存在、789
 
 WFP 的事务让开和关都是原子的，不存在旧方案那种“顺序错了就断网”的中间状态。托盘程序打不开、PowerShell 也被拦截时，`ClashGuard.exe --wfp-remove` 用编译进程序的同一份代码完成上面的步骤，见 [`emergency.md`](emergency.md)。
 
+退出 ClashGuard 时选「关闭保护并退出」，运行的是 `quit_verge.ps1`（管理员）：
+1. 先运行上面的 `off.ps1`。失败就到此为止：不动 Clash Verge，`exit 1`。
+2. 用 Restart Manager 请 Clash Verge 的界面进程退出，方式和 Windows 注销时一样，不强制。它会像从托盘菜单退出一样让服务停掉内核；10 秒后界面进程仍在，才结束它。
+3. 之后还在运行的内核：
+   - 由 Clash Verge 服务运行的：服务会立刻重启被结束的内核，停掉服务的话，服务下次启动时也会恢复内核。所以经内核 API `PATCH /configs {"tun":{"enable":false}}` 关掉它的虚拟网卡，服务本身不动：下次打开 Clash Verge 还要用它，打开时会启动新的内核。
+   - 不是服务运行的：直接结束。
+4. 指向本机（127.x、localhost、::1）的系统代理或 PAC 一并清除。
+5. 最后确认 Meta 网卡已不是 `Up`，否则 `exit 4`：保护已关，但流量仍走 Clash Verge，托盘会提示从 Clash Verge 的托盘菜单退出。
+
+`-DryRun` 只报告每一步会做什么，不需要管理员。判断写在 `Get-CoreStep` 和 `Test-Loopback` 里，`app\test.ps1` 逐项测试。
+
 ## 7. 自愈（`killswitch_watchdog.ps1`）
 
 两个 SYSTEM 计划任务运行同一个脚本：`ClashGuard`（开机 + 每 1 分钟）和 `ClashGuardRepair`（开机 + 每 5 分钟，作为备份）。每次运行：
 
-1. 有 `off.flag` → 什么都不做（用户主动关闭了）。
-2. 按这台电脑重新生成计划（Clash Verge 换了安装位置、内核换了路径、TUN 地址变了都会反映进来），和已装的规则逐条比较；有缺失、被禁用或不一致的，在一个事务里整体重写，并在 `watchdog.log` 记一行 `WFP filters repaired`。
-3. Clash Verge 服务（`clash_verge_service`）停止了：第一次看到时记下时间（`service-stopped.txt`），停满 90 秒仍未恢复就 `Start-Service`。启动方式为「禁用」、为「手动」且 Clash Verge 没开、正在运行 Clash Verge 的安装程序或服务安装/卸载程序、或破坏性验收 10 留下了 `service-test.txt`（10 分钟内）时不动它。判断写在 `Get-ServiceStep` 里，`app\test.ps1` 逐项测试。
-4. 两个计划任务互相检查，被删就重建。
+1. 有 `off.flag` → 什么都不做（用户主动关闭了）；`pause-until.txt` 未到期 → 规则保持删除（暂停中）。
+2. **退出 Clash Verge 后直接联网**（默认开启；`strict-verge.txt` 存在时关闭，由「设置 → 部署」经 `pause.ps1 -VergeQuit Direct|Block` 写入）：Clash Verge 界面、内核（`verge-mihomo*.exe`）和 TUN 都不在，说明用户从托盘退出了它（它退出时会让服务停掉内核）。第一次看到时记下时间（`verge-gone.txt`），相隔至少 50 秒的下一次仍是这样，就在一个事务里删除全部规则、写 `verge-closed.txt`，日志记 `Clash Verge was quit: WFP filters removed`；之后每次运行保持删除，直到界面、内核或 TUN 任一重新出现，再删掉这两个文件、在下面第 3 步把规则写回（`WFP filters back (running)`）。以下情况一律保留规则（判断不了就当作不能放行）：界面还开着而内核没了（崩溃、节点不通、TUN 被关，正是断网保护要管的）、进程或网卡列表读取失败、Clash Verge 安装程序或服务安装 / 卸载程序在运行（更新时会短暂关掉它）、没有用户登录（开机后登录前）、登录不满 2 分钟（留给 Clash Verge 自启动）。判断写在 `Get-VergeStep` 里，`app\test.ps1` 逐项测试。直连期间所有程序都用真实 IP，概览显示「Clash Verge 已退出，当前直连」；`off.ps1` 会删掉 `verge-closed.txt` 和 `verge-gone.txt`。
+3. 按这台电脑重新生成计划（Clash Verge 换了安装位置、内核换了路径、TUN 地址变了都会反映进来），和已装的规则逐条比较；有缺失、被禁用或不一致的，在一个事务里整体重写，并在 `watchdog.log` 记一行 `WFP filters repaired`。
+4. Clash Verge 服务（`clash_verge_service`）停止了：第一次看到时记下时间（`service-stopped.txt`），停满 90 秒仍未恢复就 `Start-Service`。启动方式为「禁用」、为「手动」且 Clash Verge 没开、正在运行 Clash Verge 的安装程序或服务安装/卸载程序、或破坏性验收 10 留下了 `service-test.txt`（10 分钟内）时不动它。判断写在 `Get-ServiceStep` 里，`app\test.ps1` 逐项测试。
+5. 两个计划任务互相检查，被删就重建。
 
 这些脚本复制在 `C:\Program Files\ClashGuard\`，更新 ClashGuard 不会替换它们。托盘程序比较 `watchdog.ps1`、`wfp.cs`、`off.ps1`、`acceptance.ps1`、`restore.ps1` 与程序文件夹里的版本，不一致时在概览提供「更新自愈任务」：以管理员身份运行 `pause.ps1 -Helpers`，复制这五个文件并运行一次自愈。
 
@@ -200,7 +213,9 @@ WFP 的事务让开和关都是原子的，不存在旧方案那种“顺序错�
 deploy.ps1（管理员）
  ├─ 0. cutover.ps1      TUN 没起来或 Clash Verge 配置不对时：停 v2rayN/sing-box、记录并清除系统代理、
  │                      修 config.yaml/dns_config.yaml、重启 Clash Verge、等 TUN 和 204；失败则恢复原客户端
- ├─ 1. preflight        Meta Up、服务 Running、7897 监听、204
+ │                      （其他情况只停 v2rayN/sing-box、清系统代理，并在后台开始测 204）
+ ├─ 0a. harden_appdir.ps1   程序文件夹只允许管理员、SYSTEM 和当前用户修改
+ ├─ 1. preflight        Meta Up、服务 Running、7897 监听；204 在备份完成后取结果，不通过就停在这里
  ├─ 2. create_clash_guard_backup.ps1
  │                      备份 v2rayN/Clash Verge 配置、防火墙配置、服务、系统代理、Chrome / Edge 策略到
  │                      %USERPROFILE%\clash-guard-backup\deploy-<时间>\，并生成该备份专用的 restore.ps1；
@@ -209,8 +224,14 @@ deploy.ps1（管理员）
  │                      = disable_non_proxied_udp；当前用户每个 Firefox 配置文件的 user.js 写 relay_only
  ├─ 3. killswitch_install.ps1   见第 6 节
  ├─ 3b. 桌面快捷方式    「ClashGuard 恢复网络」：以管理员身份运行 off.ps1
- └─ 4. acceptance.ps1   验收 1-8、12（界面上的普通验收 1-9）
+ └─ 4. acceptance.ps1   验收 1-8、12（界面上的普通验收 1-9）；带 -SkipAcceptance 时跳过
 ```
+
+在托盘或概览里重新开启保护时，会带上 `-SkipAcceptance`：
+- 规则写入后（约 10 秒）就算完成。经代理链的一次 204 要 2 秒多，所以开启前只测一次（在后台，和文件夹检查、preflight、备份同时进行；完整 cutover 自己已测过时不再测），写入规则后经 TUN 和经 7897 的两次同时测。
+- 托盘程序随后以普通权限在后台运行同一份普通验收（约 1 分钟），用气泡提示结果。
+- 验收约占整个部署四分之三的时间，而且只检查、不改动任何东西，放到后台不影响保护本身。
+- 部署向导第一次部署时，仍在部署里跑完验收。
 
 任何一步失败都会 `exit 1` 并在 `deploy.log` 写 `FAIL:` 原因；断网保护自己的失败会自动撤掉已写入的规则。托盘程序的部署向导和「断网保护」开关调用的都是这同一套脚本。
 

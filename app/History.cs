@@ -65,12 +65,15 @@ namespace ClashGuard
             }
         }
 
-        /// <summary>Records the verdict's state when it differs from the last one (off while paused is its own state).</summary>
-        public static void State(Overall o, bool paused = false)
+        /// <summary>
+        /// Records the verdict's state when it differs from the last one. Off has its reasons as
+        /// states of their own: <paramref name="offWhy"/> "paused" (暂停保护) or "verge" (direct while Clash Verge is quit).
+        /// </summary>
+        public static void State(Overall o, string offWhy = "")
         {
             string k = KindOf(o);
             if (k == null) return;
-            string arg = k == Off && paused ? "paused" : "";
+            string arg = k == Off ? offWhy ?? "" : "";
             lock (Lock)
             {
                 Load();

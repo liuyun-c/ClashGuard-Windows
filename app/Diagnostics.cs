@@ -160,6 +160,8 @@ namespace ClashGuard
                 sb.AppendLine("已部署(off.ps1): " + l.Deployed + "   restore.ps1: " + l.RestoreAvailable + "   off.flag: " + l.OffFlag);
                 sb.AppendLine("断网保护: " + (l.KillSwitchOn ? "开着" : "没开") + "   " + l.KillSwitchDetail);
                 if (l.PauseUntil.HasValue) sb.AppendLine("暂停到: " + l.PauseUntil.Value.ToString("yyyy-MM-dd HH:mm:ss") + (l.Paused ? "" : "（过滤规则已在，等待自愈任务删除暂停记录）"));
+                sb.AppendLine("退出 Clash Verge 后直接联网: " + (l.StrictVerge ? "关（保持断网）" : "开") +
+                              (l.VergeQuitSince.HasValue ? "   Clash Verge 已退出、放行直连，自 " + l.VergeQuitSince.Value.ToString("yyyy-MM-dd HH:mm:ss") + (l.VergeQuit ? "" : "（过滤规则已在）") : ""));
                 sb.AppendLine("Clash Verge 版本: " + (l.VergeVersion.Length > 0 ? l.VergeVersion : "未找到") + "   界面语言: " + (L.English ? "English" : "中文") + "（设置: " + L.Choice + "）");
                 sb.AppendLine("WFP: " + l.Wfp);
                 sb.AppendLine("防火墙: " + l.FirewallDetail + "   全部阻断: " + l.FirewallBlock + "   旧版防火墙方案: " + l.LegacyFirewall);

@@ -19,6 +19,10 @@ namespace ClashGuard
         /// <summary>When a pause (暂停保护, scripts\pause.ps1) ends, in UTC; the watchdog puts the filters back then.</summary>
         public static string PauseFile { get { return Path.Combine(GuardDir, "pause-until.txt"); } }
         public static string WatchdogLog { get { return Path.Combine(GuardDir, "watchdog.log"); } }
+        /// <summary>The watchdog took the filters off because Clash Verge is quit (UTC, since when); gone when they are back.</summary>
+        public static string VergeClosedFile { get { return Path.Combine(GuardDir, "verge-closed.txt"); } }
+        /// <summary>设置 → 退出 Clash Verge 后直接联网 turned off: the filters stay while Clash Verge is quit.</summary>
+        public static string StrictVergeFile { get { return Path.Combine(GuardDir, "strict-verge.txt"); } }
         /// <summary>The programs set to go direct (written by scripts\direct_apps.ps1, read by the watchdog).</summary>
         public static string DirectAppsFile { get { return Path.Combine(GuardDir, "direct-apps.txt"); } }
 

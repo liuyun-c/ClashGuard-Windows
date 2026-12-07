@@ -244,6 +244,8 @@ namespace ClashGuard
         Mark[] _linkMarks = new Mark[0];
         string[] _linkNotes = new string[0];
         string _leak;
+        /// <summary>The bypass is on purpose (direct while Clash Verge is quit): amber instead of red.</summary>
+        public bool LeakExpected;
         string _jump, _jumpType, _res; // the nodes in use, shown under the map
         readonly Timer _timer = new Timer { Interval = 40 };
         float _phase = 0.3f;
@@ -514,13 +516,14 @@ namespace ClashGuard
         void DrawLeak(Graphics g, float xa, float xb, float topY)
         {
             float peak = Ui.Px(12);
-            using (var pen = new Pen(Theme.Bad, Ui.Px(2)) { DashStyle = DashStyle.Dash, EndCap = LineCap.ArrowAnchor })
+            Color line = LeakExpected ? Theme.Warn : Theme.Bad, text = LeakExpected ? Theme.WarnText : Theme.BadText;
+            using (var pen = new Pen(line, Ui.Px(2)) { DashStyle = DashStyle.Dash, EndCap = LineCap.ArrowAnchor })
                 g.DrawBezier(pen, xa, topY - Ui.Px(2), xa, peak, xb, peak, xb, topY - Ui.Px(4));
             Size ts = TextRenderer.MeasureText(_leak, Theme.Small, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
             var tr = new Rectangle((int)((xa + xb - ts.Width) / 2f) - Ui.Px(8), (int)(peak + Ui.Px(6) - ts.Height / 2f) - Ui.Px(3),
                 ts.Width + Ui.Px(16), ts.Height + Ui.Px(6));
-            Theme.FillRound(g, tr, tr.Height / 2, Theme.BadSoft2, Theme.Tint(Theme.Bad, 0.4f));
-            TextRenderer.DrawText(g, _leak, Theme.Small, tr, Theme.BadText,
+            Theme.FillRound(g, tr, tr.Height / 2, LeakExpected ? Theme.Tint(Theme.Warn, 0.8f) : Theme.BadSoft2, Theme.Tint(line, 0.4f));
+            TextRenderer.DrawText(g, _leak, Theme.Small, tr, text,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         }
 

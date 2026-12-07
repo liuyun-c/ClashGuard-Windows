@@ -49,12 +49,23 @@ namespace ClashGuard
         public List<string> OtherClients = new List<string>(); // other proxy clients running (v2rayN, sing-box, xray...)
         public string ForeignProxy;       // the system proxy when it points somewhere other than Clash Verge; else null
         public bool HelpersOutdated;      // the watchdog (or another helper) in the guard dir is not this version's: 更新自愈任务
+        public DateTime? VergeQuitSince;  // local time the watchdog took the filters off because Clash Verge was quit; null otherwise
+        public bool StrictVerge;          // 退出 Clash Verge 后直接联网 is off (strict-verge.txt): the filters stay while it is quit
 
         /// <summary>
         /// Paused (暂停保护): a pause is set and the filters are off. Once the time has come the
         /// watchdog puts them back within a minute; until then this still reads true.
         /// </summary>
         public bool Paused { get { return PauseUntil.HasValue && !OffFlag && !KillSwitchOn; } }
+
+        /// <summary>
+        /// Direct because Clash Verge is quit (退出 Clash Verge 后直接联网): the watchdog took the filters
+        /// off and puts them back within a minute of Clash Verge running again. Protection itself stays on.
+        /// </summary>
+        public bool VergeQuit { get { return VergeQuitSince.HasValue && !OffFlag && !Paused && !KillSwitchOn; } }
+
+        /// <summary>Protection is switched on: the filters are in place, or off only for a pause or a quit Clash Verge.</summary>
+        public bool ProtectionOn { get { return Deployed && !OffFlag && (KillSwitchOn || VergeQuit); } }
 
         /// <summary>Direct programs whose file is gone (an update moved them): they cannot go direct now.</summary>
         public List<string> MissingDirectApps { get { return DirectApps.Where(p => !ClashGuard.DirectApps.Exists(p)).ToList(); } }
@@ -236,6 +247,8 @@ namespace ClashGuard
         public string Advice = "";
         /// <summary>TunDown because Clash Verge is not running (quit, or not started at login): the overview offers to open it.</summary>
         public bool VergeClosed;
+        /// <summary>Off for now because Clash Verge is quit (LocalState.VergeQuit): direct, back when it runs again.</summary>
+        public bool VergeQuit;
         /// <summary>Protected, but the helper scripts in the guard dir are older than this version: the overview offers 更新自愈任务.</summary>
         public bool UpdateHelpers;
     }
@@ -350,6 +363,8 @@ namespace ClashGuard
             try { s.Folder = FolderAcl.Cached(); }
             catch (Exception e) { App.Log("folder acl: " + e.Message); }
             s.PauseUntil = ReadPause();
+            s.VergeQuitSince = ReadVergeQuit();
+            s.StrictVerge = File.Exists(Paths.StrictVergeFile);
             s.VergeVersion = VergeVersion();
             s.HelpersOutdated = s.Deployed && HelpersOutdated();
             return s;
@@ -409,6 +424,19 @@ namespace ClashGuard
                 if (DateTime.TryParse(File.ReadAllText(Paths.PauseFile).Trim(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out t))
                     return t.ToLocalTime();
                 return DateTime.Now; // unreadable: the watchdog ends it at its next run
+            }
+            catch { return null; }
+        }
+
+        static DateTime? ReadVergeQuit()
+        {
+            try
+            {
+                if (!File.Exists(Paths.VergeClosedFile)) return null;
+                DateTime t;
+                if (DateTime.TryParse(File.ReadAllText(Paths.VergeClosedFile).Trim(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out t))
+                    return t.ToLocalTime();
+                return DateTime.Now;
             }
             catch { return null; }
         }
@@ -876,6 +904,16 @@ namespace ClashGuard
         }
 
         /// <summary>
+        /// No STUN server answered, not even a domestic one (the DIRECT control): UDP itself was
+        /// not working, so the check says nothing about leaks. Seen right after boot or a network
+        /// change, while the TUN and the core are still coming up.
+        /// </summary>
+        public static bool UdpUnsure(UdpState u)
+        {
+            return u != null && !u.Domestic.Any(d => d.Ok) && !u.Overseas.Any(o => o.Ok);
+        }
+
+        /// <summary>
         /// claude.ai saw a mainland address or the real IP: the Claude rules at the top of the
         /// profile do not lead to the residential exit, even when everything else does.
         /// </summary>
@@ -980,6 +1018,15 @@ namespace ClashGuard
                 if (leak) v.Advice = L.T("海外网站目前看到的是国内 IP（真实 IP）。\n", "Overseas sites currently see your domestic (real) IP.\n") + v.Advice;
                 return v;
             }
+            if (l.VergeQuit)
+            {
+                v.State = Overall.Off; v.Severity = Severity.Warn; v.VergeQuit = true;
+                v.Headline = L.T("Clash Verge 已退出，当前直连", "Clash Verge is quit: direct access");
+                v.Advice = L.T("退出 Clash Verge 后，断网保护暂时放行，所有程序都用真实 IP 联网。\n", "With Clash Verge quit, protection lets traffic through for now: every program uses your real IP.\n") +
+                           L.T("重新打开 Clash Verge，1 分钟内自动恢复保护。需要住宅 IP 的程序（例如 Claude）请等 Clash Verge 连上后再用。",
+                               "Open Clash Verge again and protection is back within a minute. Wait until it connects before using anything that needs the residential IP, such as Claude.");
+                return v;
+            }
             // Unreadable is not the same as open: judge by the other signals instead of alarming.
             if (l.KillSwitchMissing)
             {
@@ -1026,12 +1073,23 @@ namespace ClashGuard
             if (!l.ClientRunning && !l.TunUp)
             {
                 // Quit on purpose (to go online without the proxy) or not started at login: the
-                // filters let nothing out without its TUN. Say so, rather than send people to its settings.
+                // filters let nothing out without its TUN. Say so, rather than send people to its
+                // settings. Unless strict, the watchdog takes them off once it has seen it quit.
                 v.State = Overall.TunDown; v.Severity = Severity.Warn; v.VergeClosed = true;
                 v.Headline = L.T("Clash Verge 没有运行，网络已断开", "Clash Verge is not running: offline");
-                v.Advice = L.T("断网保护只放行经过 Clash Verge 的流量，所以 Clash Verge 退出后网络会断开，这样真实 IP 不会泄漏。重启电脑也不会解除。\n", "Protection only lets traffic out through Clash Verge, so the network is cut while Clash Verge is closed and your real IP cannot leak. Restarting the PC does not change that.\n") +
-                           L.T("点击「打开 Clash Verge」，连上后网络会自动恢复。想不走代理直接上网，请先关闭断网保护，再退出 Clash Verge。", "Click Open Clash Verge; the network comes back once it connects. To go online without the proxy, turn protection off first, then quit Clash Verge.") +
-                           OthersAdvice(l, "\n");
+                if (l.StrictVerge)
+                    v.Advice = L.T("断网保护只放行经过 Clash Verge 的流量，设置中也关闭了「退出 Clash Verge 后直接联网」，所以 Clash Verge 退出后网络保持断开，真实 IP 不会泄漏。\n", "Protection only lets traffic out through Clash Verge, and \"Go online directly when Clash Verge is quit\" is off in Settings, so the network stays cut while Clash Verge is closed and your real IP cannot leak.\n") +
+                               L.T("点击「打开 Clash Verge」，连上后网络会自动恢复。想不走代理直接上网，请先关闭断网保护，或在设置中打开这一项。", "Click Open Clash Verge; the network comes back once it connects. To go online without the proxy, turn protection off, or turn that setting on.");
+                else if (l.HelpersOutdated)
+                {
+                    v.UpdateHelpers = true;
+                    v.Advice = L.T("系统里的自愈任务还是旧版本，Clash Verge 退出后会一直断网。点击「更新自愈任务」（会弹出管理员确认）后，退出 Clash Verge 约 1 分钟就会自动放行直连。\n", "The watchdog on this PC is an older version, which keeps the network cut while Clash Verge is closed. Click Update the watchdog (Windows asks for administrator approval); after that, quitting Clash Verge lets traffic through directly in about a minute.\n") +
+                               L.T("要走代理，点击「打开 Clash Verge」，连上后网络会自动恢复。", "To use the proxy, click Open Clash Verge; the network comes back once it connects.");
+                }
+                else
+                    v.Advice = L.T("如果是你退出了 Clash Verge，断网保护会在 1-2 分钟后自动放行，直接用真实 IP 上网（刚登录 Windows 时多等 2 分钟，留给 Clash Verge 启动）。\n", "If you quit Clash Verge, protection lets traffic through directly (your real IP) in 1-2 minutes; right after you sign in to Windows it waits 2 more minutes for Clash Verge to start.\n") +
+                               L.T("要走代理，点击「打开 Clash Verge」，连上后网络会自动恢复。", "To use the proxy, click Open Clash Verge; the network comes back once it connects.");
+                v.Advice += OthersAdvice(l, "\n");
                 return v;
             }
             if (!l.ServiceRunning || !l.TunUp)

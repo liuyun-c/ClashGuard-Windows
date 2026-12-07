@@ -40,6 +40,34 @@ if (-not (Test-Path -LiteralPath (Join-Path $ClashVergeDir 'clash-verge.exe'))) 
     )
     if ($d) { $ClashVergeDir = $d }
 }
+# A network adapter's status by its name ('' when there is none, or it is disabled). .NET
+# answers in a few ms; the first Get-NetAdapter in a process takes most of a second.
+function Get-NicStatus([string]$Name) {
+    foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ($n.Name -eq $Name) { return [string]$n.OperationalStatus }
+    }
+    return ''
+}
+# A ClashGuard scheduled task, and a Windows Firewall rule of the old kill switch (group
+# ClashGuard). Through COM these take a few ms; the cmdlets (the fallback) about a second each.
+function Test-GuardTask {
+    try {
+        $s = New-Object -ComObject Schedule.Service
+        $s.Connect()
+        foreach ($t in $s.GetFolder('\').GetTasks(1)) { if ($t.Name -match '^ClashGuard') { return $true } }
+        return $false
+    } catch {
+        return [bool](Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' })
+    }
+}
+function Test-GuardFirewallRule {
+    try {
+        foreach ($r in (New-Object -ComObject HNetCfg.FwPolicy2).Rules) { if ($r.Grouping -eq 'ClashGuard') { return $true } }
+        return $false
+    } catch {
+        return [bool](Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue)
+    }
+}
 function Test-Port($port) {
     try {
         $c = New-Object Net.Sockets.TcpClient
@@ -127,8 +155,8 @@ if (-not (Test-Path 'C:\ProgramData\clash-verge-service\cores\verge-mihomo.exe')
 if (-not (Test-Path $profile)) { Fail 'profile guard.yaml missing' }
 $profilesYaml = Get-Content (Join-Path $verge 'profiles.yaml') -Raw
 if ($profilesYaml -notmatch 'current:\s*guard') { Fail 'current profile is not guard' }
-if (Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' }) { Fail 'ClashGuard task exists; run off.ps1 first' }
-if (Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue) { Fail 'ClashGuard firewall rules exist; run off.ps1 first' }
+if (Test-GuardTask) { Fail 'ClashGuard task exists; run off.ps1 first' }
+if (Test-GuardFirewallRule) { Fail 'ClashGuard firewall rules exist; run off.ps1 first' }
 $rp1 = Join-Path $verge 'ruleset\loyalsoldier-direct.yaml'
 $rp2 = Join-Path $verge 'ruleset\loyalsoldier-cncidr.yaml'
 # Only required when the profile uses the Loyalsoldier rule providers; Mihomo
@@ -164,11 +192,13 @@ function Get-DefaultRoutes([bool]$tun) {
     $idx = Get-TunIndexes
     @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Where-Object { ($idx -contains $_.InterfaceIndex) -eq $tun })
 }
-Get-Process clash-verge, verge-mihomo, verge-mihomo-alpha -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Seconds 3
+$vergeProcs = @(Get-Process clash-verge, verge-mihomo, verge-mihomo-alpha -ErrorAction SilentlyContinue)
+$vergeProcs | Stop-Process -Force -ErrorAction SilentlyContinue
+if ($vergeProcs.Count -gt 0) { Start-Sleep -Seconds 1 }
 Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-for ($i = 0; $i -lt 30; $i++) {
-    Start-Sleep -Seconds 1
+# Up to 30 s, looked at every half second.
+for ($i = 0; $i -lt 60; $i++) {
+    Start-Sleep -Milliseconds 500
     if (@(Get-DefaultRoutes $true).Count -eq 0) { break }
     # The Clash Verge service may have started its core again: Clash Verge restarts it below.
     Get-Process verge-mihomo, verge-mihomo-alpha, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -228,22 +258,29 @@ if ($cfgText -match '(?m)^ipv6:\s*true' -or $cfgText -match '(?m)^\s*stack:\s*mi
 Log 'verge config hardened'
 Start-Process explorer.exe -ArgumentList (Join-Path $ClashVergeDir 'clash-verge.exe')
 
+# Up to 60 s, looked at every half second.
 $tunOk = $false
-for ($i = 0; $i -lt 60; $i++) {
-    Start-Sleep -Seconds 2
-    $tun = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
-    if ($tun -and $tun.Status -eq 'Up') { $tunOk = $true; break }
+for ($i = 0; $i -lt 120; $i++) {
+    Start-Sleep -Milliseconds 500
+    if ((Get-NicStatus 'Meta') -eq 'Up') { $tunOk = $true; break }
 }
 if (-not $tunOk) { RestoreV2rayN; Fail 'TUN Meta not Up' }
 # A TUN that never went away is up at once: give Clash Verge time to restart its core.
 if ($metaLeft) { Start-Sleep -Seconds 15 }
 
-$defaults = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -eq 'Meta' }
+# The default route can follow the adapter by a moment: up to 10 s. (-InterfaceAlias filters in
+# the query; Where-Object over every default route is far slower.)
+$defaults = $null
+for ($i = 0; $i -lt 20; $i++) {
+    $defaults = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceAlias 'Meta' -ErrorAction SilentlyContinue
+    if ($defaults) { break }
+    Start-Sleep -Milliseconds 500
+}
 if (-not $defaults) { RestoreV2rayN; Fail 'default route not via Meta' }
 
 # The core may still be selecting a node right after it starts: try a few times.
 for ($i = 0; $i -lt 3; $i++) {
-    if ($i -gt 0) { Start-Sleep -Seconds 5 }
+    if ($i -gt 0) { Start-Sleep -Seconds 3 }
     $code = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 25 https://www.google.com/generate_204
     Log "noproxy_http=$code"
     if ($code -match '^(204|200)$') { break }

@@ -8,7 +8,7 @@ The kill switch exists so that when the proxy fails, the whole PC goes offline a
 
 Work through the steps below in order; stop as soon as one fixes it. Restarting the PC does **not** lift the kill switch: the filters are in effect from boot, on purpose.
 
-**Quitting Clash Verge cuts the network too.** Protection only lets traffic out through Clash Verge: quitting ClashGuard does not affect the network, but once Clash Verge is closed as well, no program can get online. To go online without the proxy, turn protection off first (step 2), then quit Clash Verge. When you quit ClashGuard from its tray icon, you can also choose Turn off and quit.
+**Right after you quit Clash Verge, the network is cut for 1-2 minutes.** Protection only lets traffic out through Clash Verge. Quitting ClashGuard does not affect the network; after you quit Clash Verge from its tray icon, the watchdog lets traffic through directly once it is sure Clash Verge is gone (two checks about a minute apart), and not in the first 2 minutes after you sign in to Windows, which are left for Clash Verge to start. If "Go online directly when Clash Verge is quit" is off in Settings → Setup, or the watchdog is an older version (the overview offers Update the watchdog), the network stays cut while Clash Verge is quit: turn protection off (step 2) to go online.
 
 ## 1. Open Clash Verge and wait a minute
 

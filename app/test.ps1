@@ -582,7 +582,7 @@ if ($got -eq $want) { Write-Host 'PASS watchdog pause handling' } else { Write-H
 # once it has been stopped 90 s, set to start with Windows (or Clash Verge is open), and no setup or
 # disruptive test is going on. Plus the process names it waits for.
 $fn = [regex]::Match($wd, '(?s)function Get-ServiceStep.*?\r?\n\}\r?\n').Value
-$setupRe = [regex]::Match($wd, "ProcessName -match '([^']+)'").Groups[1].Value
+$setupRe = [regex]::Match($wd, "setupPattern = '([^']+)'").Groups[1].Value
 $svcCase = Join-Path $work 'service-step.ps1'
 $body = $fn + @'
 $now = [datetime]::UtcNow
@@ -610,6 +610,113 @@ $got = $(if ($o -match 'STEPS (.+)') { $Matches[1].Trim() } else { 'error: ' + $
 $want = 'running:clear disabled:clear manualshut:clear manualopen:start first:note future:note recent:wait long:start setup:setup test:test none:clear | ' +
         'Clash.Verge_2.5.11_x64-setup=True clash-verge-service-install=True clash-verge-service-uninstall=True clash-verge=False verge-mihomo=False clash-verge-service=False'
 if ($got -eq $want) { Write-Host 'PASS watchdog Clash Verge service handling' } else { Write-Host "FAIL watchdog service : $got"; $fail++ }
+
+# 退出 Clash Verge 后直接联网: the watchdog's Get-VergeStep, cut out of the script. The filters come
+# off ('open') only when the window, the core and the TUN are all known to be gone, no setup runs,
+# someone has been signed in for 2 minutes, and two runs at least 50 s apart saw it closed; once
+# open they stay off until any of that changes. Anything unknown keeps them.
+$fn = [regex]::Match($wd, '(?s)function Get-VergeStep.*?\r?\n\}\r?\n').Value
+$vergeCase = Join-Path $work 'verge-step.ps1'
+$body = $fn + @'
+$now = [datetime]::UtcNow
+$long = $now.AddHours(-1)
+$cases = [ordered]@{
+    running    = @($false, $true, $true, $null, $long, @(), $false)
+    window     = @($false, $true, $false, $long, $long, @(), $false)
+    core       = @($false, $false, $true, $long, $long, @(), $false)
+    strict     = @($true, $false, $false, $long, $long, @(), $true)
+    noproc     = @($false, $null, $false, $long, $long, @(), $true)
+    nocore     = @($false, $false, $null, $long, $long, @(), $false)
+    setup      = @($false, $false, $false, $long, $long, @('Clash.Verge_2.5.11_x64-setup'), $true)
+    nologon    = @($false, $false, $false, $long, $null, @(), $true)
+    signedin   = @($false, $false, $false, $long, $now.AddSeconds(-30), @(), $false)
+    futurelog  = @($false, $false, $false, $long, $now.AddMinutes(5), @(), $false)
+    first      = @($false, $false, $false, $null, $long, @(), $false)
+    futuregone = @($false, $false, $false, $now.AddMinutes(5), $long, @(), $false)
+    recent     = @($false, $false, $false, $now.AddSeconds(-20), $long, @(), $false)
+    gone       = @($false, $false, $false, $now.AddSeconds(-61), $long, @(), $false)
+    stayopen   = @($false, $false, $false, $null, $now.AddSeconds(-30), @(), $true)
+    reopened   = @($false, $true, $false, $null, $long, @(), $true)
+}
+$out = foreach ($k in $cases.Keys) { $c = $cases[$k]; $k + ':' + (Get-VergeStep $c[0] $c[1] $c[2] $c[3] $c[4] $now ([string[]]$c[5]) $c[6]) }
+Write-Host ('STEPS ' + ($out -join ' '))
+'@
+[IO.File]::WriteAllText($vergeCase, $body, (New-Object Text.UTF8Encoding($true)))
+$o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $vergeCase 2>&1 | Out-String)
+$got = $(if ($o -match 'STEPS (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+$want = 'running:running window:running core:running strict:strict noproc:unknown nocore:unknown setup:setup nologon:nologon ' +
+        'signedin:starting futurelog:starting first:note futuregone:note recent:wait gone:open stayopen:open reopened:running'
+if ($got -eq $want) { Write-Host 'PASS watchdog Clash Verge quit handling' } else { Write-Host "FAIL watchdog Clash Verge quit : $got"; $fail++ }
+# Only 'open' takes the filters off, and the step that does it removes them only from there.
+$openOnly = ([regex]::Matches($wd, 'Guard\]::Remove\(\)')).Count -eq 1 -and $wd -match '(?s)if \(\$vergeOpen\) \{\s+\$s = \[ClashGuardWfp\.Guard\]::Read\(\).{0,400}Guard\]::Remove\(\)'
+if ($openOnly) { Write-Host 'PASS watchdog removes filters only for a quit Clash Verge' } else { Write-Host 'FAIL watchdog filter removal is not limited to the open step'; $fail++ }
+
+# 关闭保护并退出 (quit_verge.ps1): a core the Clash Verge service runs gets its TUN turned off (the
+# service would start a killed one again), any other is ended; a system proxy or PAC on this PC
+# is cleared, any other left alone.
+$qv = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\quit_verge.ps1'), [Text.Encoding]::UTF8)
+$fn = [regex]::Match($qv, '(?s)function Get-CoreStep.*?\r?\n\}\r?\n').Value + [regex]::Match($qv, '(?s)function Test-Loopback.*?\r?\n\}\r?\n').Value
+$quitCase = Join-Path $work 'quit-verge.ps1'
+$body = $fn + @'
+$svc = @('4321')
+$cases = [ordered]@{
+    none    = @()
+    service = @([pscustomobject]@{ Pid = 10; Parent = 4321 })
+    mixed   = @([pscustomobject]@{ Pid = 10; Parent = 999 }, [pscustomobject]@{ Pid = 11; Parent = 4321 })
+    orphan  = @([pscustomobject]@{ Pid = 10; Parent = 999 })
+}
+$steps = foreach ($k in $cases.Keys) { $k + ':' + (Get-CoreStep $cases[$k] $svc) }
+$addr = [ordered]@{
+    plain = '127.0.0.1:7897'; scheme = 'http=127.0.0.1:7897;https=127.0.0.1:7897'; pac = 'http://127.0.0.1:33331/commands/pac'
+    local = 'localhost:7890'; v6 = '[::1]:7897'; corp = 'proxy.corp.example:8080'; lan = '10.0.0.1:8080'; like = '1127.0.0.1:80'; empty = ''
+}
+$loop = foreach ($k in $addr.Keys) { $k + '=' + (Test-Loopback $addr[$k]) }
+Write-Host ('STEPS ' + ($steps -join ' ') + ' | ' + ($loop -join ' '))
+'@
+[IO.File]::WriteAllText($quitCase, $body, (New-Object Text.UTF8Encoding($true)))
+$o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $quitCase 2>&1 | Out-String)
+$got = $(if ($o -match 'STEPS (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+$want = 'none:none service:tunoff mixed:tunoff orphan:kill | plain=True scheme=True pac=True local=True v6=True corp=False lan=False like=False empty=False'
+if ($got -eq $want) { Write-Host 'PASS quit_verge core and proxy handling' } else { Write-Host "FAIL quit_verge : $got"; $fail++ }
+# Protection goes off first, and Clash Verge is left alone when that fails; the Clash Verge service
+# is never stopped (Clash Verge needs it the next time it opens).
+$order = $qv -match '(?s)& \$OffScript.{0,400}exit 1\s*\}.*\$gui = Get-Gui'
+$noStop = $qv -notmatch '(?i)Stop-Service|sc(\.exe)?\s+stop|Set-Service'
+if ($order -and $noStop) { Write-Host 'PASS quit_verge turns protection off first and leaves the service running' } else { Write-Host "FAIL quit_verge order=$order noStop=$noStop"; $fail++ }
+# 开启保护 from the tray: the acceptance is left to the tray, and only then.
+$dep = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\deploy.ps1'), [Text.Encoding]::UTF8)
+if ($dep -match '\[switch\]\$SkipAcceptance' -and $dep -match '(?s)if \(\$SkipAcceptance\) \{.{0,200}\} elseif \(Test-Path -LiteralPath \$acceptance\)') { Write-Host 'PASS deploy skips the acceptance only when asked' } else { Write-Host 'FAIL deploy -SkipAcceptance'; $fail++ }
+
+# Faster 开启保护: the 204 checks (2 s or more each through the proxy chain) run in the background.
+# The helpers are the same in each script, and work: a missing adapter is '', and a refused proxy
+# gives 000 (no network needed).
+$ki = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\killswitch_install.ps1'), [Text.Encoding]::UTF8)
+$co = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\cutover.ps1'), [Text.Encoding]::UTF8)
+function Get-Fn([string]$Text, [string]$Name) { [regex]::Match($Text, '(?s)function ' + $Name + '\b.*?\r?\n\}\r?\n').Value }
+$same = $true
+foreach ($n in 'Get-NicStatus', 'Start-Curl', 'Wait-Curl') {
+    $a = Get-Fn $dep $n
+    if (-not $a -or $a -ne (Get-Fn $ki $n)) { $same = $false }
+}
+if (-not (Get-Fn $co 'Get-NicStatus') -or (Get-Fn $co 'Get-NicStatus') -ne (Get-Fn $dep 'Get-NicStatus')) { $same = $false }
+if ((Get-Fn $co 'Test-GuardTask') -ne (Get-Fn $dep 'Test-GuardTask')) { $same = $false }
+$helperCase = Join-Path $work 'deploy-helpers.ps1'
+$body = (Get-Fn $dep 'Get-NicStatus') + (Get-Fn $dep 'Start-Curl') + (Get-Fn $dep 'Wait-Curl') + @'
+$first = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces())[0]
+$nic = (Get-NicStatus 'ClashGuard-no-such-adapter') -eq '' -and (Get-NicStatus $first.Name) -eq [string]$first.OperationalStatus
+$p1 = Start-Curl '-x http://127.0.0.1:1' 5
+$p2 = Start-Curl '-x http://127.0.0.1:1' 5
+Write-Host ('HELPERS nic=' + $nic + ' curl=' + (Wait-Curl $p1) + ',' + (Wait-Curl $p2))
+'@
+[IO.File]::WriteAllText($helperCase, $body, (New-Object Text.UTF8Encoding($true)))
+$o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $helperCase 2>&1 | Out-String)
+$got = $(if ($o -match 'HELPERS (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+if ($same -and $got -eq 'nic=True curl=000,000') { Write-Host 'PASS deploy helpers (adapter status, background 204)' } else { Write-Host "FAIL deploy helpers same=$same : $got"; $fail++ }
+# The order that keeps it safe: deploy has its 204 before it changes the browsers or the filters,
+# and tells the kill switch install so; the install starts both post-block checks before it waits.
+$depOrder = $dep -match '(?s)\$egress = Start-Curl.*?0a\. The program folder.*?Wait-Curl \$egress.*?2b\. Browser WebRTC.*?& \$install -ClashVergeDir \$ClashVergeDir -EgressChecked'
+$kiOrder = $ki -match '(?s)if \(-not \$EgressChecked\) \{ \$egress = Start-Curl.*?Wait-Curl \$egress.*?Guard\]::Apply\(\$plan\).*?\$p1 = Start-Curl.{0,80}\$p2 = Start-Curl.*?\$c1 = Wait-Curl \$p1'
+if ($depOrder -and $kiOrder) { Write-Host 'PASS turning on checks the egress before any change, and in parallel after' } else { Write-Host "FAIL egress order deploy=$depOrder install=$kiOrder"; $fail++ }
 
 if ($fail -gt 0) { Write-Host "$fail failed"; exit 1 }
 Write-Host 'all passed'

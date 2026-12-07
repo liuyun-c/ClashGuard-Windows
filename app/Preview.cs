@@ -153,7 +153,7 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|helpers]
+        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|udpunsure|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|vergestrict|vergeold|vergequit|helpers]
         /// [WxH] [page] [arg]: the window at that client size in 96-DPI pixels (default 1140x800; narrower than 940
         /// shrinks the side bar to icons, and a narrow overview stacks in one column), showing page:
         /// overview (default), ipsuper|ippure|netcoffee (loads the real site; arg = milliseconds to wait,
@@ -221,6 +221,7 @@ namespace ClashGuard
                     break;
                 case "bad": x.Overseas = new ExitInfo { Ok = false, Error = "超时" }; streak = 2; l.TunUp = false; break;
                 case "leak": x.Overseas = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "中国 上海 电信", Country = "CN" }; break;
+                case "udpunsure": x.Udp.Domestic[0] = new StunReply { Server = "stun.miwifi.com:3478", Error = "无响应" }; break;
                 case "udpleak": x.Udp.Overseas[0] = new StunReply { Server = "stun.l.google.com:19302", Mapped = "198.51.100.23" }; break;
                 case "claudeleak": x.Claude = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "CN", Country = "CN" }; break;
                 case "hosting":
@@ -244,8 +245,20 @@ namespace ClashGuard
                 // After an update: the watchdog in the guard dir is still the old version's.
                 case "helpers": l.HelpersOutdated = true; break;
                 case "vergeclosed":
+                case "vergestrict":
+                case "vergeold":
                     l.ClientRunning = false; l.TunUp = false;
+                    l.StrictVerge = state == "vergestrict"; l.HelpersOutdated = state == "vergeold";
                     x.Domestic = new ExitInfo { Ok = false, Error = "超时" }; x.Overseas = new ExitInfo { Ok = false, Error = "超时" }; streak = 2;
+                    break;
+                // The window was closed, but the service keeps its core (and the TUN): still the proxy.
+                case "guiclosed": l.ClientRunning = false; break;
+                // Clash Verge was quit and the watchdog took the filters off: direct, the real IP everywhere.
+                case "vergequit":
+                    l.ClientRunning = false; l.TunUp = false; l.VergeQuitSince = DateTime.Now.AddMinutes(-12);
+                    l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 };
+                    x.Overseas = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "中国 上海 电信", Country = "CN" };
+                    x.Claude = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "CN", Country = "CN" };
                     break;
             }
             Verdict v = Probe.Evaluate(l, x, streak);
@@ -355,7 +368,7 @@ namespace ClashGuard
             return Shot(RunnerForm.Preview(state), png);
         }
 
-        /// <summary>ClashGuard.exe --preview-dialog &lt;png&gt; [off|close|quit|info|error]: the themed message box with sample text.</summary>
+        /// <summary>ClashGuard.exe --preview-dialog &lt;png&gt; [off|close|quit|quitstrict|info|error]: the themed message box with sample text.</summary>
         public static int Dialog(string png, string kind)
         {
             DialogForm f;
@@ -371,7 +384,8 @@ namespace ClashGuard
                         "ClashGuard · 更新到 v0.4.2？", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, "下载并更新", "稍后再说");
                     break;
                 case "quit":
-                    f = new DialogForm(TrayApp.QuitText, TrayApp.QuitCaption, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning,
+                case "quitstrict":
+                    f = new DialogForm(TrayApp.QuitText(kind == "quit"), TrayApp.QuitCaption, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning,
                         MessageBoxDefaultButton.Button2, TrayApp.QuitOffLabel, TrayApp.QuitKeepLabel);
                     break;
                 case "info":

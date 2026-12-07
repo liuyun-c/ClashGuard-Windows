@@ -39,6 +39,7 @@ namespace ClashGuard
         ExitState _exits;
         Verdict _verdict = new Verdict { State = Overall.Checking, Severity = Severity.Neutral, Headline = L.T("正在检查…", "Checking…") };
         int _overseasFailStreak;
+        int _udpRetries; // slow checks brought forward in a row because no STUN server answered
         DateTime _lastExitCheck = DateTime.MinValue, _lastSlowCheck = DateTime.MinValue;
         int _localBusy, _exitBusy;
         Overall? _notified;
@@ -369,6 +370,19 @@ namespace ClashGuard
 
         void OnExits(ExitState x)
         {
+            if (x.Udp != null)
+            {
+                // No STUN server answered, not even the domestic control (UDP was not up yet,
+                // as right after boot): 无法确认 would stay for 5 minutes. Make the next exit
+                // check (1 minute) a slow one, at most 3 times in a row.
+                if (!Probe.UdpUnsure(x.Udp)) _udpRetries = 0;
+                else if (_udpRetries < 3)
+                {
+                    _udpRetries++;
+                    _lastSlowCheck = DateTime.MinValue;
+                    App.Log("stun: no server answered, checking again at the next exit check (" + _udpRetries + "/3)");
+                }
+            }
             if (_exits != null)
             {
                 // not re-checked this time
@@ -423,7 +437,7 @@ namespace ClashGuard
                 Balloon(10000, L.T("ClashGuard 受到安全软件限制", "ClashGuard is restricted by security software"), FirstLine(RestrictedText.Replace("\n", " ")), ToolTipIcon.Warning);
             }
             _verdict = Probe.Evaluate(_local, _exits, _overseasFailStreak);
-            History.State(_verdict.State, _local != null && _local.Paused);
+            History.State(_verdict.State, _local == null ? "" : _local.Paused ? "paused" : _local.VergeQuit ? "verge" : "");
             _tray.Icon = IconFor(_verdict, SystemInformation.SmallIconSize.Width);
             string tip = "ClashGuard · " + _verdict.Headline;
             _tray.Text = tip.Length > 63 ? tip.Substring(0, 62) + "…" : tip;
@@ -694,7 +708,7 @@ namespace ClashGuard
         {
             LocalState l = _local;
             bool deployed = l != null && l.Deployed;
-            bool on = deployed && !l.OffFlag && l.KillSwitchOn;
+            bool on = l != null && l.ProtectionOn;
             _miHeadline.Text = _verdict.Headline;
             Image old = _miHeadline.Image;
             _miHeadline.Image = BitmapFor(_verdict, Ui.Px(16));
@@ -703,7 +717,7 @@ namespace ClashGuard
             // One item: off while protected, resume while paused, on otherwise (on a fresh machine it opens the wizard).
             _miToggle.Text = on ? L.T("关闭断网保护（临时）…", "Turn protection off (for now)…") : paused ? L.T("立即恢复断网保护", "Resume protection now") : deployed ? "开启断网保护" : "开始部署…";
             _miToggle.Enabled = on ? deployed : Paths.ScriptsDir != null;
-            _miPause.Visible = on;
+            _miPause.Visible = on && !l.VergeQuit;
             _miPause.Enabled = Paths.ScriptsDir != null;
             _miRestore.Enabled = RestoreAvailable;
             _miAcceptance.Enabled = Paths.ScriptsDir != null;
@@ -769,7 +783,7 @@ namespace ClashGuard
         public void ToggleProtection(IWin32Window owner)
         {
             LocalState l = _local;
-            bool on = l != null && l.Deployed && !l.OffFlag && l.KillSwitchOn;
+            bool on = l != null && l.ProtectionOn;
             if (on) TurnOff(owner);
             else if (l != null && l.Deployed && l.Paused) ResumeProtection(owner);
             else TurnOn(owner);
@@ -804,6 +818,15 @@ namespace ClashGuard
             RunAction(ScriptAction.Resume(), owner);
         }
 
+        /// <summary>
+        /// 设置 → 退出 Clash Verge 后直接联网 (UAC). The script brings the helper scripts up to date
+        /// first, so the watchdog knows the setting; <paramref name="done"/> runs on the UI thread after.
+        /// </summary>
+        public void SetVergeQuit(IWin32Window owner, bool direct, Action done)
+        {
+            if (!RunAction(ScriptAction.VergeQuit(direct), owner, code => { if (done != null) Post(done); }) && done != null) done();
+        }
+
         /// <summary>更新自愈任务: this version's helper scripts into the guard dir (UAC), protection stays on.</summary>
         public void UpdateHelpers(IWin32Window owner)
         {
@@ -836,7 +859,42 @@ namespace ClashGuard
         {
             LocalState l = _local;
             if (l == null || !l.Deployed) ShowWizard();
-            else RunAction(ScriptAction.On(), owner);
+            // Quick: the filters go in (about 10 s), and the acceptance follows in the background.
+            else RunAction(ScriptAction.On("auto", true), owner, code => { if (code == 0) AcceptAfterOn(); });
+        }
+
+        /// <summary>After a quick 开启保护: the acceptance runs quietly, and a balloon says how it went.</summary>
+        void AcceptAfterOn()
+        {
+            if (_quiet != null || Paths.ScriptsDir == null) return;
+            try
+            {
+                _quiet = QuietRun.Start(ScriptAction.Acceptance(), r => { _quiet = null; OnAcceptanceAfterOn(r); });
+                App.Log("acceptance after on: started in the background");
+            }
+            catch (Exception e) { App.Log("acceptance after on: " + e.Message); }
+        }
+
+        void OnAcceptanceAfterOn(QuietRun r)
+        {
+            int pass = r.Tests.Count(t => t.State == "PASS"), fail = r.Tests.Count(t => t.State == "FAIL");
+            App.Log("acceptance after on: exit " + r.ExitCode + ", " + pass + " passed, " + fail + " failed");
+            if (r.Tests.Count == 0)
+                Balloon(10000, L.T("开启保护后的普通验收没有完成", "The acceptance after turning protection on did not finish"),
+                    L.T("断网保护本身已开启。点击打开「验收」页查看日志，或手动运行普通验收。", "Protection itself is on. Click to open the Acceptance page and see the log, or run the quiet tests yourself."),
+                    ToolTipIcon.Warning, OpenAcceptance);
+            else if (fail == 0)
+                Balloon(6000, L.T("断网保护已开启，普通验收全部通过", "Protection is on, and all quiet tests passed"),
+                    L.T("通过 " + pass + " 项。", pass + " passed."), ToolTipIcon.Info, OpenAcceptance);
+            else
+            {
+                TestResult first = r.Tests.First(t => t.State == "FAIL");
+                Balloon(15000, L.T("开启保护后，普通验收有 " + fail + " 项未通过", "After turning protection on, " + fail + " quiet test" + (fail == 1 ? "" : "s") + " failed"),
+                    RunnerForm.TestLabel(first.Number) + ". " + RunnerForm.TestName(first.Number) + "\n" +
+                    L.T("断网保护本身已开启。点击查看详情。", "Protection itself is on. Click for details."),
+                    ToolTipIcon.Warning, OpenAcceptance);
+            }
+            RefreshNow();
         }
 
         // The tools open as pages of the main window (no windows of their own).
@@ -1016,16 +1074,24 @@ namespace ClashGuard
         public static string QuitCaption { get { return L.T("ClashGuard · 退出 ClashGuard？", "ClashGuard · Quit ClashGuard?"); } }
         public static string QuitOffLabel { get { return L.T("关闭保护并退出", "Turn off and quit"); } }
         public static string QuitKeepLabel { get { return L.T("保持保护并退出", "Keep it on and quit"); } }
-        public static string QuitText
+        /// <summary>What quitting leaves behind; <paramref name="direct"/>: 退出 Clash Verge 后直接联网 is on (and the watchdog knows it).</summary>
+        public static string QuitText(bool direct)
         {
-            get
-            {
-                return L.T("退出后断网保护仍然有效，重启电脑也不会解除：\n\n", "Protection stays on after you quit, even across a restart:\n\n") +
-                       L.T("• Clash Verge 开着：照常上网，海外流量走代理。\n", "• With Clash Verge open: you get online as usual, overseas traffic through the proxy.\n") +
-                       L.T("• Clash Verge 也退出：所有程序都无法联网，这样真实 IP 不会泄漏。\n\n", "• With Clash Verge closed too: no program can get online, so your real IP cannot leak.\n\n") +
-                       L.T("想不走代理、直接上网，请选「关闭保护并退出」（会弹出管理员确认），之后就可以退出 Clash Verge 了。", "To go online without the proxy, choose Turn off and quit (Windows asks for administrator approval); after that you can quit Clash Verge.");
-            }
+            string head = L.T("退出后断网保护仍然有效，重启电脑也不会解除：\n\n", "Protection stays on after you quit, even across a restart:\n\n") +
+                          L.T("• Clash Verge 开着：照常上网，海外流量走代理。\n", "• With Clash Verge open: you get online as usual, overseas traffic through the proxy.\n");
+            string off = L.T("选「关闭保护并退出」：断网保护和 Clash Verge（代理）一起关闭，之后所有程序直接用真实 IP 上网（会弹出管理员确认）。",
+                             "Turn off and quit switches protection off and quits Clash Verge (the proxy) too; after that every program goes online directly with your real IP (Windows asks for administrator approval).");
+            if (direct)
+                return head +
+                       L.T("• Clash Verge 也退出：1-2 分钟后自动放行，所有程序直接用真实 IP 联网；再打开 Clash Verge，保护自动恢复。\n\n", "• With Clash Verge quit too: after 1-2 minutes traffic goes out directly with your real IP; open Clash Verge again and protection comes back by itself.\n\n") +
+                       off;
+            return head +
+                   L.T("• Clash Verge 也退出：所有程序都无法联网，这样真实 IP 不会泄漏。\n\n", "• With Clash Verge closed too: no program can get online, so your real IP cannot leak.\n\n") +
+                   off;
         }
+
+        /// <summary>Quitting Clash Verge gives direct access here: the setting is on and the watchdog is this version's.</summary>
+        public static bool DirectOnQuit(LocalState l) { return l != null && !l.StrictVerge && !l.HelpersOutdated; }
 
         /// <summary>
         /// 退出 ClashGuard from the menu or 设置. While protection is on it says what quitting leaves
@@ -1036,20 +1102,31 @@ namespace ClashGuard
         public void Quit(IWin32Window owner)
         {
             LocalState l = _local;
-            bool on = l != null && l.Deployed && !l.OffFlag && l.KillSwitchOn;
+            bool on = l != null && l.ProtectionOn;
             if (!on) { ExitThread(); return; }
-            DialogResult r = Dialog.Show(owner, QuitText, QuitCaption, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning,
+            DialogResult r = Dialog.Show(owner, QuitText(DirectOnQuit(l)), QuitCaption, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2, QuitOffLabel, QuitKeepLabel);
             if (r == DialogResult.No) { ExitThread(); return; }
             if (r != DialogResult.Yes) return;
-            RunAction(ScriptAction.Off(), owner, code =>
+            // Clash Verge goes too (quit_verge.ps1), so the proxy stops with it; a folder without
+            // the script turns protection off only, as before.
+            string script = Paths.ScriptsDir == null ? null : Path.Combine(Paths.ScriptsDir, "quit_verge.ps1");
+            bool withVerge = script != null && File.Exists(script);
+            RunAction(withVerge ? ScriptAction.OffAndQuitVerge() : ScriptAction.Off(), owner, code =>
             {
-                if (code != 0) return; // the runner page says what went wrong; ClashGuard stays
-                App.Log("quit: protection turned off first");
+                // 4: protection is off, but Clash Verge's TUN is still up. Anything else that is not 0
+                // left protection as it was: the runner page says what went wrong; ClashGuard stays.
+                bool stillProxied = withVerge && code == 4;
+                if (code != 0 && !stillProxied) return;
+                App.Log("quit: protection turned off first" + (withVerge ? (stillProxied ? "; Clash Verge's TUN is still up" : "; Clash Verge quit") : ""));
+                string text = !withVerge
+                    ? L.T("断网保护已关闭，现在可以退出 Clash Verge，直接上网。\n\n需要时打开 ClashGuard，重新开启断网保护。", "Protection is off. You can quit Clash Verge now and go online directly.\n\nWhen you need it again, open ClashGuard and turn protection back on.")
+                    : stillProxied
+                    ? L.T("断网保护已关闭，但 Clash Verge 的代理没能自动停下（原因见执行页的日志），网络可能仍在走代理。\n\n请打开 Clash Verge，在托盘菜单中选择「退出」，之后就会直接上网。", "Protection is off, but Clash Verge's proxy did not stop by itself (the run log says why), so traffic may still go through it.\n\nOpen Clash Verge and choose Quit in its tray menu; after that you go online directly.")
+                    : L.T("断网保护和 Clash Verge 都已关闭，这台电脑现在直接上网（真实 IP）。\n\n要走代理时，打开 Clash Verge；要断网保护时，打开 ClashGuard 重新开启。", "Protection and Clash Verge are both off; this PC now goes online directly (your real IP).\n\nTo use the proxy, open Clash Verge; for protection, open ClashGuard and turn it back on.");
                 Post(() =>
                 {
-                    Dialog.Show(_form, L.T("断网保护已关闭，现在可以退出 Clash Verge，直接上网。\n\n需要时打开 ClashGuard，重新开启断网保护。", "Protection is off. You can quit Clash Verge now and go online directly.\n\nWhen you need it again, open ClashGuard and turn protection back on."),
-                        "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    Dialog.Show(_form, text, "ClashGuard", MessageBoxButtons.OK, stillProxied ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
                     ExitThread();
                 });
             });

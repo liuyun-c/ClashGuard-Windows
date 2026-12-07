@@ -36,6 +36,8 @@ function Stop-Watchdog {
     New-Item -ItemType File -Path (Join-Path $guard 'off.flag') -Force | Out-Null
     # Off for good: a pause that was running has nothing left to end.
     Remove-Item -LiteralPath (Join-Path $guard 'pause-until.txt') -Force -ErrorAction SilentlyContinue
+    # ... nor does direct access while Clash Verge is quit (strict-verge.txt, the setting, stays).
+    Remove-Item -LiteralPath (Join-Path $guard 'verge-closed.txt'), (Join-Path $guard 'verge-gone.txt') -Force -ErrorAction SilentlyContinue
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -match 'ClashGuard\\watchdog\.ps1' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

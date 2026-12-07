@@ -2,8 +2,9 @@
   ClashGuard watchdog: runs as SYSTEM at startup, every minute (task ClashGuard) and every
   5 minutes (task ClashGuardRepair). Puts the WFP filters back in one transaction when any is
   missing, disabled or different from what this machine needs (a new Clash core path, a TUN
-  address that changed, the programs in direct-apps.txt), starts Clash Verge's service when
-  it stays stopped, and re-registers its own tasks.
+  address that changed, the programs in direct-apps.txt), takes them off while Clash Verge is
+  quit (unless strict-verge.txt says not to), starts Clash Verge's service when it stays
+  stopped, and re-registers its own tasks.
 #>
 param(
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge'
@@ -89,11 +90,82 @@ function Get-ServiceStep([string]$Status, [string]$StartType, [bool]$VergeUp, $S
     if ($Testing) { return 'test' }
     return 'start'
 }
+# 退出 Clash Verge 后放行直连 (on unless strict-verge.txt is in the guard dir). Clash Verge quit on
+# purpose leaves neither its window nor its core running (it has the service stop the core), and
+# then the filters come off until either runs again: the PC goes online directly without turning
+# protection off and on. Everything else keeps them, failing closed:
+#   running   the window, a core or the TUN is there (a core gone with the window open is a crash,
+#             a dead node or TUN turned off: exactly what the filters are for)
+#   strict    the user wants the network cut whenever Clash Verge is closed
+#   unknown   a process or adapter list failed
+#   setup     a Clash Verge setup or service (un)installer runs (an update closes it for a while)
+#   nologon   nobody is signed in (at boot, before Clash Verge can start)
+#   starting  signed in less than 2 minutes ago: Clash Verge may still be starting
+#   note      first seen gone: noted, the filters stay
+#   wait      gone for less than 50 s (so at least two runs a minute apart agree)
+#   open      take the filters off, or leave them off ($Open: they are off already for this, and
+#             stay off without waiting again, as long as someone is signed in)
+# $Gui and $Core are $true, $false or $null (unknown); $GoneSince and $LogonAt UTC or $null.
+function Get-VergeStep([bool]$Strict, $Gui, $Core, $GoneSince, $LogonAt, [datetime]$Now, [string[]]$Setup, [bool]$Open) {
+    if ($Strict) { return 'strict' }
+    if ($null -eq $Gui -or $null -eq $Core) { return 'unknown' }
+    if ($Gui -or $Core) { return 'running' }
+    if ($Setup.Count -gt 0) { return 'setup' }
+    if (-not $LogonAt) { return 'nologon' }
+    if ($Open) { return 'open' }
+    if ($LogonAt -gt $Now -or ($Now - $LogonAt).TotalSeconds -lt 120) { return 'starting' }
+    if (-not $GoneSince -or $GoneSince -gt $Now) { return 'note' }
+    if (($Now - $GoneSince).TotalSeconds -lt 50) { return 'wait' }
+    return 'open'
+}
+function Read-UtcFile([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    try {
+        return [datetime]::Parse(([System.IO.File]::ReadAllText($Path)).Trim(), [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+    } catch { return $null }
+}
+$setupPattern = '(?i)verge.*(setup|install)|clash-verge-service-(un)?install'
+function Get-VergeSetup {
+    return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match $setupPattern } |
+        ForEach-Object { $_.ProcessName } | Select-Object -Unique)
+}
 
 try {
     Stop-IfOff
     Stop-IfPaused
     if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
+
+    # 0. Clash Verge quit (see Get-VergeStep). verge-gone.txt: when it was first seen closed;
+    #    verge-closed.txt: the filters are off because it is quit (the app reads it). Both UTC.
+    $strictFile = Join-Path $guard 'strict-verge.txt'
+    $goneFile = Join-Path $guard 'verge-gone.txt'
+    $quitFile = Join-Path $guard 'verge-closed.txt'
+    $gui = $null; $core = $null; $logonAt = $null
+    try {
+        $gui = [bool](Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue)
+        $core = [bool](Get-Process -Name 'verge-mihomo', 'verge-mihomo-alpha' -ErrorAction SilentlyContinue)
+        if (-not $core) { $core = [bool](Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -eq 'Up' }) }
+    } catch { $gui = $null; $core = $null }
+    try {
+        # Signed in since: the oldest Explorer (none at the sign-in screen).
+        $shells = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" -ErrorAction Stop | ForEach-Object { $_.CreationDate } | Where-Object { $_ } | Sort-Object)
+        if ($shells.Count -gt 0) { $logonAt = ([datetime]$shells[0]).ToUniversalTime() }
+    } catch { $logonAt = $null }
+    $now = [datetime]::UtcNow
+    $wasOpen = Test-Path -LiteralPath $quitFile
+    $vstep = Get-VergeStep (Test-Path -LiteralPath $strictFile) $gui $core (Read-UtcFile $goneFile) $logonAt $now ([string[]](Get-VergeSetup)) $wasOpen
+    $vergeOpen = $vstep -eq 'open'
+    if ($vstep -eq 'note') {
+        try { [System.IO.File]::WriteAllText($goneFile, $now.ToString('o')) } catch { }
+        Log 'Clash Verge and its core are not running; the filters come off if it stays closed'
+    } elseif ($vstep -ne 'wait' -and -not $vergeOpen) {
+        if (Test-Path -LiteralPath $goneFile) { Remove-Item -LiteralPath $goneFile -Force -ErrorAction SilentlyContinue }
+        if ($wasOpen) {
+            Remove-Item -LiteralPath $quitFile -Force -ErrorAction SilentlyContinue
+            Log ('direct access ends (' + $vstep + '); the filters go back')
+        }
+    }
 
     # 1. The WFP filters. The plan has the existing core programs and the TUN address (from the
     #    adapter when it is up, else the one the installed filters use).
@@ -112,18 +184,41 @@ try {
         $direct = @(Get-Content -LiteralPath $directFile -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     }
     $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, 'Meta', [string[]]$direct)
-    $diff = [ClashGuardWfp.Guard]::Verify($plan)
-    if ($diff) {
-        # Last look at the flag and the pause: off.ps1 or pause.ps1 may have started meanwhile.
-        Stop-IfOff
-        Stop-IfPaused
-        [ClashGuardWfp.Guard]::Apply($plan)
-        $after = [ClashGuardWfp.Guard]::Verify($plan)
-        if ($after) { throw ('WFP filters repaired but still not right: ' + $after) }
-        if ($script:pauseOver) { Log ('WFP filters back after the pause; now ' + $plan) }
-        else { Log ('WFP filters repaired (' + $diff + '); now ' + $plan) }
+    if ($vergeOpen) {
+        $s = [ClashGuardWfp.Guard]::Read()
+        if ($s.SubLayer -or $s.Filters -gt 0 -or $s.BootFilters -gt 0) {
+            Stop-IfOff
+            Stop-IfPaused
+            if (-not $wasOpen) { [System.IO.File]::WriteAllText($quitFile, $now.ToString('o')) }
+            try {
+                $n = [ClashGuardWfp.Guard]::Remove()
+                $after = [ClashGuardWfp.Guard]::Read()
+                if (-not $after.Known -or $after.SubLayer -or $after.Filters -gt 0 -or $after.BootFilters -gt 0) { throw ('still there: ' + $after) }
+            } catch {
+                # Still filtered: the app must not say the network is direct.
+                Remove-Item -LiteralPath $quitFile -Force -ErrorAction SilentlyContinue
+                throw ('WFP filters could not be removed for direct access: ' + $_)
+            }
+            Log ('Clash Verge was quit: WFP filters removed (' + $n + '); direct access until it runs again')
+        } else {
+            if (-not $wasOpen) { [System.IO.File]::WriteAllText($quitFile, $now.ToString('o')) }
+            Log 'Clash Verge is quit: filters left off'
+        }
     } else {
-        Log 'WFP filters verified'
+        $diff = [ClashGuardWfp.Guard]::Verify($plan)
+        if ($diff) {
+            # Last look at the flag and the pause: off.ps1 or pause.ps1 may have started meanwhile.
+            Stop-IfOff
+            Stop-IfPaused
+            [ClashGuardWfp.Guard]::Apply($plan)
+            $after = [ClashGuardWfp.Guard]::Verify($plan)
+            if ($after) { throw ('WFP filters repaired but still not right: ' + $after) }
+            if ($script:pauseOver) { Log ('WFP filters back after the pause; now ' + $plan) }
+            elseif ($wasOpen) { Log ('WFP filters back (' + $vstep + '); now ' + $plan) }
+            else { Log ('WFP filters repaired (' + $diff + '); now ' + $plan) }
+        } else {
+            Log 'WFP filters verified'
+        }
     }
     Stop-IfOff
 
@@ -141,8 +236,7 @@ try {
             $since = [datetime]::Parse(([System.IO.File]::ReadAllText($svcSince)).Trim(), [Globalization.CultureInfo]::InvariantCulture,
                 [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
         } catch { $since = $null }
-        $setup = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '(?i)verge.*(setup|install)|clash-verge-service-(un)?install' } |
-            ForEach-Object { $_.ProcessName } | Select-Object -Unique)
+        $setup = @(Get-VergeSetup)
         $test = Join-Path $guard 'service-test.txt'
         $testing = (Test-Path -LiteralPath $test) -and (((Get-Date) - (Get-Item -LiteralPath $test).LastWriteTime).TotalMinutes -lt 10)
     }

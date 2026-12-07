@@ -761,7 +761,7 @@ namespace ClashGuard
             {
                 case Overall.Protected: title = L.T("保护中", "Protected"); break;
                 case Overall.Off:
-                    title = l != null && l.Paused
+                    title = v.VergeQuit ? L.T("直连中（真实 IP）", "Direct (real IP)") : l != null && l.Paused
                         ? (l.PauseUntil.Value > DateTime.Now ? L.T("已暂停，" + l.PauseUntil.Value.ToString("HH:mm") + " 恢复", "Paused until " + l.PauseUntil.Value.ToString("HH:mm")) : L.T("正在恢复保护…", "Resuming…"))
                         : L.T("断网保护已关闭", "Protection off");
                     break;
@@ -954,6 +954,23 @@ namespace ClashGuard
 
             var deploy = new Section(w, L.T("部署", "Setup"));
             int dw = deploy.ContentWidth;
+            // 退出 Clash Verge 后直接联网: a setting of the watchdog, kept in the admin-only guard dir (UAC to change).
+            LocalState ls = _l;
+            bool canQuit = ls != null && ls.Deployed && !ls.OffFlag && Paths.ScriptsDir != null && !RunBusy("vergequit");
+            var quitT = new ToggleSwitch { Checked = ls == null || !ls.StrictVerge, Enabled = canQuit };
+            quitT.Click += (s, e) =>
+            {
+                if (_app == null) return;
+                bool want = !(ls == null || !ls.StrictVerge);
+                quitT.Checked = !want; // stays as it is until the script has changed it
+                _app.SetVergeQuit(this, want, () => { if (_settingsPage != null) _settingsPage.Rebuild(); });
+            };
+            deploy.Add(Setting(dw, L.T("退出 Clash Verge 后直接联网", "Go online directly when Clash Verge is quit"),
+                L.T("开启时，从托盘退出 Clash Verge 约 1-2 分钟后，断网保护自动放行，所有程序直接使用真实 IP 联网；重新打开 Clash Verge，保护自动恢复。代理断线、核心崩溃时照常断网。",
+                    "When on, about 1-2 minutes after you quit Clash Verge from its tray icon, protection lets traffic through and every program uses your real IP; open Clash Verge again and protection comes back by itself. A dropped proxy or a crashed core still cuts the network.") +
+                L.T("\n关闭时，Clash Verge 退出后一直断网，需要直连时先关闭断网保护。", "\nWhen off, the network stays cut while Clash Verge is quit; turn protection off to go online directly.") +
+                (ls != null && ls.Deployed && ls.OffFlag ? L.T("\n断网保护关闭期间无法更改。", "\nIt cannot be changed while protection is off.") : ""),
+                quitT, false));
             FlatButton wizard = Btn(L.T("打开部署向导", "Open the setup wizard"), ButtonKind.Secondary, Theme.GlyphRocket, OpenWizard);
             wizard.Enabled = Paths.ScriptsDir != null;
             deploy.Add(Setting(dw, L.T("部署向导", "Setup wizard"), L.T("电脑环境变化或需要从头配置时使用。如果只是添加跳板、更换住宅，使用「管理节点」即可。", "For when the PC changed or you need to start over. To add a jump or change the residential, use Nodes instead."), wizard, false));
@@ -1624,7 +1641,8 @@ namespace ClashGuard
                                   hc == Icons.Brand ? Theme.Info : Theme.Text;
             _advice.Text = M(v.Advice);
             _heroShown.Clear();
-            if (v.VergeClosed) { _heroShown.Add(_heroVerge); _heroShown.Add(_heroOff); }
+            if (v.VergeClosed) { _heroShown.Add(_heroVerge); if (!v.UpdateHelpers) _heroShown.Add(_heroOff); } // (updating the watchdog is the way to go direct then)
+            if (v.VergeQuit) _heroShown.Add(_heroVerge);
             if (v.UpdateHelpers) _heroShown.Add(_heroHelpers);
             foreach (FlatButton b in new[] { _heroVerge, _heroOff, _heroHelpers }) b.Visible = _heroShown.Contains(b);
             DrawRoute(_l, _x);
@@ -1688,6 +1706,7 @@ namespace ClashGuard
             ExitInfo dom = x == null ? null : x.Domestic, ovs = x == null ? null : x.Overseas;
             bool leak = x != null && Probe.IsLeak(x);
             bool exitOk = ovs != null && ovs.Ok && !leak;
+            bool quit = l != null && l.VergeQuit; // direct on purpose: the real IP is expected
 
             var pc = new RouteMap.Stop { Glyph = Theme.GlyphPc, Title = L.T("这台电脑", "This PC") };
             if (dom != null && dom.Ok) { pc.Mark = Mark.Ok; pc.Line1 = M(dom.Ip); pc.Line2 = dom.Where; }
@@ -1695,7 +1714,15 @@ namespace ClashGuard
 
             var nic = new RouteMap.Stop { Glyph = Theme.GlyphLock, Title = L.T("虚拟网卡 TUN", "Virtual adapter TUN") };
             if (l == null) nic.Line1 = L.T("检查中…", "Checking…");
-            else if (tun) { nic.Mark = Mark.Ok; nic.Line1 = L.T("已连接", "Connected"); nic.Line2 = l.ServiceRunning ? L.T("Clash Verge 服务运行中", "Clash Verge service running") : L.T("Clash Verge 服务未运行", "Clash Verge service not running"); }
+            else if (quit && !tun) { nic.Mark = Mark.Wait; nic.Line1 = L.T("未使用", "Not in use"); nic.Line2 = L.T("Clash Verge 已退出", "Clash Verge is quit"); }
+            else if (tun)
+            {
+                nic.Mark = Mark.Ok; nic.Line1 = L.T("已连接", "Connected");
+                // The service keeps a core whose window was closed (or starts one again): still the proxy.
+                nic.Line2 = !l.ClientRunning ? L.T("界面已关，内核仍在运行", "Window closed, core running")
+                          : l.ServiceRunning ? L.T("Clash Verge 服务运行中", "Clash Verge service running")
+                          : L.T("Clash Verge 服务未运行", "Clash Verge service not running");
+            }
             else { nic.Mark = deployed ? Mark.Fail : Mark.Wait; nic.Line1 = L.T("未连接", "Not connected"); nic.Line2 = !deployed ? L.T("尚未部署", "Not installed") : !l.ClientRunning ? L.T("Clash Verge 没有运行", "Clash Verge is not running") : L.T("请在 Clash Verge 中开启虚拟网卡模式", "Turn on TUN mode in Clash Verge"); }
 
             var exit = new RouteMap.Stop { Glyph = Theme.GlyphPin2, Title = L.T("代理出口", "Proxy exit") };
@@ -1706,12 +1733,12 @@ namespace ClashGuard
                 exit.Line1 = M(ovs.Ip);
                 exit.Line2 = ovs.Country + (ovs.Country.Length > 0 && kind.Length > 0 ? " · " : "") + kind;
             }
-            else if (leak) { exit.Mark = Mark.Fail; exit.Line1 = L.T("已被绕过", "Bypassed"); }
+            else if (leak) { exit.Mark = quit ? Mark.Wait : Mark.Fail; exit.Line1 = quit ? L.T("未使用", "Not in use") : L.T("已被绕过", "Bypassed"); }
             else if (ovs != null) { exit.Mark = tun ? Mark.Fail : Mark.Wait; exit.Line1 = L.T("无法连接", "Cannot connect"); exit.Line2 = ovs.Error; }
             else exit.Line1 = L.T("检查中…", "Checking…");
 
             var site = new RouteMap.Stop { Glyph = Theme.GlyphGlobe, Title = L.T("海外网站", "Overseas sites") };
-            if (leak) { site.Mark = Mark.Fail; site.Line1 = L.T("看到的是国内 IP", "Sees the domestic IP"); }
+            if (leak) { site.Mark = quit ? Mark.Warn : Mark.Fail; site.Line1 = quit ? L.T("看到的是真实 IP", "Sees the real IP") : L.T("看到的是国内 IP", "Sees the domestic IP"); }
             else if (exitOk)
             {
                 StunReply udp = x.Udp == null ? null : Probe.UdpLeak(x);
@@ -1725,12 +1752,16 @@ namespace ClashGuard
             var marks = new Mark[3];
             var notes = new string[3];
             if (tun) links[0] = RouteMap.Link.Flow;
+            else if (quit) { links[0] = RouteMap.Link.Cut; marks[0] = Mark.Warn; notes[0] = L.T("不经代理", "Not through the proxy"); }
             else if (guard) { links[0] = RouteMap.Link.Cut; marks[0] = Mark.Warn; notes[0] = L.T("已断网，未泄漏 IP", "Cut off, the IP did not leak"); }
             else if (deployed) { links[0] = RouteMap.Link.Cut; marks[0] = Mark.Fail; notes[0] = L.T("未连接", "Not connected"); }
             if (tun && exitOk) links[1] = RouteMap.Link.Flow;
             else if (tun && ovs != null && !ovs.Ok) { links[1] = RouteMap.Link.Cut; marks[1] = guard ? Mark.Warn : Mark.Fail; notes[1] = L.T("出口无法连接", "The exit cannot connect"); }
             if (exitOk) links[2] = RouteMap.Link.Flow;
-            _route.Set(new[] { pc, nic, exit, site }, links, marks, notes, leak ? L.T("流量绕过了代理：海外网站看到的是国内 IP", "Traffic went around the proxy: overseas sites see the domestic IP") : null);
+            _route.LeakExpected = quit;
+            _route.Set(new[] { pc, nic, exit, site }, links, marks, notes,
+                !leak ? null : quit ? L.T("直连：Clash Verge 已退出，海外网站看到的是真实 IP", "Direct: Clash Verge is quit, overseas sites see the real IP")
+                                    : L.T("流量绕过了代理：海外网站看到的是国内 IP", "Traffic went around the proxy: overseas sites see the domestic IP"));
             RouteInfo nodes = x == null ? null : x.Route;
             _route.SetHops(nodes == null ? null : nodes.Jump, nodes == null ? null : nodes.JumpType, nodes == null ? null : nodes.Residential);
         }
@@ -1778,8 +1809,9 @@ namespace ClashGuard
         void DrawProtection(LocalState l)
         {
             bool deployed = l != null && l.Deployed;
-            bool on = deployed && !l.OffFlag && l.KillSwitchOn;
+            bool on = l != null && l.ProtectionOn;
             bool paused = deployed && l.Paused;
+            bool quit = deployed && l.VergeQuit;
             _protText.Text = l == null ? L.T("正在检查…", "Checking…") :
                 !l.Deployed ? L.T("尚未部署。部署后，代理一旦断开就会自动断网，不会泄漏真实 IP。", "Not installed yet. Once installed, the network is cut as soon as the proxy drops, so the real IP does not leak.") :
                 l.OffFlag ? L.T("已关闭：代理断开时，程序会直接使用真实 IP 联网。\n打开开关即可重新开启保护。", "Off: when the proxy drops, programs use your real IP.\nTurn the switch on to protect again.") :
@@ -1787,10 +1819,11 @@ namespace ClashGuard
                              ? L.T("已暂停，" + l.PauseUntil.Value.ToString("HH:mm") + " 自动恢复（" + Probe.PauseLeft(l.PauseUntil.Value) + "）。\n暂停期间代理断开时，程序会直接使用真实 IP 联网。",
                                    "Paused until " + l.PauseUntil.Value.ToString("HH:mm") + " (" + Probe.PauseLeft(l.PauseUntil.Value) + ").\nWhile paused, programs use your real IP if the proxy drops.")
                              : L.T("暂停已结束，自愈任务正在恢复保护…", "The pause is over; the watchdog is turning protection back on…")) :
+                quit ? L.T("已开启，Clash Verge 退出期间暂时放行直连（真实 IP）。\n重新打开 Clash Verge 后 1 分钟内自动恢复。", "On; direct access (real IP) while Clash Verge is quit.\nOpen Clash Verge again and it is back within a minute.") :
                 l.KillSwitchOn ? L.T("已开启：代理断开时自动断网。\n", "On: the network is cut when the proxy drops.\n") + l.KillSwitchDetail :
                 l.KillSwitchReadError != null ? L.T("无法读取断网保护规则的状态（", "The protection filters cannot be read (") + l.KillSwitchReadError + L.T("）。", ").") :
                 L.T("异常：", "Fault: ") + l.KillSwitchDetail + L.T("。\n打开开关即可重新开启保护。", ".\nTurn the switch on to protect again.");
-            _protText.ForeColor = l != null && l.Deployed && !l.OffFlag && !paused && l.KillSwitchMissing ? Theme.BadText : Theme.Muted;
+            _protText.ForeColor = l != null && l.Deployed && !l.OffFlag && !paused && !quit && l.KillSwitchMissing ? Theme.BadText : Theme.Muted;
             // (Visible reads false until the window is shown, so decide from the state.)
             bool showDeploy = l != null && !deployed;
             _toggle.Visible = !showDeploy;
@@ -1801,8 +1834,8 @@ namespace ClashGuard
             Control right = showDeploy ? (Control)_deploy : _toggle;
             _protText.MaximumSize = new Size(Math.Max(Ui.Px(120), _protRow.Width - right.Width - Ui.Px(20)), 0);
             _protText.Location = new Point(0, _protTitle.Bottom + Ui.Px(4));
-            // 暂停… while on, 立即恢复 while paused: under the text.
-            bool showPause = on || paused;
+            // 暂停… while on, 立即恢复 while paused: under the text. (Nothing to pause while Clash Verge is quit.)
+            bool showPause = (on && !quit) || paused;
             _pause.Visible = showPause;
             if (showPause)
             {
@@ -1843,6 +1876,12 @@ namespace ClashGuard
         {
             IpSuperResult r = IpSuperResult.Last;
             bool current = r != null && x != null && x.Overseas != null && x.Overseas.Ok && r.Ip == x.Overseas.Ip;
+            if (!current && x != null && Probe.IsLeak(x))
+            {
+                // The exit is the real IP now (a leak, or direct while Clash Verge is quit): nothing to look up.
+                _kSuper.Set("—", Theme.Faint, L.T("出口泄漏时暂停查询", "Lookups pause while the exit leaks"));
+                return;
+            }
             if (!current)
             {
                 _kSuper.Set(L.T("去查询", "Look up"), Theme.Accent, r == null ? L.T("点击查询当前出口", "Click to look up the current exit") : L.T("出口已变化，点击重新查询", "The exit changed; click to look it up again"));
@@ -2034,7 +2073,7 @@ namespace ClashGuard
                 _rtcLine.Set(warnPolicy ? Mark.Warn : Mark.Ok, L.T("无泄漏：海外 UDP 经住宅出口\n海外 STUN 服务器看到的是住宅出口（", "No leak: overseas UDP goes through the residential exit\nOverseas STUN servers see the residential exit (") + M(via.Mapped) + L.T("）", ")") + tail);
             else if (Array.Exists(x.Udp.Domestic, d => d.Ok))
                 _rtcLine.Set(warnPolicy ? Mark.Warn : Mark.Ok, L.T("无泄漏：海外 UDP 已被拦截\n海外 STUN 无响应，浏览器会改用 TCP", "No leak: overseas UDP is blocked\nOverseas STUN does not answer, so browsers fall back to TCP") + tail);
-            else _rtcLine.Set(Mark.Warn, L.T("无法确认：国内 STUN 服务器也无响应", "Cannot confirm: the domestic STUN server does not answer either") + tail);
+            else _rtcLine.Set(Mark.Warn, L.T("无法确认：国内 STUN 服务器也无响应\n开机或网络切换时常见，稍后自动重测", "Cannot confirm: no STUN server answers\nUsual right after boot or a network change; checked again soon") + tail);
         }
 
         // ------------------------------------------------------------ 直连程序
@@ -2049,7 +2088,8 @@ namespace ClashGuard
             bool busy = RunBusy("direct");
             bool can = deployed && Paths.ScriptsDir != null && !busy;
             _directAdd.Enabled = can;
-            string key = string.Join("|", apps) + "#" + deployed + on + filters + busy + (Paths.ScriptsDir != null) + (l == null);
+            bool quit = l != null && l.VergeQuit;
+            string key = string.Join("|", apps) + "#" + deployed + on + quit + filters + busy + (Paths.ScriptsDir != null) + (l == null);
             if (key == _directShown) return;
             _directShown = key;
 
@@ -2076,7 +2116,9 @@ namespace ClashGuard
                 }
                 else if (deployed && !on)
                 {
-                    StatusLine note = Line(w, Mark.None, L.T("断网保护已关闭，目前所有程序都可以直接联网。重新开启后，列表中的程序仍保持直连。", "Protection is off, so every program can go online directly now. Once it is back on, the programs on the list still go direct."));
+                    StatusLine note = Line(w, Mark.None, quit
+                        ? L.T("Clash Verge 已退出，目前所有程序都直接联网。重新打开后，列表中的程序仍保持直连。", "Clash Verge is quit, so every program goes online directly now. Once it runs again, the programs on the list still go direct.")
+                        : L.T("断网保护已关闭，目前所有程序都可以直接联网。重新开启后，列表中的程序仍保持直连。", "Protection is off, so every program can go online directly now. Once it is back on, the programs on the list still go direct."));
                     note.Margin = Ui.Pad(0, 12, 0, 0);
                     _directList.Controls.Add(note);
                 }
@@ -2235,6 +2277,7 @@ namespace ClashGuard
             if (!l.Deployed) { mark = Mark.Wait; return "—"; }
             if (l.OffFlag) { mark = Mark.Wait; return L.T("已暂停（保护已关闭）", "Paused (protection is off)"); }
             if (l.Paused) { mark = Mark.Wait; return L.T("等待恢复（" + l.PauseUntil.Value.ToString("HH:mm") + "）", "Waiting to resume (" + l.PauseUntil.Value.ToString("HH:mm") + ")"); }
+            if (l.VergeQuit) { mark = Mark.Wait; return L.T("等待 Clash Verge 重新打开", "Waiting for Clash Verge to run again"); }
             if (!l.WatchdogLast.HasValue) { mark = Mark.Warn; return L.T("无运行记录", "No runs recorded"); }
             TimeSpan ago = DateTime.Now - l.WatchdogLast.Value;
             int sec = (int)Math.Max(0, ago.TotalSeconds), min = (int)ago.TotalMinutes;

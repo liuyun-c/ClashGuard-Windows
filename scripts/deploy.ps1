@@ -23,6 +23,9 @@ param(
     # The signed-in user's SID (the tray passes it, for the same reason): that user keeps write
     # access to the program folder (harden_appdir.ps1). Default: the account running this.
     [string]$UserSid = '',
+    # Turning protection back on from the tray: the acceptance (about a minute) is left out here,
+    # and the tray runs it quietly once the filters are in.
+    [switch]$SkipAcceptance,
     [string]$BackupDir = (Join-Path $env:USERPROFILE ('clash-guard-backup\deploy-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 )
 
@@ -46,6 +49,42 @@ function Find-ExeDir([string]$exe, [string[]]$candidates) {
     if ($p) { return (Split-Path -Parent $p.Path) }
     foreach ($c in $candidates) { if (Test-Path -LiteralPath (Join-Path $c $exe)) { return $c } }
     return ''
+}
+# A network adapter's status by its name ('' when there is none, or it is disabled). .NET
+# answers in a few ms; the first Get-NetAdapter in a process takes most of a second.
+function Get-NicStatus([string]$Name) {
+    foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ($n.Name -eq $Name) { return [string]$n.OperationalStatus }
+    }
+    return ''
+}
+# A ClashGuard scheduled task. Through COM this takes a few ms; Get-ScheduledTask (the
+# fallback) most of a second.
+function Test-GuardTask {
+    try {
+        $s = New-Object -ComObject Schedule.Service
+        $s.Connect()
+        foreach ($t in $s.GetFolder('\').GetTasks(1)) { if ($t.Name -match '^ClashGuard') { return $true } }
+        return $false
+    } catch {
+        return [bool](Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' })
+    }
+}
+# One 204 request in the background; Wait-Curl gives the HTTP code. Through the proxy chain it
+# takes 2 s or more, so other steps run meanwhile.
+function Start-Curl([string]$Via, [int]$MaxTime) {
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $env:SystemRoot 'System32\curl.exe'
+    $psi.Arguments = $Via + ' -s -o NUL -w %{http_code} --max-time ' + $MaxTime + ' https://www.google.com/generate_204'
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.CreateNoWindow = $true
+    return [Diagnostics.Process]::Start($psi)
+}
+function Wait-Curl($P) {
+    $out = $P.StandardOutput.ReadToEnd()
+    $P.WaitForExit()
+    return $out.Trim()
 }
 if (-not (Test-Path -LiteralPath (Join-Path $V2rayNDir 'v2rayN.exe'))) {
     $d = Find-ExeDir 'v2rayN.exe' @(
@@ -71,19 +110,6 @@ Log ('repo=' + $root)
 Log ('backup=' + $BackupDir)
 Log ('v2rayN=' + $V2rayNDir + ' clashVerge=' + $ClashVergeDir)
 
-# 0a. The program folder: this script and the kill switch's scripts (copied from here to run as
-#     SYSTEM) come from it, so only administrators, SYSTEM and the user may change it. Leaves
-#     anything but a ClashGuard release folder alone (the repo itself, for one).
-$harden = Join-Path $root 'harden_appdir.ps1'
-if (Test-Path -LiteralPath $harden) {
-    & $harden -Dir (Split-Path -Parent $root) -UserSid $UserSid -LogFile $log
-    $hc = $LASTEXITCODE
-    if ($hc -eq 1) { Log 'WARN: program folder permissions not changed (see the lines above); protection continues' }
-    elseif ($hc -eq 2) { Log 'program folder left as it is (not a ClashGuard release folder)' }
-} else {
-    Log 'WARN: harden_appdir.ps1 missing; program folder permissions not checked'
-}
-
 # 0. cutover: make Clash Verge the only active client. If TUN is down or the
 #    restored config.yaml would override the profile (IPv6/mips/no strict-route),
 #    run the full cutover so Clash Verge is restarted with hardened settings.
@@ -99,36 +125,55 @@ if (Test-Path -LiteralPath $vyPath) {
     $vy = Get-Content -LiteralPath $vyPath -Raw -Encoding UTF8
     if ($vy -match 'enable_auto_launch:\s*false' -or $vy -match 'enable_dns_settings:\s*true' -or $vy -notmatch 'enable_tun_mode:\s*true') { $cfgBad = $true }
 }
-$tunNow = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
-$guardActive = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' }).Count -gt 0
-$needCutover = ((-not $tunNow) -or ($tunNow.Status -ne 'Up') -or $cfgBad) -and (-not $guardActive)
-if ($needCutover -and (Test-Path -LiteralPath $cutover)) {
-    Log 'cutover: start Clash Verge with hardened config'
-    & $cutover -V2rayNDir $V2rayNDir -ClashVergeDir $ClashVergeDir
-    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Fail 'cutover failed; see C:\Program Files\ClashGuard\cutover.log' }
-    Log 'cutover done'
-} else {
+$needCutover = (((Get-NicStatus 'Meta') -ne 'Up') -or $cfgBad) -and (-not (Test-GuardTask))
+$fullCutover = $needCutover -and (Test-Path -LiteralPath $cutover)
+$egress = $null
+if (-not $fullCutover) {
     Log 'cutover: stop v2rayN/sing-box, clear system proxy, disable singbox_tun'
-    Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $others = @(Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue)
+    $others | Stop-Process -Force -ErrorAction SilentlyContinue
     $is = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
     Set-ItemProperty $is -Name ProxyEnable -Value 0
     Set-ItemProperty $is -Name ProxyServer -Value ''
     Set-ItemProperty $is -Name AutoConfigURL -Value ''
     netsh winhttp reset proxy | Out-Null
-    Get-NetAdapter -Name 'singbox_tun' -ErrorAction SilentlyContinue | Disable-NetAdapter -Confirm:$false -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 2
+    $sbTun = Get-NicStatus 'singbox_tun'
+    if ($sbTun) { Disable-NetAdapter -Name 'singbox_tun' -Confirm:$false -ErrorAction SilentlyContinue }
+    # Let the routes settle, only when something was stopped.
+    if ($others.Count -gt 0 -or $sbTun) { Start-Sleep -Seconds 2 }
+    Log 'cutover done'
+    # 1a. The preflight's 204 through the TUN runs in the background during the folder check,
+    #     the preflight and the backup; its result is needed only after them (1b). A full
+    #     cutover ends with this same check.
+    $egress = Start-Curl '--noproxy "*"' 20
+}
+
+# 0a. The program folder: this script and the kill switch's scripts (copied from here to run as
+#     SYSTEM) come from it, so only administrators, SYSTEM and the user may change it. Leaves
+#     anything but a ClashGuard release folder alone (the repo itself, for one).
+$harden = Join-Path $root 'harden_appdir.ps1'
+if (Test-Path -LiteralPath $harden) {
+    & $harden -Dir (Split-Path -Parent $root) -UserSid $UserSid -LogFile $log
+    $hc = $LASTEXITCODE
+    if ($hc -eq 1) { Log 'WARN: program folder permissions not changed (see the lines above); protection continues' }
+    elseif ($hc -eq 2) { Log 'program folder left as it is (not a ClashGuard release folder)' }
+} else {
+    Log 'WARN: harden_appdir.ps1 missing; program folder permissions not checked'
+}
+
+if ($fullCutover) {
+    Log 'cutover: start Clash Verge with hardened config'
+    & $cutover -V2rayNDir $V2rayNDir -ClashVergeDir $ClashVergeDir
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Fail 'cutover failed; see C:\Program Files\ClashGuard\cutover.log' }
     Log 'cutover done'
 }
 
 # 1. preflight
-$tun = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
-if (-not $tun -or $tun.Status -ne 'Up') { Fail 'Meta TUN not Up. Open Clash Verge, enable TUN, then rerun.' }
+if ((Get-NicStatus 'Meta') -ne 'Up') { Fail 'Meta TUN not Up. Open Clash Verge, enable TUN, then rerun.' }
 $svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
 if (-not $svc -or $svc.Status -ne 'Running') { Fail 'clash_verge_service not Running. Install service mode first.' }
 $listen = Get-NetTCPConnection -LocalPort 7897 -State Listen -ErrorAction SilentlyContinue
 if (-not $listen) { Fail '7897 not listening.' }
-$code = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.google.com/generate_204
-if ($code -notmatch '^(204|200)$') { Fail "TUN egress test failed $code" }
 Log 'preflight OK'
 
 # 2. backup
@@ -153,6 +198,14 @@ if (Test-Path -LiteralPath $backup) {
     Log 'WARN: create_clash_guard_backup.ps1 missing; skipping backup'
 }
 
+# 1b. The 204 through the TUN started at the cutover: it must pass before the steps below
+#     change anything.
+if ($egress) {
+    $code = Wait-Curl $egress
+    if ($code -notmatch '^(204|200)$') { Fail "TUN egress test failed $code" }
+    Log ('preflight: TUN egress ' + $code)
+}
+
 # 2b. Browser WebRTC: Chrome and Edge never send UDP outside the proxy, Firefox uses relay
 #     servers only (the backup above already recorded the previous policies). Takes effect
 #     after each browser restarts.
@@ -168,7 +221,8 @@ if (Test-Path -LiteralPath $browsers) {
 $install = Join-Path $root 'killswitch_install.ps1'
 if (-not (Test-Path -LiteralPath $install)) { Fail 'killswitch_install.ps1 missing' }
 Log 'running kill switch install'
-& $install -ClashVergeDir $ClashVergeDir
+# The 204 through the TUN is done (above, or at the end of the cutover): not again there.
+& $install -ClashVergeDir $ClashVergeDir -EgressChecked
 if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
     Fail 'kill switch install failed; see C:\Program Files\ClashGuard\killswitch-install.log'
 }
@@ -204,7 +258,9 @@ try {
 # 4. acceptance
 $acceptance = Join-Path $root 'acceptance.ps1'
 $acc = 0
-if (Test-Path -LiteralPath $acceptance) {
+if ($SkipAcceptance) {
+    Log 'acceptance: left to ClashGuard, which runs it in the background now'
+} elseif (Test-Path -LiteralPath $acceptance) {
     Log 'running acceptance 1-8, 12'
     & $acceptance -Mode $Mode -ClashVergeDir $ClashVergeDir
     $acc = $LASTEXITCODE

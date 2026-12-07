@@ -185,7 +185,7 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 
 关闭主窗口后程序继续在托盘运行；右键托盘图标选择「退出 ClashGuard」才会退出。托盘程序以普通权限运行，需要管理员权限的操作会单独请求 UAC。断网保护由系统计划任务维持，即使托盘程序未运行也始终有效。
 
-断网保护只放行经过 Clash Verge 的流量，所以开着保护时退出 Clash Verge 会断网（重启电脑也一样）。想不走代理、直接上网，请先关闭断网保护再退出 Clash Verge；保护开着时选择「退出 ClashGuard」，会提示选择「关闭保护并退出」或「保持保护并退出」。Clash Verge 没有运行时，概览会直接说明原因，并提供「打开 Clash Verge」按钮。
+断网保护只放行经过 Clash Verge 的流量。从托盘退出 Clash Verge 后（界面和内核都已退出），自愈任务约 1-2 分钟后自动放行，所有程序直接用真实 IP 上网；重新打开 Clash Verge，1 分钟内自动恢复保护，不用手动关闭再开启。以下情况照常断网：Clash Verge 开着但代理断线或内核崩溃、Clash Verge 正在安装或更新、刚登录 Windows 的 2 分钟内（留给 Clash Verge 自启动）。注意：直连期间没关掉的 Claude 网页或桌面版也会用真实 IP 连接。想让 Clash Verge 退出后也保持断网，在「设置 → 部署」关闭「退出 Clash Verge 后直接联网」（会弹出管理员确认）。保护开着时选择「退出 ClashGuard」，会提示选择「关闭保护并退出」或「保持保护并退出」：「关闭保护并退出」会同时退出 Clash Verge（和从它的托盘菜单退出一样，由它自己停止内核；内核仍由服务留在后台时，关掉它的虚拟网卡），之后所有程序直接上网。注意：只关 Clash Verge 的窗口时，内核仍由 Clash Verge 服务在后台运行，流量照常走代理，概览的虚拟网卡一栏会显示「界面已关，内核仍在运行」。从托盘或概览重新开启保护约需 10 秒（Clash Verge 没在运行时要先启动它，再多几秒），普通验收随后在后台运行（约 1 分钟，不会断网），有未通过的项目会提醒。Clash Verge 没有运行时，概览会直接说明原因，并提供「打开 Clash Verge」按钮。
 
 自愈任务和应急脚本复制在 `C:\Program Files\ClashGuard\`，更新 ClashGuard 不会替换它们；概览发现它们比当前版本旧时，会提供「更新自愈任务」按钮（需要管理员确认，保护不中断）。自愈任务每分钟检查一次，Clash Verge 服务停止超过 90 秒时会把它重新启动。
 
@@ -196,7 +196,7 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 | 海外出口 | Cloudflare（`1.1.1.1/cdn-cgi/trace`） | 每分钟 |
 | 国内出口 | ipip.net | 每分钟 |
 | Claude 出口 | `claude.ai/cdn-cgi/trace` | 每 5 分钟 |
-| WebRTC / QUIC | 国内与海外的 STUN 服务器 | 每 5 分钟 |
+| WebRTC / QUIC | 国内与海外的 STUN 服务器 | 每 5 分钟；全都无响应时 1 分钟后重测，最多连续 3 次 |
 | DNS 泄漏 | [bash.ws](https://bash.ws) 的 DNS 泄漏测试 | 每 30 分钟 |
 | IP 类型与纯净度 | IPPure、ip-api.com | 出口 IP 变化时，同一 IP 每天一次 |
 | Claude 信任评分 | ip.net.coffee | 同上 |

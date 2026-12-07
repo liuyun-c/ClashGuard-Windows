@@ -9,7 +9,9 @@
   the WFP filters in place, then puts Windows Firewall back the way it was before ClashGuard.
 #>
 param(
-    [string]$ClashVergeDir = 'C:\Program Files\Clash Verge'
+    [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
+    # deploy.ps1 has just had a 204 through the TUN: the same check is left out here.
+    [switch]$EgressChecked
 )
 $ErrorActionPreference = 'Stop'
 $log = 'C:\Program Files\ClashGuard\killswitch-install.log'
@@ -23,24 +25,53 @@ function Fail($m) {
     Log "FAIL: $m"
     exit 1
 }
+# A network adapter's status by its name ('' when there is none, or it is disabled). .NET
+# answers in a few ms; the first Get-NetAdapter in a process takes most of a second.
+function Get-NicStatus([string]$Name) {
+    foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ($n.Name -eq $Name) { return [string]$n.OperationalStatus }
+    }
+    return ''
+}
+# One 204 request in the background; Wait-Curl gives the HTTP code. Through the proxy chain it
+# takes 2 s or more, so other checks run meanwhile.
+function Start-Curl([string]$Via, [int]$MaxTime) {
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $env:SystemRoot 'System32\curl.exe'
+    $psi.Arguments = $Via + ' -s -o NUL -w %{http_code} --max-time ' + $MaxTime + ' https://www.google.com/generate_204'
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.CreateNoWindow = $true
+    return [Diagnostics.Process]::Start($psi)
+}
+function Wait-Curl($P) {
+    $out = $P.StandardOutput.ReadToEnd()
+    $P.WaitForExit()
+    return $out.Trim()
+}
 
 Log 'killswitch install start'
 $guard = 'C:\Program Files\ClashGuard'
 $core = 'C:\ProgramData\clash-verge-service\cores\verge-mihomo.exe'
-$tun = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
-if (-not $tun -or $tun.Status -ne 'Up') { Fail 'Meta TUN not Up' }
-$route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -eq 'Meta' }
+if ((Get-NicStatus 'Meta') -ne 'Up') { Fail 'Meta TUN not Up' }
+# The 204 through the TUN runs while the checks below and the compile go on.
+$egress = $null
+if (-not $EgressChecked) { $egress = Start-Curl '--noproxy "*"' 20 }
+# -InterfaceAlias filters in the query: Where-Object over every default route is far slower.
+$route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceAlias 'Meta' -ErrorAction SilentlyContinue
 if (-not $route) { Fail 'default route not via Meta' }
 $svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
 if (-not $svc -or $svc.Status -ne 'Running') { Fail 'clash_verge_service not Running' }
 if (-not (Test-Path -LiteralPath $core)) { Fail 'service core missing' }
 $listen = Get-NetTCPConnection -LocalPort 7897 -State Listen -ErrorAction SilentlyContinue
 if (-not $listen) { Fail '7897 not listening' }
-$code = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.google.com/generate_204
-if ($code -notmatch '^(204|200)$') { Fail "TUN egress test failed $code" }
 $src = Join-Path $PSScriptRoot 'wfp.cs'
 if (-not (Test-Path -LiteralPath $src)) { Fail ('wfp.cs missing: ' + $src) }
 try { if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path $src } } catch { Fail ('cannot compile wfp.cs: ' + $_) }
+if ($egress) {
+    $code = Wait-Curl $egress
+    if ($code -notmatch '^(204|200)$') { Fail "TUN egress test failed $code" }
+}
 Log 'preflight OK'
 
 # The programs that may go out directly: the Clash core and its service (same list as the
@@ -63,9 +94,6 @@ if (Test-Path -LiteralPath $directFile) {
 }
 $origFile = Join-Path $guard 'firewall-original.json'
 $allowFile = Join-Path $guard 'firewall-allow-original.json'
-$legacy = (Test-Path -LiteralPath $origFile) -or (Test-Path -LiteralPath $allowFile) -or
-    (@(Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue).Count -gt 0)
-if ($legacy) { Log 'old Windows Firewall kill switch found: it is replaced once the WFP filters hold' }
 
 $applied = $false
 try {
@@ -83,12 +111,20 @@ try {
     if ($diff) { throw ('filters not as planned: ' + $diff) }
     Log ('WFP filters in place: ' + [ClashGuardWfp.Guard]::Read())
 
-    # The proxy still works, and a connection that gets around the TUN is refused by a filter.
-    $c1 = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 25 https://www.google.com/generate_204
-    if ($c1 -notmatch '^(204|200)$') { throw "post-block TUN egress failed $c1" }
-    $c2 = & "$env:SystemRoot\System32\curl.exe" -x http://127.0.0.1:7897 -s -o NUL -w '%{http_code}' --max-time 25 https://www.google.com/generate_204
-    if ($c2 -notmatch '^(204|200)$') { throw "post-block 7897 egress failed $c2" }
+    # The proxy still works, through the TUN and through 7897 (both at once), and a connection
+    # that gets around the TUN is refused by a filter.
+    $p1 = Start-Curl '--noproxy "*"' 25
+    $p2 = Start-Curl '-x http://127.0.0.1:7897' 25
     $b = [ClashGuardWfp.Guard]::ProbeBypass(5000)
+    # Meanwhile: is the old Windows Firewall kill switch (0.4 and earlier) here? Listing the
+    # firewall rules takes about a second. It is replaced further down.
+    $legacy = (Test-Path -LiteralPath $origFile) -or (Test-Path -LiteralPath $allowFile) -or
+        (@(Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue).Count -gt 0)
+    if ($legacy) { Log 'old Windows Firewall kill switch found: it is replaced once the WFP filters hold' }
+    $c1 = Wait-Curl $p1
+    $c2 = Wait-Curl $p2
+    if ($c1 -notmatch '^(204|200)$') { throw "post-block TUN egress failed $c1" }
+    if ($c2 -notmatch '^(204|200)$') { throw "post-block 7897 egress failed $c2" }
     Log ('bypass probe: ' + $b)
     if (-not $b.StartsWith('blocked')) { throw ('a connection around the TUN was not blocked: ' + $b) }
     Log 'post-block egress OK'

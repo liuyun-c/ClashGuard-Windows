@@ -66,7 +66,8 @@ namespace ClashGuard
         static void Merge(List<RecordEvent> list)
         {
             List<RecordEvent> runs = list.Where(e => e.Kind.StartsWith("run:", StringComparison.Ordinal)).ToList();
-            List<RecordEvent> backs = list.Where(e => e.Kind == "wd:back").ToList();
+            List<RecordEvent> backs = list.Where(e => e.Kind == "wd:back" || e.Kind == "wd:vback").ToList();
+            List<RecordEvent> quits = list.Where(e => e.Kind == "wd:quit").ToList();
             // the newest run of these that started at most 5 minutes before t (or a minute after: the check that saw the state may come first)
             Func<DateTime, string[], RecordEvent> runBefore = (t, keys) => runs
                 .Where(r => keys.Contains(r.Kind.Substring(4)) && r.Time <= t.AddMinutes(1) && (t - r.Time).TotalMinutes <= 5)
@@ -75,6 +76,7 @@ namespace ClashGuard
             {
                 RecordEvent r = null;
                 if (e.Kind == "state:off:paused") r = runBefore(e.Time, new[] { "pause" });
+                else if (e.Kind == "state:off:verge") return quits.Any(q => Math.Abs((e.Time - q.Time).TotalMinutes) <= 3); // the watchdog's line says it
                 else if (e.Kind == "state:off") r = runBefore(e.Time, new[] { "off", "pause" }); // (before 0.8 a pause was written as plain off)
                 else if (e.Kind == "state:ok")
                 {
@@ -184,6 +186,7 @@ namespace ClashGuard
                     r.Mark = Mark.Ok;
                     r.Text = before == History.Cut ? L.T("代理恢复，保护正常", "The proxy is back, protected")
                            : before == History.Off && beforeArg == "paused" ? L.T("暂停结束，保护恢复正常", "The pause is over, protected")
+                           : before == History.Off && beforeArg == "verge" ? L.T("Clash Verge 重新打开，保护恢复正常", "Clash Verge is running again, protected")
                            : before == History.Off ? L.T("断网保护已开启", "Protection is on")
                            : before == History.Leak ? L.T("不再泄漏，保护正常", "No longer leaking, protected")
                            : before == History.Warn ? L.T("保护恢复完整", "Protection is complete again")
@@ -206,8 +209,9 @@ namespace ClashGuard
                     break;
                 default: // off
                     r.Mark = Mark.Warn;
-                    r.Text = e.Arg == "paused" ? L.T("断网保护已暂停", "Protection paused") : L.T("断网保护已关闭", "Protection is off");
-                    r.Detail = L.T("这段时间代理断开时，程序会直接使用真实 IP 联网 · ", "Programs used the real IP whenever the proxy dropped · ") + lasted;
+                    r.Text = e.Arg == "paused" ? L.T("断网保护已暂停", "Protection paused") : e.Arg == "verge" ? L.T("Clash Verge 已退出，放行直连", "Clash Verge quit, direct access") : L.T("断网保护已关闭", "Protection is off");
+                    r.Detail = (e.Arg == "verge" ? L.T("这段时间所有程序都直接使用真实 IP 联网 · ", "Every program used the real IP meanwhile · ")
+                                                 : L.T("这段时间代理断开时，程序会直接使用真实 IP 联网 · ", "Programs used the real IP whenever the proxy dropped · ")) + lasted;
                     break;
             }
             return r;
@@ -246,9 +250,11 @@ namespace ClashGuard
                 case "disruptive": return L.T("破坏性验收", "Disruptive acceptance");
                 case "on": return L.T("开启断网保护", "Turn protection on");
                 case "off": return L.T("关闭断网保护", "Turn protection off");
+                case "offquit": return L.T("关闭保护并退出 Clash Verge", "Turn protection off and quit Clash Verge");
                 case "pause": return L.T("暂停断网保护", "Pause protection");
                 case "resume": return L.T("立即恢复断网保护", "Resume protection now");
                 case "helpers": return L.T("更新自愈任务", "Update the watchdog");
+                case "vergequit": return L.T("更改「退出 Clash Verge 后直接联网」", "Change \"Go online directly when Clash Verge is quit\"");
                 case "restore": return L.T("恢复到部署前", "Restore the pre-install state");
                 case "install-profile": return L.T("写入 Clash Verge 配置", "Write the Clash Verge profile");
                 case "winget-clash-verge": return L.T("安装 Clash Verge Rev", "Install Clash Verge Rev");
@@ -340,9 +346,11 @@ namespace ClashGuard
                         string msg = line.Substring(20);
                         bool repaired = msg.StartsWith("WFP filters repaired", StringComparison.Ordinal),
                              back = msg.StartsWith("WFP filters back after the pause", StringComparison.Ordinal),
+                             quit = msg.StartsWith("Clash Verge was quit: WFP filters removed", StringComparison.Ordinal),
+                             vback = msg.StartsWith("WFP filters back (", StringComparison.Ordinal),
                              task = msg.StartsWith("task registered/repaired: ", StringComparison.Ordinal),
                              failed = msg.StartsWith("FAIL: ", StringComparison.Ordinal);
-                        if (!repaired && !back && !task && !failed) continue;
+                        if (!repaired && !back && !quit && !vback && !task && !failed) continue;
                         DateTime t;
                         if (!DateTime.TryParseExact(line.Substring(0, 19), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out t)) continue;
                         // the same message every minute (a fault that stays): one event, with how long
@@ -355,7 +363,7 @@ namespace ClashGuard
                                           L.T("每分钟一次，共 " + count + " 次，到 " + t.ToString("HH:mm"), "Every minute, " + count + " times, until " + t.ToString("HH:mm"));
                             continue;
                         }
-                        last = new RecordEvent { Time = t, Kind = repaired ? "wd:repaired" : back ? "wd:back" : task ? "wd:task" : "wd:fail" };
+                        last = new RecordEvent { Time = t, Kind = repaired ? "wd:repaired" : back ? "wd:back" : quit ? "wd:quit" : vback ? "wd:vback" : task ? "wd:task" : "wd:fail" };
                         if (repaired)
                         {
                             last.Mark = Mark.Warn;
@@ -366,6 +374,17 @@ namespace ClashGuard
                         {
                             last.Mark = Mark.Ok;
                             last.Text = L.T("暂停结束，自愈任务恢复了断网保护", "The pause ended; the watchdog turned protection back on");
+                        }
+                        else if (quit)
+                        {
+                            last.Mark = Mark.Warn;
+                            last.Text = L.T("Clash Verge 已退出，自愈任务放行直连", "Clash Verge was quit; the watchdog let traffic through directly");
+                            last.Detail = L.T("之后所有程序直接使用真实 IP 联网，直到 Clash Verge 重新运行", "From then on every program used the real IP, until Clash Verge ran again");
+                        }
+                        else if (vback)
+                        {
+                            last.Mark = Mark.Ok;
+                            last.Text = L.T("自愈任务恢复了断网保护（直连结束）", "The watchdog turned protection back on (direct access over)");
                         }
                         else if (task)
                         {

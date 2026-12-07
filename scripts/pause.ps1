@@ -10,17 +10,25 @@
   pause.ps1 -Resume      Ends the pause now: removes pause-until.txt and runs the watchdog once.
   pause.ps1 -Helpers     更新自愈任务: brings the helper scripts in the guard dir up to this version
                          (an app update does not touch them) and runs the watchdog once.
+  pause.ps1 -VergeQuit Direct|Block
+                         设置 → 退出 Clash Verge 后直接联网: Direct (the default) lets the watchdog take the
+                         filters off while Clash Verge is quit; Block (strict-verge.txt) keeps them, so
+                         nothing gets online without Clash Verge. Runs the watchdog once.
 
   Only an administrator can write the guard dir, so no other program can start or stretch a pause.
 #>
 param(
     [int]$Minutes = 0,
     [switch]$Resume,
-    [switch]$Helpers
+    [switch]$Helpers,
+    [ValidateSet('Direct', 'Block')]
+    [string]$VergeQuit
 )
 $ErrorActionPreference = 'Stop'
 $guard = 'C:\Program Files\ClashGuard'
 $pauseFile = Join-Path $guard 'pause-until.txt'
+$quitFile = Join-Path $guard 'verge-closed.txt'     # the watchdog took the filters off: Clash Verge is quit
+$strictFile = Join-Path $guard 'strict-verge.txt'
 $log = Join-Path $guard 'pause.log'
 function Log($m) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
@@ -34,7 +42,7 @@ function Fail($m) {
 
 if (-not (Test-Path -LiteralPath (Join-Path $guard 'off.ps1'))) { Fail 'ClashGuard is not deployed on this machine' }
 if (Test-Path -LiteralPath (Join-Path $guard 'off.flag')) { Fail 'protection is turned off (off.flag): there is nothing to pause or resume' }
-if (-not $Resume -and -not $Helpers -and ($Minutes -lt 1 -or $Minutes -gt 1440)) { Fail ('minutes must be 1-1440, not ' + $Minutes) }
+if (-not $Resume -and -not $Helpers -and -not $VergeQuit -and ($Minutes -lt 1 -or $Minutes -gt 1440)) { Fail ('minutes must be 1-1440, not ' + $Minutes) }
 
 # The watchdog in the guard dir must know about pauses (an install before 0.7 has one that does
 # not, and it would put the filters straight back): bring it and its wfp.cs up to this version, and
@@ -61,8 +69,22 @@ if ($Helpers) {
     & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $guard 'watchdog.ps1')
     $s = [ClashGuardWfp.Guard]::Read()
     Log ('WFP filters: ' + $s)
-    if (-not $s.On -and -not (Test-Path -LiteralPath $pauseFile)) { Fail 'the filters are not in place after the watchdog run; it tries again every minute (see watchdog.log)' }
+    if (-not $s.On -and -not (Test-Path -LiteralPath $pauseFile) -and -not (Test-Path -LiteralPath $quitFile)) { Fail 'the filters are not in place after the watchdog run; it tries again every minute (see watchdog.log)' }
     Log 'helpers OK: the helper scripts are up to date'
+    exit 0
+}
+
+if ($VergeQuit) {
+    Log ('verge-quit start: ' + $VergeQuit)
+    if ($VergeQuit -eq 'Block') { [System.IO.File]::WriteAllText($strictFile, 'Clash Verge quit: keep the network cut', (New-Object System.Text.UTF8Encoding($false))) }
+    else { Remove-Item -LiteralPath $strictFile -Force -ErrorAction SilentlyContinue }
+    if ((Test-Path -LiteralPath $strictFile) -ne ($VergeQuit -eq 'Block')) { Fail 'could not change strict-verge.txt' }
+    # One watchdog run: with Block and Clash Verge quit, it puts the filters back now.
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $guard 'watchdog.ps1')
+    $s = [ClashGuardWfp.Guard]::Read()
+    Log ('WFP filters: ' + $s)
+    if ($VergeQuit -eq 'Block' -and -not $s.On -and -not (Test-Path -LiteralPath $pauseFile)) { Fail 'the filters are not back; the watchdog tries again every minute (see watchdog.log)' }
+    Log ('verge-quit OK: ' + $(if ($VergeQuit -eq 'Block') { 'the network stays cut while Clash Verge is quit' } else { 'direct access while Clash Verge is quit' }))
     exit 0
 }
 
@@ -74,6 +96,10 @@ if ($Resume) {
     & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $guard 'watchdog.ps1')
     $s = [ClashGuardWfp.Guard]::Read()
     Log ('WFP filters: ' + $s)
+    if (-not $s.On -and (Test-Path -LiteralPath $quitFile)) {
+        Log 'resume OK: Clash Verge is quit, so the network stays direct; protection comes back when it runs again'
+        exit 0
+    }
     if (-not $s.On) { Fail 'the filters are not back; the watchdog tries again every minute (see watchdog.log)' }
     Log 'resume OK: protection is on again'
     exit 0

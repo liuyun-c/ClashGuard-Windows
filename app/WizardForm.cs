@@ -578,7 +578,7 @@ namespace ClashGuard
 
             LocalState l = Local;
             bool deployed = l != null && l.Deployed;
-            bool on = deployed && !l.OffFlag && l.KillSwitchOn;
+            bool on = l != null && l.ProtectionOn;
             SetCheck(_p0Protect, l == null ? (bool?)null : !on,
                 l == null ? L.T("正在检查断网保护状态…", "Checking protection…") :
                 on ? L.T("断网保护正在运行。如需重新部署，请先关闭保护（向导最后会重新开启）。如果只是添加跳板、更换住宅或连接方式，请使用「管理节点」，无需关闭保护", "Protection is on. To set up again, turn it off first (the wizard turns it back on at the end). To add a jump or change the residential or connection mode, use Nodes; protection can stay on") :
