@@ -160,7 +160,7 @@ namespace ClashGuard
             string full = Path.GetFullPath(dir).TrimEnd('\\');
             if (!Directory.Exists(full)) return L.T("文件夹不存在", "the folder does not exist");
             if (string.Equals(Path.GetPathRoot(full).TrimEnd('\\'), full, StringComparison.OrdinalIgnoreCase)) return L.T("程序放在了磁盘的根目录", "the program is in the root of a drive");
-            if (!Path.GetFileName(full).StartsWith("ClashGuard", StringComparison.OrdinalIgnoreCase)) return L.T("程序所在文件夹的名字不是以 ClashGuard 开头", "the program's folder name does not start with ClashGuard");
+            if (!Path.GetFileName(full).StartsWith("ClashGuard", StringComparison.OrdinalIgnoreCase)) return L.T("程序所在文件夹的名称不以 ClashGuard 开头", "the program's folder name does not start with ClashGuard");
             if (!File.Exists(Path.Combine(full, "ClashGuard.exe")) || !File.Exists(Path.Combine(full, "scripts", "deploy.ps1")))
                 return L.T("文件夹中没有 ClashGuard.exe 和 scripts\\deploy.ps1", "the folder does not hold ClashGuard.exe and scripts\\deploy.ps1");
             string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
@@ -177,7 +177,7 @@ namespace ClashGuard
             if (r == null) return L.T("开发版本，不检查", "development build, not checked");
             if (r.Error != null) return L.T("检查失败：", "check failed: ") + r.Error;
             if (r.Writers.Count == 0) return L.T("只有管理员、SYSTEM 和当前用户可以修改", "only administrators, SYSTEM and the current user can change it");
-            return L.T("其他账户也能修改：", "other accounts can change it too: ") + string.Join(L.T("，", ", "), r.Writers) + (r.Refuse != null ? L.T("（不能自动收紧：", " (cannot be tightened automatically: ") + r.Refuse + L.T("）", ")") : "");
+            return L.T("其他账户也能修改：", "other accounts can change it too: ") + string.Join(L.T("，", ", "), r.Writers) + (r.Refuse != null ? L.T("（无法自动收紧：", " (cannot be tightened automatically: ") + r.Refuse + L.T("）", ")") : "");
         }
     }
 }

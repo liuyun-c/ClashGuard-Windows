@@ -58,6 +58,13 @@ proxy-groups:
     type: select
     proxies:
       - "ResidentialSOCKS5"
+  # Claude's rules come here. ClashGuard selects REJECT when the exit IP changes, until
+  # the new IP is confirmed on its overview; Overseas otherwise. Other sites are not affected.
+  - name: "Claude"
+    type: select
+    proxies:
+      - "Overseas"
+      - REJECT
 
 # China domain / China IP lists from Loyalsoldier/clash-rules, refreshed daily.
 # Downloaded through the Overseas exit into the ruleset folder of the Clash Verge data dir:
@@ -80,11 +87,11 @@ rule-providers:
     proxy: Overseas
 
 rules:
-  - DOMAIN-SUFFIX,claude.ai,Overseas
-  - DOMAIN-SUFFIX,claude.com,Overseas
-  - DOMAIN-SUFFIX,anthropic.com,Overseas
-  - DOMAIN-SUFFIX,claudeusercontent.com,Overseas
-  - DOMAIN-SUFFIX,claudemcpclient.com,Overseas
+  - DOMAIN-SUFFIX,claude.ai,Claude
+  - DOMAIN-SUFFIX,claude.com,Claude
+  - DOMAIN-SUFFIX,anthropic.com,Claude
+  - DOMAIN-SUFFIX,claudeusercontent.com,Claude
+  - DOMAIN-SUFFIX,claudemcpclient.com,Claude
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
   - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve

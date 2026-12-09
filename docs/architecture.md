@@ -55,7 +55,7 @@ Mihomo 规则**从上到下第一条命中生效**，所以顺序就是语义：
 
 ```yaml
 rules:
-  - DOMAIN-SUFFIX,claude.ai,Overseas          # ① 必须走海外的关键域名，放最前面兜底
+  - DOMAIN-SUFFIX,claude.ai,Claude            # ① Claude 的域名放最前面兜底（Claude 组 = Overseas 或 REJECT）
   - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve  # ② 局域网 / 保留地址（含 100.64/10）直连
   - IP-CIDR,<RESIDENTIAL_IP>/32,Jump,no-resolve  # ③ 住宅服务器本身经跳板连
   - DOMAIN-SUFFIX,bilibili.com,DIRECT         # ④ 个别要直连的国内服务
@@ -74,6 +74,8 @@ rules:
 
 - **⑤ 在 ⑥ 前面**：国内名单里混着一些海外统计/广告域名（`googletagmanager`、`doubleclick` 等），如果国内名单先命中，这些请求会用国内 IP 发出去，而它们恰恰是跨站追踪的那一批。
 - **③ 住宅服务器走 Jump**：如果本机有程序（例如 AdsPower 之类指纹浏览器）自己直接连住宅 SOCKS5，这个连接的目标是住宅服务器 IP，它会落到 ⑦ `MATCH,Overseas`，也就是“经住宅代理去连住宅代理自己”，表现为 TCP 能连、SOCKS5 握手立刻被关。单独给它一条走 `Jump` 的规则就好了。
+- **① 指向 `Claude` 组**：`Claude` 是一个 select 组，成员只有 `Overseas` 和 `REJECT`，平时选 `Overseas`，与直接写 `Overseas` 没有区别。托盘程序发现海外出口变成了没确认过的 IP 时，经内核 API 把它切到 `REJECT`，并关闭已有的 Claude 连接；在概览点击「确认使用此 IP」后切回。其他网站不受影响。确认过的 IP 记在 `%APPDATA%\ClashGuard\confirmed-ips.txt`（第一次看到的 IP 自动算确认过）。内核记住组的选择（store-selected），所以内核重启后仍是 `REJECT`；托盘程序每次出口检查都核对一遍，不一致就改回来。没有这个组的旧配置，在「管理节点」中会作为待保存的改动自动加上（`ProfileEditor.AddClaudeGate`）。验收 4 接受 `Claude[住宅]` 这样的链路。
+- **省流（可选，仅链式代理）**：在「管理节点」开启后，在 ⑤ 前面插入一组 `DOMAIN-SUFFIX,<视频/下载域名>,Jump`（以 `# ClashGuard saver` 注释标记，`ProfileEditor.SaverDomains`），这些网站只经过跳板、不消耗住宅流量，看到的是跳板的 IP。切到只用住宅时自动移除。
 - **`no-resolve`**：IP 类规则遇到域名时不去本地解析，避免为了匹配规则而发出一次 DNS 查询。
 - **`Overseas` 组里只有住宅代理，没有 DIRECT**：所以住宅或跳板挂了，海外请求直接失败，而不是悄悄换成直连（验收 9 就是在验证这一点）。
 - **⑧ UDP 规则**：“第一条命中生效”对 UDP 有例外。规则指向的代理不支持 UDP（住宅是 `udp: false`）时，Mihomo 跳过这条规则继续往下找，全部跳过后用 `DIRECT`（`tunnel/tunnel.go` 的 `match()`）。没有 ⑧ 的话，去海外的 UDP 会跳过 ① ⑤ ⑦，由内核用真实 IP 直连送出；内核本身是断网保护放行的，拦不住。实测海外 STUN 看到的是家宽 IP。所以 ⑤ 前面先拒掉命中海外名单的 UDP，`MATCH` 前面拒掉剩下的 UDP；国内 UDP 在中间的国内规则里已经直连了，不受影响。NTP（123 端口）放在最前面直连，否则 Windows 对时会失败、时钟慢慢跑偏。验收 12 检查这一项。
@@ -125,7 +127,7 @@ rules:
 ## 5. TUN（`tun:` 段 + Clash Verge 服务模式）
 
 - **服务模式**：Clash Verge 把内核装成 Windows 服务 `clash_verge_service`，内核 `C:\ProgramData\clash-verge-service\cores\verge-mihomo.exe` 以 SYSTEM 身份运行。创建虚拟网卡需要这个权限。副作用：**退出 Clash Verge 界面不会停内核**，所以验收 11 的“退 GUI 后仍能上网”是正确行为。
-- **`auto-route`**：把系统默认路由指向虚拟网卡 `Meta`。
+- **`auto-route`**：把系统默认路由指向虚拟网卡 `Meta`。在 Clash Verge 中改了网卡名（`tun.device`）也能识别：程序和脚本按配置里的名称、`Meta`，或网卡描述 `Meta Tunnel*` / `Mihomo*` 查找（`Get-TunName`，各脚本中的实现相同，由 `app\test.ps1` 检查）。
 - **`strict-route`**：加严路由，防止流量绕过 TUN 走物理网卡。但它**拦不住**“程序主动把 socket 绑到 WLAN IP”的情况，Chrome WebRTC 就是这么做的，这也是第 6 节要加断网保护的原因之一。
 - **`stack: mixed`**：TCP 用系统栈、UDP 用 gVisor，兼顾性能和兼容。
 
@@ -202,6 +204,7 @@ WFP 的事务让开和关都是原子的，不存在旧方案那种“顺序错�
 3. 按这台电脑重新生成计划（Clash Verge 换了安装位置、内核换了路径、TUN 地址变了都会反映进来），和已装的规则逐条比较；有缺失、被禁用或不一致的，在一个事务里整体重写，并在 `watchdog.log` 记一行 `WFP filters repaired`。
 4. Clash Verge 服务（`clash_verge_service`）停止了：第一次看到时记下时间（`service-stopped.txt`），停满 90 秒仍未恢复就 `Start-Service`。启动方式为「禁用」、为「手动」且 Clash Verge 没开、正在运行 Clash Verge 的安装程序或服务安装/卸载程序、或破坏性验收 10 留下了 `service-test.txt`（10 分钟内）时不动它。判断写在 `Get-ServiceStep` 里，`app\test.ps1` 逐项测试。
 5. 两个计划任务互相检查，被删就重建。
+6. 拦截记录（最后一步，单独 try/catch，失败只记日志、不影响前面各步）：从 WFP 的网络事件中读取上次运行之后、由 ClashGuard 自己的 block 过滤规则造成的丢弃（classify drop，按过滤规则的运行时 ID 匹配，Windows 防火墙和其他过滤规则的丢弃不计），按程序汇总后追加到 `blocked.log`（UTC 时间、程序、次数、一个目标地址、最后一次的时间，由 `Format-Blocked` 生成，`app\test.ps1` 测试它与「记录」页的读取是否一致）；读到的位置记在 `blocked-since.txt`。引擎的网络事件收集若被关闭，就将其开启并写 `netevents-on.txt`，`restore.ps1` 据此再关闭。两个任务用命名互斥锁 `Global\ClashGuardBlockedLog` 避免重复写入。
 
 这些脚本复制在 `C:\Program Files\ClashGuard\`，更新 ClashGuard 不会替换它们。托盘程序比较 `watchdog.ps1`、`wfp.cs`、`off.ps1`、`acceptance.ps1`、`restore.ps1` 与程序文件夹里的版本，不一致时在概览提供「更新自愈任务」：以管理员身份运行 `pause.ps1 -Helpers`，复制这五个文件并运行一次自愈。
 

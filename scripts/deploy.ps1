@@ -34,6 +34,33 @@ $root = $PSScriptRoot
 $log = Join-Path $BackupDir 'deploy.log'
 New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
 
+# Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
+# config); its wintun description says Meta or Mihomo either way. Read-TunDevice gives the
+# configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
+# there is none, so checks and messages read as before).
+function Read-TunDevice([string]$Config) {
+    if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
+    try {
+        $t = [IO.File]::ReadAllText($Config)
+        $m = [regex]::Match($t, '(?m)^tun:[ \t]*\r?\n(?:[ \t]+.*\r?\n|[ \t]*\r?\n)*?[ \t]+device:[ \t]*["'']?([^"''\r\n#]*?)["'']?[ \t]*(?:#.*)?\r?$')
+        if ($m.Success) { return $m.Groups[1].Value.Trim() }
+    } catch { }
+    return ''
+}
+function Get-TunName([string]$Config) {
+    $want = Read-TunDevice $Config
+    $seen = ''
+    foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        $d = [string]$n.Description
+        if (-not (($want -and $n.Name -eq $want) -or $n.Name -eq 'Meta' -or $d -like 'Meta Tunnel*' -or $d -like 'Mihomo*')) { continue }
+        if ([string]$n.OperationalStatus -eq 'Up') { return $n.Name }
+        if (-not $seen) { $seen = $n.Name }
+    }
+    if ($seen) { return $seen }
+    if ($want) { return $want }
+    return 'Meta'
+}
+$tunCfg = Join-Path $UserAppData 'io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml'
 function Log($m) {
     $line = '[' + (Get-Date -Format 'HH:mm:ss') + '] ' + $m
     $line | Out-File $log -Append -Encoding utf8
@@ -97,11 +124,15 @@ if (-not (Test-Path -LiteralPath (Join-Path $V2rayNDir 'v2rayN.exe'))) {
     if ($d) { $V2rayNDir = $d }
 }
 if (-not (Test-Path -LiteralPath (Join-Path $ClashVergeDir 'clash-verge.exe'))) {
-    $d = Find-ExeDir 'clash-verge.exe' @(
-        (Join-Path $env:ProgramFiles 'Clash Verge'),
-        (Join-Path $env:LOCALAPPDATA 'Programs\Clash Verge'),
-        'D:\Clash Verge'
-    )
+    $dirs = @((Join-Path $env:ProgramFiles 'Clash Verge'), (Join-Path $env:LOCALAPPDATA 'Programs\Clash Verge'), 'D:\Clash Verge')
+    # The folder Clash Verge's installer recorded comes first: it can be any folder.
+    foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Clash Verge', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Clash Verge') {
+        try {
+            $i = ([string](Get-ItemProperty -LiteralPath $k -ErrorAction Stop).InstallLocation).Trim().Trim('"')
+            if ($i) { $dirs = @($i) + $dirs }
+        } catch { }
+    }
+    $d = Find-ExeDir 'clash-verge.exe' $dirs
     if ($d) { $ClashVergeDir = $d }
 }
 
@@ -125,7 +156,7 @@ if (Test-Path -LiteralPath $vyPath) {
     $vy = Get-Content -LiteralPath $vyPath -Raw -Encoding UTF8
     if ($vy -match 'enable_auto_launch:\s*false' -or $vy -match 'enable_dns_settings:\s*true' -or $vy -notmatch 'enable_tun_mode:\s*true') { $cfgBad = $true }
 }
-$needCutover = (((Get-NicStatus 'Meta') -ne 'Up') -or $cfgBad) -and (-not (Test-GuardTask))
+$needCutover = (((Get-NicStatus (Get-TunName $tunCfg)) -ne 'Up') -or $cfgBad) -and (-not (Test-GuardTask))
 $fullCutover = $needCutover -and (Test-Path -LiteralPath $cutover)
 $egress = $null
 if (-not $fullCutover) {
@@ -169,11 +200,23 @@ if ($fullCutover) {
 }
 
 # 1. preflight
-if ((Get-NicStatus 'Meta') -ne 'Up') { Fail 'Meta TUN not Up. Open Clash Verge, enable TUN, then rerun.' }
+if ((Get-NicStatus (Get-TunName $tunCfg)) -ne 'Up') { Fail 'Meta TUN not Up. Open Clash Verge, enable TUN, then rerun.' }
 $svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
 if (-not $svc -or $svc.Status -ne 'Running') { Fail 'clash_verge_service not Running. Install service mode first.' }
-$listen = Get-NetTCPConnection -LocalPort 7897 -State Listen -ErrorAction SilentlyContinue
-if (-not $listen) { Fail '7897 not listening.' }
+# Clash Verge's proxy port: 7897 unless it was changed in Clash Verge's settings (as the tray reads it).
+function Read-Port([string]$File, [string]$Key) {
+    try {
+        $m = [regex]::Match([IO.File]::ReadAllText($File), '(?m)^' + $Key + ':\s*(\d+)\s*$')
+        if ($m.Success) { $p = [int]$m.Groups[1].Value; if ($p -gt 0 -and $p -lt 65536) { return $p } }
+    } catch { }
+    return 0
+}
+$vergeData = Join-Path $UserAppData 'io.github.clash-verge-rev.clash-verge-rev'
+$mixedPort = Read-Port (Join-Path $vergeData 'clash-verge.yaml') 'mixed-port'
+if (-not $mixedPort) { $mixedPort = Read-Port (Join-Path $vergeData 'verge.yaml') 'verge_mixed_port' }
+if (-not $mixedPort) { $mixedPort = 7897 }
+$listen = Get-NetTCPConnection -LocalPort $mixedPort -State Listen -ErrorAction SilentlyContinue
+if (-not $listen) { Fail ('proxy port ' + $mixedPort + ' not listening.') }
 Log 'preflight OK'
 
 # 2. backup
@@ -222,7 +265,7 @@ $install = Join-Path $root 'killswitch_install.ps1'
 if (-not (Test-Path -LiteralPath $install)) { Fail 'killswitch_install.ps1 missing' }
 Log 'running kill switch install'
 # The 204 through the TUN is done (above, or at the end of the cutover): not again there.
-& $install -ClashVergeDir $ClashVergeDir -EgressChecked
+& $install -ClashVergeDir $ClashVergeDir -EgressChecked -MixedPort $mixedPort
 if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
     Fail 'kill switch install failed; see C:\Program Files\ClashGuard\killswitch-install.log'
 }

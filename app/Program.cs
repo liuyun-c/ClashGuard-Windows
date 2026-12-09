@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -11,6 +12,13 @@ namespace ClashGuard
         [STAThread]
         static int Main(string[] args)
         {
+            App.NoLog = args.Length > 0 && args[0].StartsWith("--preview-", StringComparison.Ordinal);
+            // The checks block on the network in pool threads (STUN alone takes six at once, each
+            // waiting up to 2.5 s). The pool starts with one thread per core and adds about one a
+            // second beyond that: on a 2- or 4-core PC the checks queued behind each other.
+            int minWorker, minIo;
+            System.Threading.ThreadPool.GetMinThreads(out minWorker, out minIo);
+            System.Threading.ThreadPool.SetMinThreads(Math.Max(minWorker, 24), minIo);
             // ClashGuard.exe --selftest <file>: write one status check to a file and exit.
             // No UI; used by maintainers and scripts to read what the tray would show.
             if (args.Length >= 2 && args[0] == "--selftest") return SelfTest(args[1]);
@@ -31,6 +39,25 @@ namespace ClashGuard
                 string r = ReleaseSignature.SelfTest();
                 File.WriteAllText(args[1], r, new System.Text.UTF8Encoding(false));
                 return r.StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
+            }
+
+            // ClashGuard.exe --logic-selftest <out.txt>: 0.9's pure pieces (expiry dates, the 连接 page's
+            // classes and Claude domains). Writes "PASS ..." or "FAIL ..."; exit code 0 or 1.
+            if (args.Length >= 2 && args[0] == "--logic-selftest")
+            {
+                string r = LogicSelfTest();
+                File.WriteAllText(args[1], r, new UTF8Encoding(false));
+                return r.StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
+            }
+
+            // ClashGuard.exe --parse-blocked <blocked.log> <out.txt>: how 记录 reads the watchdog's blocked.log
+            // (one line per entry: program, count, UTC from, UTC to, address). For the tests.
+            if (args.Length >= 3 && args[0] == "--parse-blocked")
+            {
+                using (var r = new StreamReader(args[1], Encoding.UTF8))
+                    File.WriteAllLines(args[2], Records.ParseBlocked(r).Select(b => b.App + " " + b.Count + " " + b.From.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss") + " " +
+                                                                                b.To.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss") + " " + b.Sample).ToArray(), new UTF8Encoding(false));
+                return 0;
             }
 
             // ClashGuard.exe --verify-release <ClashGuard-vX.Y.Z.zip> <its .sig> [<public key .xml>]: what the
@@ -98,6 +125,11 @@ namespace ClashGuard
             // ClashGuard.exe --preview-nodes <profile.yaml> [<out.png> [ops.txt]]: the node manager
             // without the tray; never writes. With a png path it renders one screenshot and exits.
             if (args.Length >= 2 && args[0] == "--preview-nodes") return PreviewNodes(args);
+
+            // ClashGuard.exe --connections <out.txt> [address]: what the 连接 page reads (the core's connections
+            // per program, the Claude ones that miss the residential exit) and, with an address, where it goes
+            // (one CONNECT through the proxy port). Changes nothing.
+            if (args.Length >= 2 && args[0] == "--connections") return ConnectionsTest(args[1], args.Length >= 3 ? args[2] : null);
 
             // ClashGuard.exe --diagnostics <dir>: write the diagnostics zip into <dir> and exit.
             if (args.Length >= 2 && args[0] == "--diagnostics")
@@ -267,6 +299,9 @@ namespace ClashGuard
                     else if (k == "to-direct") ed.SwitchToDirect();
                     else if (k == "to-chain") ed.SwitchToChain(v.Split(new[] { " | " }, StringSplitOptions.RemoveEmptyEntries).Select(LinkParser.ParseJump).ToList());
                     else if (k == "udp-guard") ed.AddUdpGuard();
+                    else if (k == "saver") { if (v == "0") ed.RemoveSaver(); else ed.AddSaver(); }
+                    else if (k == "claude-gate") ed.AddClaudeGate();
+                    else if (k == "auto-jump") { if (v == "0") ed.RemoveAutoJump(); else ed.AddAutoJump(); }
                     else if (k != "check") throw new FormatException("unknown op " + k);
                 }
                 if (ed.Problem != null) throw new InvalidOperationException(ed.Problem);
@@ -284,6 +319,9 @@ namespace ClashGuard
                 sb.AppendLine("proxies=" + string.Join(",", ed.ProxyNames));
                 sb.AppendLine("groups=" + string.Join(",", ed.GroupNames));
                 sb.AppendLine("udpGuard=" + (ed.UdpGuardMissing ? "missing" : "ok"));
+                sb.AppendLine("saver=" + (ed.SaverOn ? "on" : "off"));
+                sb.AppendLine("claudeGroup=" + (ed.ClaudeGroup ?? "") + (ed.ClaudeGateMissing ? " missing" : ""));
+                sb.AppendLine("auto=" + (ed.AutoJumpGroup ?? "") + (ed.AutoJumpGroup != null ? "(" + ed.Jumps.First(j => j.Auto).Type + ":" + string.Join(",", ed.AutoJumpMembers) + ")" : ""));
                 sb.AppendLine("changes=" + ed.Changes.Count);
                 File.WriteAllText(output + ".summary.txt", sb.ToString(), new System.Text.UTF8Encoding(false));
                 return 0;
@@ -393,8 +431,8 @@ namespace ClashGuard
                 ClashGuardWfp.State s = ClashGuardWfp.Guard.Read();
                 bool gone = s.Known && !s.SubLayer && s.Filters == 0 && s.BootFilters == 0;
                 if (!gone) code = 1;
-                msg = gone ? L.T("断网保护已关闭：删除了 ", "Protection is off: removed ") + n + L.T(" 条 WFP 过滤规则，自愈任务也已停掉。\n要重新开启，在 ClashGuard 里打开「断网保护」开关。", " WFP filters and stopped the watchdog.\nTo turn it back on, switch Protection on in ClashGuard.")
-                           : L.T("删除了 ", "Removed ") + n + L.T(" 条，但还有残留：", ", but some are left: ") + s;
+                msg = gone ? L.T("断网保护已关闭：删除了 ", "Protection is off: removed ") + n + L.T(" 条 WFP 过滤规则，自愈任务也已停止。\n如需重新开启，请在 ClashGuard 中打开「断网保护」开关。", " WFP filters and stopped the watchdog.\nTo turn it back on, switch Protection on in ClashGuard.")
+                           : L.T("删除了 ", "Removed ") + n + L.T(" 条，但仍有残留：", ", but some are left: ") + s;
             }
             catch (Exception e)
             {
@@ -413,10 +451,11 @@ namespace ClashGuard
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 LocalState l = Probe.Local();
                 long localMs = sw.ElapsedMilliseconds;
-                ExitState x = Probe.Exits();
+                ExitState x = Probe.Exits(early: e => { });
                 Verdict v = Probe.Evaluate(l, x, x.Overseas.Ok ? 0 : 2);
                 sb.AppendLine("version=" + App.Version + " scripts=" + (Paths.ScriptsDir ?? "none"));
                 sb.AppendLine("local_ms=" + localMs + " total_ms=" + sw.ElapsedMilliseconds);
+                sb.AppendLine("exit_timing " + x.Timing);
                 sb.AppendLine("deployed=" + l.Deployed + " restore=" + l.RestoreAvailable + " offflag=" + l.OffFlag);
                 sb.AppendLine("killswitch_on=" + l.KillSwitchOn + " wfp=" + l.Wfp + " legacy_firewall=" + l.LegacyFirewall);
                 sb.AppendLine("firewall_block=" + l.FirewallBlock + " detail=" + l.FirewallDetail + " guard_rules=" + l.GuardRules + " other_allow=" + l.OtherOutboundAllow +
@@ -464,6 +503,190 @@ namespace ClashGuard
             }
         }
 
+        static string LogicSelfTest()
+        {
+            var bad = new System.Collections.Generic.List<string>();
+            int n = 0;
+            Action<bool, string> check = (ok, what) => { n++; if (!ok) bad.Add(what); };
+            DateTime today = DateTime.Today;
+            Func<string, DateTime?> parse = t => { DateTime? d; return Expiry.TryParse(t, out d) ? d : (DateTime?)new DateTime(1, 1, 1); };
+            DateTime invalid = new DateTime(1, 1, 1);
+            check(parse("2027-01-15") == new DateTime(2027, 1, 15), "expiry 2027-01-15");
+            check(parse("2027/1/5") == new DateTime(2027, 1, 5), "expiry 2027/1/5");
+            check(parse("2027年1月5日") == new DateTime(2027, 1, 5), "expiry 2027年1月5日");
+            check(parse("30") == today.AddDays(30), "expiry 30");
+            check(parse("30天") == today.AddDays(30), "expiry 30天");
+            check(parse("7 days") == today.AddDays(7), "expiry 7 days");
+            check(parse("") == null, "expiry empty");
+            check(parse("2027-02-30") == invalid, "expiry 2027-02-30 refused");
+            check(parse("abc") == invalid, "expiry abc refused");
+            check(parse("13-40") == invalid, "expiry 13-40 refused");
+            DateTime md = today.AddDays(1);
+            check(parse(md.Month + "-" + md.Day) == md, "expiry M-d tomorrow");
+            DateTime past = today.AddDays(-1);
+            DateTime? back = parse(past.Month + "/" + past.Day);
+            check(back.HasValue && back.Value > today && back.Value.Month == past.Month && back.Value.Day == past.Day, "expiry M/d yesterday -> next year");
+            check(Expiry.Describe(today.AddDays(2)).Length > 0 && Expiry.Describe(today.AddDays(-2)).Length > 0, "expiry describe");
+
+            check(Conns.IsClaude("claude.ai") && Conns.IsClaude("API.Anthropic.com") && Conns.IsClaude("a.claudeusercontent.com.") &&
+                  !Conns.IsClaude("notclaude.ai") && !Conns.IsClaude("anthropic.com.evil.net") && !Conns.IsClaude(""), "claude domains");
+            Func<string, string, Conn> conn = (host, chain) => new Conn { Host = host, Chains = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Reverse(chain.Split('>'))) };
+            check(Conns.Way(conn("claude.ai", "Overseas>Res"), "Overseas") == ConnWay.Proxy, "way claude via exit");
+            check(Conns.Way(conn("claude.ai", "DIRECT"), "Overseas") == ConnWay.ClaudeOff, "way claude direct");
+            check(Conns.Way(conn("claude.ai", "Other>Node"), "Overseas") == ConnWay.ClaudeOff, "way claude other group");
+            check(Conns.Way(conn("claude.ai", "Other>Node"), null) == ConnWay.Proxy, "way claude, exit group unknown");
+            check(Conns.Way(conn("claude.ai", "REJECT"), "Overseas") == ConnWay.Reject, "way claude rejected");
+            check(Conns.Way(conn("www.bilibili.com", "DIRECT"), "Overseas") == ConnWay.Direct, "way direct");
+            check(Conns.ChainText(conn("x", "Overseas>Jump>Res")) == "Overseas → Jump → Res", "chain text");
+            check(Conns.Bytes(512) == "512 B" && Conns.Bytes(1536) == "1.5 KB" && Conns.Bytes(5L * 1048576) == "5.0 MB" && Conns.Bytes(50L * 1048576) == "50 MB", "bytes");
+
+            // Claude 闸门's decision
+            var none = new System.Collections.Generic.List<string>();
+            var known = new System.Collections.Generic.List<string> { "203.0.113.1" };
+            check(ClaudeGate.Decide(true, true, none, null, "203.0.113.1") == ClaudeGate.Step.Baseline, "gate first ip is the baseline");
+            check(ClaudeGate.Decide(true, true, known, null, "203.0.113.1") == ClaudeGate.Step.None, "gate confirmed ip");
+            check(ClaudeGate.Decide(true, true, known, null, "203.0.113.2") == ClaudeGate.Step.Close, "gate new ip closes");
+            check(ClaudeGate.Decide(true, true, known, "203.0.113.2", "203.0.113.2") == ClaudeGate.Step.None, "gate stays closed on the same ip");
+            check(ClaudeGate.Decide(true, true, known, "203.0.113.2", "203.0.113.3") == ClaudeGate.Step.Close, "gate another new ip");
+            check(ClaudeGate.Decide(true, true, known, "203.0.113.2", "203.0.113.1") == ClaudeGate.Step.Open, "gate back to a confirmed ip opens");
+            check(ClaudeGate.Decide(true, true, known, "203.0.113.2", null) == ClaudeGate.Step.None, "gate no ip seen: unchanged");
+            check(ClaudeGate.Decide(false, true, known, "203.0.113.2", "203.0.113.2") == ClaudeGate.Step.Open, "gate turned off opens");
+            check(ClaudeGate.Decide(true, false, known, "203.0.113.2", "203.0.113.2") == ClaudeGate.Step.Open, "gate without its group opens");
+            check(ClaudeGate.Decide(false, true, known, null, "203.0.113.9") == ClaudeGate.Step.None, "gate off: nothing");
+
+            // 住宅流量: quota text, levels, counting from the core's connections
+            Func<string, double?> quota = t => { double? g; return Expiry.TryParseQuota(t, out g) ? g : -1; };
+            check(quota("50") == 50 && quota("50GB") == 50 && quota("50 g") == 50 && quota("1.5TB") == 1536 && quota("512 MB") == 0.5 && quota("") == null, "quota parse");
+            check(quota("abc") == -1 && quota("0") == -1 && quota("-5") == -1, "quota refused");
+            const long Gb = 1024L * 1024 * 1024;
+            check(Expiry.QuotaLevel(39 * Gb, 50) == 0 && Expiry.QuotaLevel(40 * Gb, 50) == 80 && Expiry.QuotaLevel(50 * Gb, 50) == 100 && Expiry.QuotaLevel(1, 0) == 0, "quota levels");
+            check(Expiry.QuotaText(50) == "50 GB" && Expiry.QuotaText(1.5) == "1.5 GB", "quota text");
+            check(Traffic.Size(0) == "0 MB" && Traffic.Size(850L * 1024 * 1024) == "850 MB" && Traffic.Size(3355443200L) == "3.1 GB", "traffic size");
+            Func<string, long, long, string[], object> c2 = (id, up, down, chains) => new System.Collections.Generic.Dictionary<string, object>
+            {
+                { "id", id }, { "upload", up }, { "download", down }, { "chains", chains.Cast<object>().ToArray() },
+            };
+            var keys = new System.Collections.Generic.Dictionary<string, string> { { "Res-A", "a:1" }, { "Res-B", "b:2" } };
+            var added = new System.Collections.Generic.Dictionary<string, long>();
+            Action<string, long, long> add = (k, u, d) => { long o; added.TryGetValue(k, out o); added[k] = o + u + d; };
+            var last = TrafficMeter.Count(new object[] { c2("1", 100, 1000, new[] { "Res-A", "Overseas" }), c2("2", 5, 5, new[] { "DIRECT" }) }, null, keys, add);
+            check(added.Count == 0, "traffic baseline adds nothing");
+            last = TrafficMeter.Count(new object[] { c2("1", 150, 3000, new[] { "Res-A", "Overseas" }), c2("3", 10, 20, new[] { "Res-B", "Overseas" }), c2("2", 50, 50, new[] { "DIRECT" }) }, last, keys, add);
+            long ga, gb2;
+            check(added.TryGetValue("a:1", out ga) && ga == 2050 && added.TryGetValue("b:2", out gb2) && gb2 == 30 && added.Count == 2, "traffic counts the growth through residentials only");
+            last = TrafficMeter.Count(new object[] { c2("3", 10, 20, new[] { "Res-B", "Overseas" }) }, last, keys, add);
+            check(added["a:1"] == 2050 && added["b:2"] == 30, "traffic a closed connection adds nothing more");
+
+            // 时区: Taipei is fine whatever the exit; Beijing time offers Taipei; else the exit's own offset is fine
+            TimeSpan eight = TimeSpan.FromHours(8), minus5 = TimeSpan.FromHours(-5);
+            check(TimeZoneCheck.Evaluate(TimeZoneCheck.Taipei, "Taipei", eight, -18000, "America/New_York").Kind == TimeZoneCheck.Kind.Taipei, "tz taipei with a US exit");
+            check(TimeZoneCheck.Evaluate(TimeZoneCheck.Taipei, "Taipei", eight, null, null).Mark == Mark.Ok, "tz taipei with no exit");
+            TimeZoneCheck.Result bj = TimeZoneCheck.Evaluate(TimeZoneCheck.Beijing, "Beijing", eight, 28800, "Asia/Shanghai");
+            check(bj.Kind == TimeZoneCheck.Kind.Beijing && bj.OfferTaipei, "tz beijing offers taipei");
+            check(TimeZoneCheck.Evaluate("Eastern Standard Time", "Eastern", minus5, -18000, "America/New_York").Kind == TimeZoneCheck.Kind.Matches, "tz matches the exit");
+            TimeZoneCheck.Result diff = TimeZoneCheck.Evaluate("Tokyo Standard Time", "Tokyo", TimeSpan.FromHours(9), -18000, "America/New_York");
+            check(diff.Kind == TimeZoneCheck.Kind.Differs && diff.OfferTaipei, "tz differs offers taipei");
+            check(TimeZoneCheck.Evaluate("Tokyo Standard Time", "Tokyo", TimeSpan.FromHours(9), null, null).Kind == TimeZoneCheck.Kind.Unknown, "tz exit unknown");
+
+            // 换机迁移: the file opens with its password only, and holds what was put in
+            var content = new BackupContent
+            {
+                App = "0.9.0", Created = "2026-12-09 10:00", Profile = "proxies:\n  - name: \"中文\"\n", Plans = "k\tn\t2027-01-15\t0\t50\t2026-12-01\t0\n",
+                DirectApps = new System.Collections.Generic.List<string> { @"C:\Program Files\ToDesk\ToDesk.exe" },
+                ConfirmedIps = new System.Collections.Generic.List<string> { "203.0.113.1", "203.0.113.2" },
+            };
+            byte[] sealedFile = Backup.Encrypt(Backup.Pack(content), "correct horse");
+            BackupContent back2 = Backup.Unpack(Backup.Decrypt(sealedFile, "correct horse"));
+            check(back2.Profile == content.Profile && back2.Plans == content.Plans && back2.App == "0.9.0" &&
+                  back2.DirectApps.SequenceEqual(content.DirectApps) && back2.ConfirmedIps.SequenceEqual(content.ConfirmedIps), "backup round trip");
+            bool refused = false;
+            try { Backup.Decrypt(sealedFile, "wrong horse"); } catch (InvalidDataException) { refused = true; }
+            check(refused, "backup wrong password refused");
+            refused = false;
+            byte[] tampered = (byte[])sealedFile.Clone();
+            tampered[tampered.Length / 2] ^= 1;
+            try { Backup.Decrypt(tampered, "correct horse"); } catch (InvalidDataException) { refused = true; }
+            check(refused, "backup tampering refused");
+            refused = false;
+            try { Backup.Decrypt(Encoding.UTF8.GetBytes("proxies: []"), "x"); } catch (InvalidDataException) { refused = true; }
+            check(refused, "backup not a migration file");
+            check(Encoding.UTF8.GetString(sealedFile).IndexOf("ToDesk", StringComparison.Ordinal) < 0, "backup is not readable without the password");
+
+            // line breaking (Wrap): at every width, no line starts with closing punctuation or ends with
+            // an opening bracket, Latin words stay whole, the text is all there, and no last line is one character
+            string[] samples =
+            {
+                "无法上网且托盘程序无法打开时，双击它并在管理员确认中选择「是」。",
+                "本机 DNS 由 Clash 接管（fake-ip），查询不会直接发给运营商。",
+                "Newark, New Jersey · AS64500 Example Cable Communications",
+                "界面语言，重新启动 ClashGuard 后生效。「跟随系统」：Windows 为中文时显示中文，否则显示英文。",
+                "海外出口 IP 已变为 203.0.113.88（US），确认之前 Claude 的连接被拒绝，其他网站不受影响。",
+            };
+            bool kinsoku = true, whole = true, words = true, widows = true;
+            using (var f = new System.Drawing.Font("Microsoft YaHei UI", 9f))
+                foreach (string t in samples)
+                    for (int w = 60; w <= 700; w += 7)
+                    {
+                        System.Collections.Generic.List<string> lines = Wrap.Lines(t, f, w);
+                        if (string.Concat(lines).Replace(" ", "") != t.Replace(" ", "")) whole = false;
+                        Func<char, bool> latin = c => c < 128 && char.IsLetterOrDigit(c);
+                        int pos = 0;
+                        for (int i = 0; i < lines.Count; i++)
+                        {
+                            string l = lines[i];
+                            if (l.Length == 0) continue;
+                            if (w >= 100 && (i > 0 && "，。、；：！？）」』”’》".IndexOf(l[0]) >= 0) || w >= 100 && (i < lines.Count - 1 && "（「『“‘《".IndexOf(l[l.Length - 1]) >= 0))
+                            {
+                                if (kinsoku) bad.Add("wrap at " + w + ": " + string.Join(" | ", lines));
+                                kinsoku = false;
+                            }
+                            // a line ending inside a Latin word or number (every word here fits a line of 140)
+                            int at = t.IndexOf(l, pos, StringComparison.Ordinal);
+                            if (at < 0) { whole = false; break; }
+                            pos = at + l.Length;
+                            if (i < lines.Count - 1 && pos < t.Length && w >= 140 && latin(t[pos - 1]) && latin(t[pos])) words = false;
+                        }
+                        if (lines.Count > 1 && w >= 120)
+                        {
+                            string tailLine = lines[lines.Count - 1].Trim();
+                            int cjk = tailLine.Count(c => c >= 0x3400 && c <= 0x9FFF);
+                            if (cjk == 1 && tailLine.All(c => (c >= 0x3400 && c <= 0x9FFF) || "，。、；：！？）」』”’》".IndexOf(c) >= 0)) widows = false;
+                        }
+                    }
+            check(kinsoku, "wrap: no closing punctuation starts a line, no opening bracket ends one");
+            check(whole, "wrap: every character kept");
+            check(words, "wrap: Latin words not split");
+            check(widows, "wrap: no last line of one character");
+            return (bad.Count == 0 ? "PASS " : "FAIL ") + n + " checks" + (bad.Count > 0 ? ": " + string.Join("; ", bad) : "");
+        }
+
+        static int ConnectionsTest(string output, string address)
+        {
+            var sb = new StringBuilder();
+            ConnSnapshot s = Conns.Snapshot();
+            sb.AppendLine("exit-group=" + (s.ExitGroup ?? "(unknown)") + " error=" + (s.Error ?? "") + " count=" + s.List.Count);
+            foreach (IGrouping<string, Conn> g in s.List.GroupBy(c => c.Process).OrderByDescending(g => g.Count()))
+                sb.AppendLine("app " + (g.Key.Length > 0 ? g.Key : "?") + " n=" + g.Count() + " ways=" +
+                              string.Join(",", g.Select(c => Conns.Way(c, s.ExitGroup).ToString()).Distinct().OrderBy(x => x)));
+            foreach (Conn c in s.List.Where(c => Conns.Way(c, s.ExitGroup) == ConnWay.ClaudeOff))
+                sb.AppendLine("claude-off " + c.Process + " " + c.Target + ":" + c.Port + " rule=" + Conns.RuleText(c) + " chain=" + Conns.ChainText(c));
+            sb.AppendLine("claude-ok=" + s.List.Count(c => Conns.IsClaude(c.Host) && Conns.Way(c, s.ExitGroup) == ConnWay.Proxy));
+            foreach (Conn c in s.List.Where(c => c.Process.Length == 0))
+                sb.AppendLine("unknown inbound=" + c.Inbound + " src=" + c.SourceIp + " net=" + c.Network + " to=" + c.Target + ":" + c.Port);
+            foreach (Conn c in s.List.Where(c => Conns.IsClaude(c.Host)))
+                sb.AppendLine("claude " + c.Host + ":" + c.Port + " inbound=" + c.Inbound + " src-port=" + c.SourcePort + " net=" + c.Network);
+            int rc = s.Error == null ? 0 : 1;
+            if (!string.IsNullOrEmpty(address))
+            {
+                TraceResult t = Conns.Trace(address);
+                sb.AppendLine("trace " + t.Host + ":" + t.Port + " error=" + (t.Error ?? "") +
+                              (t.Conn != null ? " rule=" + Conns.RuleText(t.Conn) + " chain=" + Conns.ChainText(t.Conn) + " way=" + Conns.Way(t.Conn, t.ExitGroup) + " inbound=" + t.Conn.Inbound : ""));
+                if (t.Conn == null) rc = 1;
+            }
+            File.WriteAllText(output, sb.ToString(), new UTF8Encoding(false));
+            return rc;
+        }
+
         static int UpdateSelfTest(string outDir)
         {
             var sb = new System.Text.StringBuilder();
@@ -494,9 +717,9 @@ namespace ClashGuard
             App.Log("crash: " + e);
             try
             {
-                Dialog.Show((e == null ? L.T("未知错误", "Unknown error") : e.Message) + L.T("\n\n详情记在 ", "\n\nDetails are in ") + App.LogPath +
+                Dialog.Show((e == null ? L.T("未知错误", "Unknown error") : e.Message) + L.T("\n\n详情记录于 ", "\n\nDetails are in ") + App.LogPath +
                                 L.T("\n断网保护本身不受影响（它由系统计划任务维持）。", "\nProtection itself is not affected (a system task keeps it in place)."),
-                    L.T("ClashGuard · ClashGuard 出错了", "ClashGuard · Something went wrong"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    L.T("ClashGuard · 程序出错", "ClashGuard · Something went wrong"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             catch { }
         }

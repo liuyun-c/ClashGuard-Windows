@@ -215,6 +215,49 @@ namespace ClashGuardWfp
         [DllImport("fwpuclnt.dll")]
         public static extern void FwpmFreeMemory0(ref IntPtr p);
 
+        // Net events: what the engine dropped (classify drops), kept by the engine in a ring buffer
+        // while FWPM_ENGINE_COLLECT_NET_EVENTS is on. Reading and the option need admin.
+        public const uint FWPM_ENGINE_COLLECT_NET_EVENTS = 0;
+        public const uint FWPM_NET_EVENT_TYPE_CLASSIFY_DROP = 3;
+        public const uint FWPM_NET_EVENT_FLAG_IP_PROTOCOL_SET = 0x1;
+        public const uint FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET = 0x4;
+        public const uint FWPM_NET_EVENT_FLAG_REMOTE_PORT_SET = 0x10;
+        public const uint FWPM_NET_EVENT_FLAG_APP_ID_SET = 0x20;
+        public const uint FWPM_NET_EVENT_FLAG_IP_VERSION_SET = 0x100;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct FWPM_NET_EVENT_ENUM_TEMPLATE0
+        {
+            public long startTime;   // FILETIME (UTC)
+            public long endTime;
+            public uint numFilterConditions;
+            public IntPtr filterCondition;
+        }
+
+        // FWPM_NET_EVENT0 (read by offset, 64-bit): header { FILETIME timeStamp @0; UINT32 flags @8;
+        // FWP_IP_VERSION ipVersion @12; UINT8 ipProtocol @16; local address @20 (16); remote address
+        // @36 (16; V4: a UINT32 in host order); UINT16 localPort @52, remotePort @54; UINT32 scopeId
+        // @56; FWP_BYTE_BLOB appId @64 (size @64, data @72); SID* userId @80 } (88 bytes); then the
+        // FWPM_NET_EVENT_TYPE @88 and the pointer to its details @96. Classify drop details:
+        // UINT64 filterId @0, UINT16 layerId @8.
+        public const int NE_TIME = 0, NE_FLAGS = 8, NE_IPVER = 12, NE_PROTO = 16, NE_REMOTE = 36, NE_RPORT = 54,
+                         NE_APPSIZE = 64, NE_APPDATA = 72, NE_TYPE = 88, NE_DETAIL = 96;
+
+        [DllImport("fwpuclnt.dll")]
+        public static extern uint FwpmEngineSetOption0(IntPtr engineHandle, uint option, ref FWP_VALUE0 newValue);
+
+        [DllImport("fwpuclnt.dll")]
+        public static extern uint FwpmEngineGetOption0(IntPtr engineHandle, uint option, out IntPtr value);
+
+        [DllImport("fwpuclnt.dll")]
+        public static extern uint FwpmNetEventCreateEnumHandle0(IntPtr engineHandle, ref FWPM_NET_EVENT_ENUM_TEMPLATE0 enumTemplate, out IntPtr enumHandle);
+
+        [DllImport("fwpuclnt.dll")]
+        public static extern uint FwpmNetEventEnum0(IntPtr engineHandle, IntPtr enumHandle, uint numEntriesRequested, out IntPtr entries, out uint numEntriesReturned);
+
+        [DllImport("fwpuclnt.dll")]
+        public static extern uint FwpmNetEventDestroyEnumHandle0(IntPtr engineHandle, IntPtr enumHandle);
+
         public static void Free(IntPtr p)
         {
             if (p != IntPtr.Zero) FwpmFreeMemory0(ref p);
@@ -254,6 +297,7 @@ namespace ClashGuardWfp
             Expect(typeof(FWPM_FILTER_CONDITION0), 40);
             Expect(typeof(FWPM_SESSION0), 72);
             Expect(typeof(FWPM_SUBLAYER0), 72);
+            Expect(typeof(FWPM_NET_EVENT_ENUM_TEMPLATE0), 32);
             if (Marshal.OffsetOf(typeof(FWPM_FILTER0), "providerContext0").ToInt32() != 152 ||
                 Marshal.OffsetOf(typeof(FWPM_FILTER0), "effectiveWeight").ToInt32() != 184)
                 throw new InvalidOperationException("FWPM_FILTER0 field offsets are wrong");
@@ -431,6 +475,23 @@ namespace ClashGuardWfp
     }
 
     /// <summary>What is in the engine now.</summary>
+    /// <summary>One connection ClashGuard's block filters stopped (a classify drop by one of them).</summary>
+    public sealed class Drop
+    {
+        public DateTime Time;          // UTC
+        public string App = "";        // the program's file name ("" when the event has none, e.g. a service)
+        public string AppPath = "";    // its device path as WFP reports it
+        public string Remote = "";     // the address it wanted to reach
+        public int Port;
+        public string Protocol = "";   // TCP, UDP, or the number
+        public string Slot = "";       // which filter
+
+        public override string ToString()
+        {
+            return Time.ToString("o") + " " + (App.Length > 0 ? App : "?") + " " + Remote + ":" + Port + "/" + Protocol + " " + Slot;
+        }
+    }
+
     public sealed class State
     {
         /// <summary>False when the engine could not be asked or gave an unexpected answer (see Error).</summary>
@@ -1117,6 +1178,139 @@ namespace ClashGuardWfp
             if (r == N.FWP_E_FILTER_NOT_FOUND) return 0;
             s.Error = "read filter " + key + " failed (" + N.Hex(r) + N.Explain(r) + ")";
             return -1;
+        }
+
+        // ------------------------------------------------------------------ what the filters stopped
+
+        /// <summary>Whether the engine keeps net events (FWPM_ENGINE_COLLECT_NET_EVENTS); null when it cannot be read.</summary>
+        public static bool? NetEventsOn()
+        {
+            using (Engine e = Engine.OpenPlain())
+            {
+                IntPtr v;
+                uint r = N.FwpmEngineGetOption0(e.H, N.FWPM_ENGINE_COLLECT_NET_EVENTS, out v);
+                if (r != 0) return null;
+                try { return Marshal.ReadInt32(v, 8) != 0; }
+                finally { N.Free(v); }
+            }
+        }
+
+        /// <summary>Turns the engine's net event collection on or off (persistent). Needs admin.</summary>
+        public static void SetNetEvents(bool on)
+        {
+            using (Engine e = Engine.OpenPlain())
+            {
+                var v = new N.FWP_VALUE0();
+                v.type = N.FWP_UINT32;
+                v.value = new IntPtr(on ? 1 : 0);
+                Check(N.FwpmEngineSetOption0(e.H, N.FWPM_ENGINE_COLLECT_NET_EVENTS, ref v), "set net event collection");
+            }
+        }
+
+        /// <summary>
+        /// The connections ClashGuard's own block filters dropped from <paramref name="sinceUtc"/> on, oldest
+        /// first, at most <paramref name="max"/>. Drops by Windows Firewall or other filters are left out.
+        /// Needs admin, and net event collection on (see <see cref="SetNetEvents"/>).
+        /// </summary>
+        public static List<Drop> BlockedSince(DateTime sinceUtc, int max)
+        {
+            var list = new List<Drop>();
+            using (Engine e = Engine.OpenPlain())
+            {
+                // Our block filters by their runtime id (it changes when a filter is added again).
+                var ours = new Dictionary<ulong, string>();
+                foreach (string slot in AllSlots)
+                {
+                    if (!slot.StartsWith("block/")) continue;
+                    foreach (string k in new[] { slot, slot + "#boot" })
+                    {
+                        Guid key = KeyOf(k);
+                        IntPtr p;
+                        if (N.FwpmFilterGetByKey0(e.H, ref key, out p) != 0) continue;
+                        try
+                        {
+                            var f = (N.FWPM_FILTER0)Marshal.PtrToStructure(p, typeof(N.FWPM_FILTER0));
+                            ours[f.filterId] = k;
+                        }
+                        finally { N.Free(p); }
+                    }
+                }
+                if (ours.Count == 0) return list;
+
+                var t = new N.FWPM_NET_EVENT_ENUM_TEMPLATE0();
+                t.startTime = sinceUtc.ToFileTimeUtc();
+                t.endTime = DateTime.UtcNow.AddMinutes(1).ToFileTimeUtc();
+                IntPtr h;
+                Check(N.FwpmNetEventCreateEnumHandle0(e.H, ref t, out h), "list the net events");
+                try
+                {
+                    // Bounded: the ring buffer holds every program's drops (Windows Firewall's too).
+                    for (int batch = 0; batch < 200 && list.Count < max; batch++)
+                    {
+                        IntPtr entries;
+                        uint n;
+                        Check(N.FwpmNetEventEnum0(e.H, h, 500, out entries, out n), "read the net events");
+                        try
+                        {
+                            for (int i = 0; i < n && list.Count < max; i++)
+                            {
+                                IntPtr ev = Marshal.ReadIntPtr(entries, i * IntPtr.Size);
+                                if (ev == IntPtr.Zero || (uint)Marshal.ReadInt32(ev, N.NE_TYPE) != N.FWPM_NET_EVENT_TYPE_CLASSIFY_DROP) continue;
+                                IntPtr detail = Marshal.ReadIntPtr(ev, N.NE_DETAIL);
+                                if (detail == IntPtr.Zero) continue;
+                                string slot;
+                                if (!ours.TryGetValue((ulong)Marshal.ReadInt64(detail, 0), out slot)) continue;
+                                list.Add(ReadDrop(ev, slot));
+                            }
+                        }
+                        finally { N.Free(entries); }
+                        if (n < 500) break;
+                    }
+                }
+                finally { N.FwpmNetEventDestroyEnumHandle0(e.H, h); }
+            }
+            return list;
+        }
+
+        static Drop ReadDrop(IntPtr ev, string slot)
+        {
+            var d = new Drop();
+            d.Slot = slot;
+            d.Time = DateTime.FromFileTimeUtc(Marshal.ReadInt64(ev, N.NE_TIME));
+            uint flags = (uint)Marshal.ReadInt32(ev, N.NE_FLAGS);
+            int ver = Marshal.ReadInt32(ev, N.NE_IPVER);
+            if ((flags & N.FWPM_NET_EVENT_FLAG_IP_PROTOCOL_SET) != 0)
+            {
+                byte proto = Marshal.ReadByte(ev, N.NE_PROTO);
+                d.Protocol = proto == 6 ? "TCP" : proto == 17 ? "UDP" : proto == 1 ? "ICMP" : proto.ToString();
+            }
+            if ((flags & N.FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET) != 0)
+            {
+                if (ver == 0)
+                {
+                    uint a = (uint)Marshal.ReadInt32(ev, N.NE_REMOTE);
+                    d.Remote = ((a >> 24) & 255) + "." + ((a >> 16) & 255) + "." + ((a >> 8) & 255) + "." + (a & 255);
+                }
+                else
+                {
+                    var b = new byte[16];
+                    Marshal.Copy(new IntPtr(ev.ToInt64() + N.NE_REMOTE), b, 0, 16);
+                    d.Remote = new IPAddress(b).ToString();
+                }
+            }
+            if ((flags & N.FWPM_NET_EVENT_FLAG_REMOTE_PORT_SET) != 0) d.Port = (ushort)Marshal.ReadInt16(ev, N.NE_RPORT);
+            if ((flags & N.FWPM_NET_EVENT_FLAG_APP_ID_SET) != 0)
+            {
+                int size = Marshal.ReadInt32(ev, N.NE_APPSIZE);
+                IntPtr data = Marshal.ReadIntPtr(ev, N.NE_APPDATA);
+                if (data != IntPtr.Zero && size >= 2 && size < 4096)
+                {
+                    d.AppPath = Marshal.PtrToStringUni(data, size / 2).TrimEnd('\0');
+                    int slash = d.AppPath.LastIndexOf('\\');
+                    d.App = slash >= 0 ? d.AppPath.Substring(slash + 1) : d.AppPath;
+                }
+            }
+            return d;
         }
 
         /// <summary>

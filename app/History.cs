@@ -475,8 +475,8 @@ namespace ClashGuard
             bool any = d.Any;
             var stats = new List<Tuple<Color, string, string>>
             {
-                Tuple.Create(any ? Theme.Accent : Theme.Faint, !any ? "—" : Percent(ok, running),
-                    !any ? L.T("这一天没有记录", "No record this day") : L.T("运行 " + History.Duration(running) + "，期间保护正常", "Protected through " + History.Duration(running) + " of running")),
+                Tuple.Create(any ? Theme.Accent : Theme.Faint, !any ? "—" : Percent(ok, running) + L.T(" 保护正常", " protected"),
+                    !any ? L.T("当天无记录", "No record this day") : L.T("共运行 " + History.Duration(running), "Running for " + History.Duration(running))),
                 Tuple.Create(cuts.Count > 0 ? Theme.Warn : any ? Theme.Accent : Theme.Faint, L.N(cuts.Count + " 次断网", cuts.Count, "cut", "cuts"),
                     cuts.Count > 0 ? L.T("最长 " + History.Duration(cuts.Max(c => c.Length)) + "，未泄漏 IP", "Longest " + History.Duration(cuts.Max(c => c.Length)) + ", the IP did not leak")
                                    : any ? L.T("代理始终可用", "The proxy worked throughout") : "—"),
@@ -545,7 +545,7 @@ namespace ClashGuard
             {
                 HistoryDay d = _days[day];
                 string text = DayName(d.From) + (day == Days - 1 ? L.T("（今天）", " (today)") : "") + "\n";
-                if (!d.Any) text += L.T("没有记录：ClashGuard 未运行，或电脑处于睡眠状态", "No record: ClashGuard was not running, or the PC was asleep");
+                if (!d.Any) text += L.T("无记录：ClashGuard 未运行，或电脑处于睡眠状态", "No record: ClashGuard was not running, or the PC was asleep");
                 else
                 {
                     List<HistorySpan> cuts = d.Cuts;

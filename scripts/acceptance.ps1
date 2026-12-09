@@ -14,6 +14,33 @@ $verge = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
 $guard = 'C:\Program Files\ClashGuard'
 $results = New-Object System.Collections.ArrayList
 
+# Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
+# config); its wintun description says Meta or Mihomo either way. Read-TunDevice gives the
+# configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
+# there is none, so checks and messages read as before).
+function Read-TunDevice([string]$Config) {
+    if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
+    try {
+        $t = [IO.File]::ReadAllText($Config)
+        $m = [regex]::Match($t, '(?m)^tun:[ \t]*\r?\n(?:[ \t]+.*\r?\n|[ \t]*\r?\n)*?[ \t]+device:[ \t]*["'']?([^"''\r\n#]*?)["'']?[ \t]*(?:#.*)?\r?$')
+        if ($m.Success) { return $m.Groups[1].Value.Trim() }
+    } catch { }
+    return ''
+}
+function Get-TunName([string]$Config) {
+    $want = Read-TunDevice $Config
+    $seen = ''
+    foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        $d = [string]$n.Description
+        if (-not (($want -and $n.Name -eq $want) -or $n.Name -eq 'Meta' -or $d -like 'Meta Tunnel*' -or $d -like 'Mihomo*')) { continue }
+        if ([string]$n.OperationalStatus -eq 'Up') { return $n.Name }
+        if (-not $seen) { $seen = $n.Name }
+    }
+    if ($seen) { return $seen }
+    if ($want) { return $want }
+    return 'Meta'
+}
+$tunCfg = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml'
 function Log($m) {
     $ts = Get-Date -Format 'HH:mm:ss'
     $line = "$ts $m"
@@ -239,14 +266,30 @@ $gtm = HttpGet 'https://www.googletagmanager.com' -Retry
 $ev4 = if ($lc4) { $t = Read-ClashLogStream $lc4 5; $lc4.Dispose(); $t } else { '' }
 $eClaude = @(Get-ConnEvidence $ev4 'claude.ai')
 $eIpinfo = @(Get-ConnEvidence $ev4 'ipinfo.io')
-$log4 = (-not $clashPipe) -or (($eClaude.Count -gt 0) -and ($eClaude[0].Chain -match [regex]::Escape($matchTarget)) -and ($eIpinfo.Count -gt 0) -and ($eIpinfo[0].Chain -match [regex]::Escape($matchTarget)))
+# Claude gate: the Claude rules may go to a select group of [the exit group, REJECT] that
+# ClashGuard switches to REJECT while a new exit IP waits for confirmation. The core logs such a
+# chain as "Claude[residential]" (the group the rule names, then the node), without the exit group.
+$claudeGate = ''
+$claudeNow = ''
+if ($rulesBlock -match '(?m)^\s*-\s*DOMAIN-SUFFIX,claude\.ai,\s*"?([^,"\r\n]+?)"?\s*$') {
+    $ct = $Matches[1].Trim()
+    if ($ct -ne $matchTarget) {
+        $cg = Get-YamlEntry $groupBlock $ct
+        if ($cg -match ('(?m)^\s*-\s*"?' + [regex]::Escape($matchTarget) + '"?\s*$')) { $claudeGate = $ct }
+    }
+}
+if ($claudeGate -and $clashPipe) { $claudeNow = Get-ClashNow $clashPipe $clashSecret $claudeGate }
+$claudeLogOk = ($eClaude.Count -gt 0) -and (($eClaude[0].Chain -match [regex]::Escape($matchTarget)) -or
+    ($claudeGate -and ($eClaude[0].Chain -match ('^' + [regex]::Escape($claudeGate) + '(\[|$)')) -and ($eClaude[0].Chain -notmatch 'REJECT')))
+$log4 = (-not $clashPipe) -or ($claudeLogOk -and ($eIpinfo.Count -gt 0) -and ($eIpinfo[0].Chain -match [regex]::Escape($matchTarget)))
 $ips = @()
 foreach ($x in @($ipify.Body, $ipinfoIp.Body, $httpbin.Body)) { if ($x -match '(\d+\.\d+\.\d+\.\d+)') { $ips += $Matches[1] } }
 $same = ($ips.Count -eq 3) -and (($ips | Select-Object -Unique).Count -eq 1)
 $country = ($ipinfoCountry.Body -replace '\s+', '').Trim()
 $bad = ($country -eq '') -or ($country -in @('CN', 'HK', 'MO'))
 $t4 = $same -and (-not $bad) -and ($claude.Code -match '^(200|301|302|403)$') -and ($statsig.Code -match '^(200|301|302|403)$') -and ($gtm.Code -match '^(200|301|302|400|403|404)$') -and $log4
-Add-Result 4 $t4 ("ips=" + ($ips -join ',') + " country=$country claude=" + (CodeText $claude) + " statsig=" + (CodeText $statsig) + " gtm=" + (CodeText $gtm) + " log=" + $(if ($eClaude.Count) { $eClaude[0].Rule + '->' + $eClaude[0].Chain } else { 'n/a' }) + (RetryNote))
+Add-Result 4 $t4 ("ips=" + ($ips -join ',') + " country=$country claude=" + (CodeText $claude) + " statsig=" + (CodeText $statsig) + " gtm=" + (CodeText $gtm) + " log=" + $(if ($eClaude.Count) { $eClaude[0].Rule + '->' + $eClaude[0].Chain } else { 'n/a' }) + (RetryNote) +
+    $(if ($claudeNow -eq 'REJECT') { ' (Claude gate closed: ClashGuard waits for the new exit IP to be confirmed on its overview)' } else { '' }))
 
 # Test 5: DNS is fake-ip, no AAAA, DoH via 海外出口, random name hits the core log.
 Clear-DnsClientCache -ErrorAction SilentlyContinue
@@ -371,7 +414,7 @@ if (-not (Test-Path -LiteralPath $stunLib)) {
         # The physical adapter: up, an IPv4 default gateway, not the TUN.
         $nic = $null
         foreach ($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
-            if ([string]$n.OperationalStatus -ne 'Up' -or $n.Name -eq 'Meta' -or [string]$n.NetworkInterfaceType -in 'Loopback', 'Tunnel') { continue }
+            if ([string]$n.OperationalStatus -ne 'Up' -or $n.Name -eq (Get-TunName $tunCfg) -or [string]$n.NetworkInterfaceType -in 'Loopback', 'Tunnel') { continue }
             $ipp = $n.GetIPProperties()
             $gw = @($ipp.GatewayAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' -and $_.Address.ToString() -ne '0.0.0.0' })
             $a4 = @($ipp.UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' })
@@ -384,7 +427,7 @@ if (-not (Test-Path -LiteralPath $stunLib)) {
     # IPv6: only when an adapter has a global address (2000::/3).
     $v6 = 'no-ipv6'
     foreach ($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
-        if ([string]$n.OperationalStatus -ne 'Up' -or $n.Name -eq 'Meta' -or [string]$n.NetworkInterfaceType -in 'Loopback', 'Tunnel') { continue }
+        if ([string]$n.OperationalStatus -ne 'Up' -or $n.Name -eq (Get-TunName $tunCfg) -or [string]$n.NetworkInterfaceType -in 'Loopback', 'Tunnel') { continue }
         foreach ($u in $n.GetIPProperties().UnicastAddresses) {
             if ($u.Address.AddressFamily -eq 'InterNetworkV6' -and (($u.Address.GetAddressBytes()[0] -band 0xE0) -eq 0x20)) { $v6 = 'has-ipv6' }
         }
@@ -444,7 +487,7 @@ if (-not $Disruptive) {
     Add-Result 11 $false 'not run' $true
 } else {
     Read-Host 'Turn TUN OFF in Clash Verge, then press Enter'
-    $meta = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
+    $meta = Get-NetAdapter -Name (Get-TunName $tunCfg) -ErrorAction SilentlyContinue
     $metaDown = (-not $meta) -or ($meta.Status -ne 'Up')
     $e10 = HttpGet 'https://www.google.com/generate_204'
     $t10 = $metaDown -and ($e10.Exit -in 7, 28) -and ($e10.Code -notmatch '^(204|200)$')
@@ -456,7 +499,7 @@ if (-not $Disruptive) {
     Read-Host 'Exit Clash Verge completely (GUI), then press Enter'
     Start-Sleep -Seconds 3
     $coreGone = -not (Get-Process verge-mihomo -ErrorAction SilentlyContinue)
-    $meta11 = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
+    $meta11 = Get-NetAdapter -Name (Get-TunName $tunCfg) -ErrorAction SilentlyContinue
     $metaUp11 = [bool]($meta11 -and $meta11.Status -eq 'Up')
     $e11 = HttpGet 'https://www.google.com/generate_204'
     # Service mode: GUI exit keeps the core/TUN alive and traffic proxied (204).

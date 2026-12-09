@@ -6,6 +6,33 @@ param(
 $ErrorActionPreference = 'Stop'
 $log = 'C:\Program Files\ClashGuard\cutover.log'
 New-Item -ItemType Directory -Path (Split-Path $log) -Force | Out-Null
+# Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
+# config); its wintun description says Meta or Mihomo either way. Read-TunDevice gives the
+# configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
+# there is none, so checks and messages read as before).
+function Read-TunDevice([string]$Config) {
+    if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
+    try {
+        $t = [IO.File]::ReadAllText($Config)
+        $m = [regex]::Match($t, '(?m)^tun:[ \t]*\r?\n(?:[ \t]+.*\r?\n|[ \t]*\r?\n)*?[ \t]+device:[ \t]*["'']?([^"''\r\n#]*?)["'']?[ \t]*(?:#.*)?\r?$')
+        if ($m.Success) { return $m.Groups[1].Value.Trim() }
+    } catch { }
+    return ''
+}
+function Get-TunName([string]$Config) {
+    $want = Read-TunDevice $Config
+    $seen = ''
+    foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        $d = [string]$n.Description
+        if (-not (($want -and $n.Name -eq $want) -or $n.Name -eq 'Meta' -or $d -like 'Meta Tunnel*' -or $d -like 'Mihomo*')) { continue }
+        if ([string]$n.OperationalStatus -eq 'Up') { return $n.Name }
+        if (-not $seen) { $seen = $n.Name }
+    }
+    if ($seen) { return $seen }
+    if ($want) { return $want }
+    return 'Meta'
+}
+$tunCfg = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml'
 function Log($m) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     "$ts $m" | Out-File $log -Append -Encoding utf8
@@ -84,7 +111,7 @@ function RestoreV2rayN {
         $ok = $false
         for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Seconds 2
-            $meta = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
+            $meta = Get-NetAdapter -Name (Get-TunName $tunCfg) -ErrorAction SilentlyContinue
             if (-not $meta -or $meta.Status -ne 'Up') { continue }
             $code = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.google.com/generate_204
             if ($code -match '^(204|200)$') { $ok = $true; break }
@@ -96,10 +123,10 @@ function RestoreV2rayN {
     Get-Service clash_verge_service -ErrorAction SilentlyContinue | Stop-Service -Force -ErrorAction SilentlyContinue
     Get-Process clash-verge, verge-mihomo -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
-    Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue | Disable-NetAdapter -Confirm:$false -ErrorAction SilentlyContinue
+    Get-NetAdapter -Name (Get-TunName $tunCfg) -ErrorAction SilentlyContinue | Disable-NetAdapter -Confirm:$false -ErrorAction SilentlyContinue
     $svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
     if ($svc -and $svc.Status -ne 'Stopped') { Log 'RESTORE: WARN service not stopped' }
-    $meta = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
+    $meta = Get-NetAdapter -Name (Get-TunName $tunCfg) -ErrorAction SilentlyContinue
     if ($meta -and $meta.Status -eq 'Up') { Log 'RESTORE: WARN Meta still up' }
     $vp = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\verge.yaml'
     if (Test-Path -LiteralPath $vp) {
@@ -211,7 +238,7 @@ if ($stale) {
 $metaLeft = $false
 $left = @(Get-DefaultRoutes $true)
 if ($left.Count -gt 0) {
-    $other = @($left | Where-Object { $_.InterfaceAlias -ne 'Meta' })
+    $other = @($left | Where-Object { $_.InterfaceAlias -ne (Get-TunName $tunCfg) })
     if ($other.Count -gt 0) { RestoreV2rayN; Fail ('default route still via ' + (($other | ForEach-Object { $_.InterfaceAlias }) -join ',')) }
     # Only Clash Verge's own TUN is left; Clash Verge restarts it with the hardened config below.
     $metaLeft = $true
@@ -262,7 +289,7 @@ Start-Process explorer.exe -ArgumentList (Join-Path $ClashVergeDir 'clash-verge.
 $tunOk = $false
 for ($i = 0; $i -lt 120; $i++) {
     Start-Sleep -Milliseconds 500
-    if ((Get-NicStatus 'Meta') -eq 'Up') { $tunOk = $true; break }
+    if ((Get-NicStatus (Get-TunName $tunCfg)) -eq 'Up') { $tunOk = $true; break }
 }
 if (-not $tunOk) { RestoreV2rayN; Fail 'TUN Meta not Up' }
 # A TUN that never went away is up at once: give Clash Verge time to restart its core.
@@ -272,7 +299,7 @@ if ($metaLeft) { Start-Sleep -Seconds 15 }
 # the query; Where-Object over every default route is far slower.)
 $defaults = $null
 for ($i = 0; $i -lt 20; $i++) {
-    $defaults = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceAlias 'Meta' -ErrorAction SilentlyContinue
+    $defaults = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceAlias (Get-TunName $tunCfg) -ErrorAction SilentlyContinue
     if ($defaults) { break }
     Start-Sleep -Milliseconds 500
 }

@@ -196,7 +196,7 @@ namespace ClashGuard
                 App.Log("webview2 " + Info.Key + ": " + e.GetType().Name + " " + e.Message);
                 bool missing = e is WebView2RuntimeNotFoundException;
                 Fail(missing
-                    ? L.T("没有找到 WebView2（Edge 浏览器内核），所以没法在这里打开 ", "WebView2 (the Microsoft Edge engine) was not found, so ") + Info.Name + L.T("。\n安装或更新 Microsoft Edge 后再试，或者先在浏览器里打开。", " cannot open here.\nInstall or update Microsoft Edge and try again, or open it in your browser.")
+                    ? L.T("未找到 WebView2（Edge 浏览器内核），无法在此打开 ", "WebView2 (the Microsoft Edge engine) was not found, so ") + Info.Name + L.T("。\n请安装或更新 Microsoft Edge 后重试，或在浏览器中打开。", " cannot open here.\nInstall or update Microsoft Edge and try again, or open it in your browser.")
                     : L.T("打开 ", "Could not open ") + Info.Name + L.T(" 失败：", ": ") + e.Message);
                 return;
             }
@@ -228,7 +228,7 @@ namespace ClashGuard
                 if (gen != _gen) return;
                 App.Log("webview2 " + Info.Key + " process failed: " + e.ProcessFailedKind);
                 if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
-                    BeginInvoke(new Action(() => { Unload(); Fail(Info.Name + L.T(" 的页面意外关闭了。点「重试」重新打开。", "'s page closed unexpectedly. Click Retry to open it again.")); }));
+                    BeginInvoke(new Action(() => { Unload(); Fail(Info.Name + L.T(" 的页面意外关闭，请点击「重试」重新打开。", "'s page closed unexpectedly. Click Retry to open it again.")); }));
             };
             if (Info.Zoom > 0) web.ZoomFactor = Info.Zoom;
             core.Navigate(Start);
@@ -306,6 +306,31 @@ namespace ClashGuard
     /// no frame of its own, filling the page. Smaller than the window was designed for, the
     /// page scrolls instead of squeezing it.
     /// </summary>
+    /// <summary>
+    /// The one content column every page of the main window uses (概览, the card pages and 管理节点):
+    /// the same width and left edge on each, so nothing moves sideways when switching pages. The
+    /// scroll bar's room is always kept, so a page that scrolls and one that does not line up too.
+    /// </summary>
+    static class PageWidth
+    {
+        public static int Pad { get { return Ui.Px(24); } }
+        public static int Min { get { return Ui.Px(440); } }
+        public static int Max { get { return Ui.Px(1080); } }
+
+        /// <summary>The column for a page <paramref name="outer"/> wide (scroll bar included).</summary>
+        public static int For(int outer)
+        {
+            int w = Math.Max(Min, Math.Min(outer - Pad * 2 - SystemInformation.VerticalScrollBarWidth, Max));
+            return w - w % Ui.Px(8); // fewer rebuilds while dragging
+        }
+
+        /// <summary>Its left edge: centered in a wide window.</summary>
+        public static int Left(int outer, int w)
+        {
+            return Pad + Math.Max(0, (outer - Pad * 2 - SystemInformation.VerticalScrollBarWidth - w) / 2);
+        }
+    }
+
     sealed class FormHost : Panel
     {
         public readonly Form Form;
@@ -363,17 +388,7 @@ namespace ClashGuard
             AutoScrollMargin = new Size(0, Ui.Px(24));
         }
 
-        static int Pad { get { return Ui.Px(24); } }
-
-        int WidthNow
-        {
-            get
-            {
-                int avail = ClientSize.Width - Pad * 2 - (VScroll ? 0 : SystemInformation.VerticalScrollBarWidth);
-                int w = Math.Max(Ui.Px(360), Math.Min(avail, Ui.Px(760)));
-                return w - w % Ui.Px(8);
-            }
-        }
+        int WidthNow { get { return PageWidth.For(Width); } }
 
         /// <summary>Builds the page again (the state it shows changed).</summary>
         public void Rebuild()
@@ -421,9 +436,8 @@ namespace ClashGuard
         void Center()
         {
             if (_col == null) return;
-            int avail = ClientSize.Width - Pad * 2;
             Point o = AutoScrollPosition;
-            _col.Location = new Point(o.X + Pad + Math.Max(0, (avail - _w) / 2), o.Y + Pad);
+            _col.Location = new Point(o.X + PageWidth.Left(Width, _w), o.Y + PageWidth.Pad);
         }
 
         protected override void OnResize(EventArgs e)

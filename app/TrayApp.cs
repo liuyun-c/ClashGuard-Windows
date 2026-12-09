@@ -43,6 +43,19 @@ namespace ClashGuard
         DateTime _lastExitCheck = DateTime.MinValue, _lastSlowCheck = DateTime.MinValue;
         int _localBusy, _exitBusy;
         Overall? _notified;
+        // Traffic may leave directly (protection off, paused, not set up, or Clash Verge quit) or
+        // not, as last read; null before the first read. When it flips, exit results from before
+        // no longer hold: one from before 开启保护 still shows the real IP, which with protection
+        // on reads as a leak until the next check (seen on 2026-12-07: "IP 泄漏" 10-14 s after
+        // each 开启保护 that followed 关闭保护并退出 Clash Verge). _exitEpoch counts the flips;
+        // a check started before one is not used.
+        bool? _direct;
+        int _exitEpoch;
+        ExitState _carry; // the results before the last flip: only their IP lookups are reused
+
+        readonly ClaudeGate _gate = new ClaudeGate();
+        TrafficMeter _meter;
+        readonly DateTime _started = DateTime.Now;
 
         public TrayApp(EventWaitHandle showSignal, bool firstRun)
         {
@@ -95,7 +108,7 @@ namespace ClashGuard
             sub.DropDownItems.Add(Item(L.T("检查更新", "Check for updates"), Theme.GlyphRefresh, () => CheckForUpdate(true, null)));
             sub.DropDownItems.Add(Item(L.T("关于 ClashGuard ", "About ClashGuard ") + App.Version, Theme.GlyphInfo, () => Shell.Open(Paths.RepoUrl)));
             _menu.Items.Add(sub);
-            _menu.Items.Add(Item(L.T("无法上网怎么办？", "Cannot get online?"), Theme.GlyphHelp, () => ShowOfflineHelp(null)));
+            _menu.Items.Add(Item(L.T("遇到问题", "Help"), Theme.GlyphHelp, () => ShowOfflineHelp(null)));
             _menu.Items.Add(Item(L.T("退出 ClashGuard", "Quit ClashGuard"), Theme.GlyphCancel, () => Quit(null)));
             foreach (ToolStripItem it in _menu.Items) MenuRenderer.Item(it);
             _menu.Opening += (s, e) => UpdateMenu();
@@ -140,6 +153,7 @@ namespace ClashGuard
             }
             History.Mark("start", App.Version);
             SystemEvents.SessionEnding += OnSessionEnding;
+            _meter = new TrafficMeter();
             Tick(true);
             StartUpdateChecks();
             ThreadPool.QueueUserWorkItem(_ => Shell.RepairShortcuts());
@@ -179,7 +193,7 @@ namespace ClashGuard
             }
             catch { return; }
             Balloon(8000, L.T("ClashGuard 仍在后台运行", "ClashGuard is still running"),
-                L.T("窗口已关闭，断网保护和检查照常进行。单击右下角的盾牌图标可打开窗口；右键选择「退出 ClashGuard」才会退出。", "The window is closed; protection and checks go on as usual. Click the shield icon at the bottom right to open the window, or right-click it and choose Quit ClashGuard to quit."), ToolTipIcon.Info);
+                L.T("窗口已关闭，断网保护和检查照常进行。单击右下角的盾牌图标可打开窗口，右键选择「退出 ClashGuard」可退出程序。", "The window is closed; protection and checks go on as usual. Click the shield icon at the bottom right to open the window, or right-click it and choose Quit ClashGuard to quit."), ToolTipIcon.Info);
         }
 
         void FirstRun()
@@ -246,9 +260,76 @@ namespace ClashGuard
             Tick(true);
         }
 
-        void Tick(bool forceExits)
+        /// <summary>Traffic may leave without the filters: protection off, paused, not set up, or Clash Verge quit.</summary>
+        static bool LetsDirect(LocalState l)
         {
-            if (Interlocked.CompareExchange(ref _localBusy, 1, 0) == 0)
+            return !l.Deployed || l.OffFlag || l.Paused || l.VergeQuit;
+        }
+
+        void OnLocal(LocalState l)
+        {
+            _local = l;
+            bool direct = LetsDirect(l);
+            bool flipped = _direct.HasValue && _direct.Value != direct;
+            _direct = direct;
+            if (flipped)
+            {
+                _exitEpoch++;
+                if (_exits != null) _carry = _exits;
+                _exits = null; // 正在检查出口 IP… until a check from after the flip comes back
+                _overseasFailStreak = 0;
+                App.Log("protection " + (direct ? "lets traffic out directly" : "filters traffic again") + ": exit results from before dropped, checking again");
+                Update();
+                _lastExitCheck = DateTime.MinValue;
+                Tick(true, false); // busy: the check under way is dropped when it comes back, and starts this one
+                return;
+            }
+            Update();
+        }
+
+        DateTime _expiryCheck = DateTime.MinValue;
+
+        /// <summary>
+        /// A residential that runs out within 3 days (as entered in 管理节点): one tray reminder a day.
+        /// A residential whose traffic since its quota was entered reached 80% or 100% of it: one each.
+        /// </summary>
+        void CheckExpiry()
+        {
+            try
+            {
+                string err;
+                string path = ProfileEditor.CurrentProfilePath(out err);
+                if (path == null || !File.Exists(path)) return;
+                ProfileEditor ed = ProfileEditor.Load(path);
+                if (ed.Problem != null) return;
+                Traffic.Flush(); // what was counted so far, so the quota sees it
+                List<Expiry.QuotaDue> quota = Expiry.TakeQuotaDue(ed.Exits, Traffic.UsedSince);
+                if (quota.Count > 0)
+                {
+                    string qt = string.Join("\n", quota.Select(Expiry.QuotaDueText)) + L.T("\n用量为 ClashGuard 的估算，以服务商的数据为准。", "\nThe use is ClashGuard's estimate; the provider's figure is what counts.");
+                    bool all = quota.Any(d => d.Level >= 100);
+                    Post(() => Balloon(15000, all ? L.T("住宅流量已用完", "A residential's traffic is used up") : L.T("住宅流量即将用完", "A residential's traffic runs low"),
+                        qt, all ? ToolTipIcon.Warning : ToolTipIcon.Info, ShowNodes));
+                    return; // one balloon at a time: a date reminder comes with the next check
+                }
+                List<Expiry.Due> due = Expiry.TakeDue(ed.Exits);
+                if (due.Count == 0) return;
+                string text = string.Join("\n", due.Select(Expiry.DueText)) + L.T("\n请及时续费或在「管理节点」中更换住宅。", "\nRenew it, or replace the residential in Nodes.");
+                bool over = due.Any(d => d.Left <= 0);
+                Post(() => Balloon(15000, over ? L.T("住宅出口已到期", "A residential exit has expired") : L.T("住宅出口即将到期", "A residential exit expires soon"),
+                    text, over ? ToolTipIcon.Warning : ToolTipIcon.Info, ShowNodes));
+            }
+            catch (Exception e) { App.Log("expiry: " + e.Message); }
+        }
+
+        void Tick(bool forceExits, bool local = true)
+        {
+            if ((DateTime.Now - _expiryCheck).TotalMinutes >= 10)
+            {
+                _expiryCheck = DateTime.Now;
+                ThreadPool.QueueUserWorkItem(_ => CheckExpiry());
+            }
+            if (local && Interlocked.CompareExchange(ref _localBusy, 1, 0) == 0)
             {
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
@@ -256,7 +337,7 @@ namespace ClashGuard
                     try { l = Probe.Local(); }
                     catch (Exception e) { App.Log("probe local: " + e); }
                     finally { Interlocked.Exchange(ref _localBusy, 0); }
-                    if (l != null) Post(() => { _local = l; Update(); });
+                    if (l != null) Post(() => OnLocal(l));
                 });
             }
             bool due = forceExits || (DateTime.Now - _lastExitCheck).TotalSeconds >= ExitIntervalSec;
@@ -265,23 +346,35 @@ namespace ClashGuard
                 _lastExitCheck = DateTime.Now;
                 bool slow = forceExits || (DateTime.Now - _lastSlowCheck).TotalSeconds >= SlowIntervalSec;
                 if (slow) _lastSlowCheck = DateTime.Now;
-                IpType known = _exits != null ? _exits.Type : null;
-                IpPure knownPure = _exits != null ? _exits.Pure : null;
-                IpTrust knownTrust = _exits != null ? _exits.Trust : null;
-                DnsState knownDns = _exits != null ? _exits.Dns : null;
+                ExitState k = _exits ?? _carry; // the lookups are per IP: they still hold after a flip
+                IpType known = k != null ? k.Type : null;
+                IpPure knownPure = k != null ? k.Pure : null;
+                IpTrust knownTrust = k != null ? k.Trust : null;
+                DnsState knownDns = k != null ? k.Dns : null;
+                int epoch = _exitEpoch;
+                // Nothing shown yet (just started, or protection went on or off) or 立即检查: the two
+                // exits as soon as they are in, the slower checks after. Otherwise one update at the end.
+                Action<ExitState> early = null;
+                if (_exits == null || forceExits)
+                    early = e =>
+                    {
+                        try { e.Route = Probe.Route(); }
+                        catch (Exception ex) { App.Log("route: " + ex.Message); }
+                        Post(() => OnEarlyExits(e, epoch));
+                    };
                 if (_form != null && _form.Visible) Render();
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
                     ExitState x = null;
                     try
                     {
-                        x = Probe.Exits(slow, known, knownPure, knownTrust, knownDns, forceExits);
+                        x = Probe.Exits(slow, known, knownPure, knownTrust, knownDns, forceExits, early);
                         try { x.Route = Probe.Route(); }
                         catch (Exception e) { App.Log("route: " + e.Message); }
                     }
                     catch (Exception e) { App.Log("probe exits: " + e); }
                     finally { Interlocked.Exchange(ref _exitBusy, 0); }
-                    if (x != null) Post(() => OnExits(x));
+                    if (x != null) Post(() => OnExits(x, epoch));
                 });
             }
         }
@@ -362,14 +455,109 @@ namespace ClashGuard
             try { File.WriteAllLines(LastExitPath, new[] { _watch.LastIp, _watch.LastCountry }); } catch (Exception e) { App.Log("last exit: " + e.Message); }
             if (ev != ExitEvent.Recorded) History.Mark("exit", ev == ExitEvent.ChangedExpected ? "switched" : "");
             if (ev != ExitEvent.Changed || !IpAlertEnabled) return;
+            if (_gate.Pending == _watch.LastIp) return; // Claude waits on it: the overview and that balloon say so already
             string from = Where(_watch.PrevIp, _watch.PrevCountry), to = Where(_watch.LastIp, _watch.LastCountry);
             _exitNotice = DateTime.Now.ToString("HH:mm") + L.T(" 海外出口 IP 发生变化：", " The overseas exit IP changed: ") + from + " → " + to + "\n" +
-                          L.T("如果并非你本人切换，请暂时不要登录重要账号：可能是住宅服务商更换了 IP，或在 Clash Verge 中选择了其他节点。", "If you did not switch it yourself, hold off on signing in to important accounts: the residential provider may have changed the IP, or another node was picked in Clash Verge.");
-            Balloon(10000, L.T("海外出口 IP 发生变化", "The overseas exit IP changed"), from + " → " + to + L.T("\n如果并非你本人切换，请暂时不要登录重要账号，并打开主界面查看。", "\nIf you did not switch it yourself, hold off on signing in to important accounts, and open ClashGuard to look."), ToolTipIcon.Warning);
+                          L.T("如非本人切换，请暂时不要登录重要账号：可能是住宅服务商更换了 IP，或在 Clash Verge 中选择了其他节点。", "If you did not switch it yourself, hold off on signing in to important accounts: the residential provider may have changed the IP, or another node was picked in Clash Verge.");
+            Balloon(10000, L.T("海外出口 IP 发生变化", "The overseas exit IP changed"), from + " → " + to + L.T("\n如非本人切换，请暂时不要登录重要账号，并打开主界面查看。", "\nIf you did not switch it yourself, hold off on signing in to important accounts, and open ClashGuard to look."), ToolTipIcon.Warning);
         }
 
-        void OnExits(ExitState x)
+        // ------------------------------------------------------------ Claude 闸门
+
+        public bool GateOn { get { return ClaudeGate.Enabled; } }
+        /// <summary>The exit IP Claude waits on, or null.</summary>
+        public string GatePending { get { return _gate.Pending; } }
+        RouteInfo _gateRoute; // the groups as the last exit check read them
+
+        public void ToggleGate()
         {
+            try { ClaudeGate.SetEnabled(!ClaudeGate.Enabled); }
+            catch (Exception e) { Dialog.Show(L.T("设置失败：", "Could not save the setting: ") + e.Message, "ClashGuard"); return; }
+            if (!ClaudeGate.Enabled) { _gate.Clear(); SwitchGate(false); }
+            Update();
+            RefreshNow();
+        }
+
+        /// <summary>「确认使用此 IP」: the IP Claude waits on becomes a confirmed one, and Claude goes through again.</summary>
+        public void ConfirmGate()
+        {
+            if (_gate.Confirm() == null) return;
+            SwitchGate(false);
+            Update();
+            RefreshNow(); // Claude's own check again, now that it goes through
+        }
+
+        /// <summary>Selects REJECT (closed, and Claude's open connections closed) or the exit group in the Claude group.</summary>
+        void SwitchGate(bool close)
+        {
+            RouteInfo r = _gateRoute;
+            if (r == null || r.ClaudeGroup == null || r.ExitGroup == null) return;
+            string group = r.ClaudeGroup, want = close ? "REJECT" : r.ExitGroup;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                string err = Verge.Select(group, want);
+                App.Log("claude gate: " + group + " -> " + want + (err != null ? " failed: " + err : ""));
+                if (close && err == null) App.Log("claude gate: " + Verge.CloseConnectionsVia(group) + " claude connections closed");
+            });
+        }
+
+        /// <summary>
+        /// After each exit check: the gate decides on the overseas IP seen (none when the check failed or
+        /// leaked), and the Claude group in the core is put right when it differs (a core restarted
+        /// without its memory, or the gate turned off while closed).
+        /// </summary>
+        void ApplyGate(ExitState x)
+        {
+            RouteInfo r = x.Route;
+            if (r == null) return; // the profile or the core could not tell: leave it
+            _gateRoute = r;
+            ExitInfo o = x.Overseas;
+            bool seen = o != null && o.Ok && !string.IsNullOrEmpty(o.Ip) && !Probe.IsLeak(x) && o.Country != "CN";
+            ClaudeGate.Step step = _gate.Observe(r.ClaudeGroup != null, seen ? o.Ip : null, seen ? o.Country : null);
+            if (r.ClaudeGroup == null) return;
+            bool closed = _gate.Pending != null;
+            string want = closed ? "REJECT" : r.ExitGroup;
+            // (ClaudeNow null: the core did not answer; asking it again every minute would only fill the log)
+            if (step == ClaudeGate.Step.Close || step == ClaudeGate.Step.Open || (r.ClaudeNow != null && r.ClaudeNow != want)) SwitchGate(closed);
+            if (step != ClaudeGate.Step.Close) return;
+            Balloon(15000, L.T("出口 IP 已变化，Claude 已暂停", "The exit IP changed: Claude waits"),
+                Where(o.Ip, o.Country) + L.T("\n确认之前 Claude 的连接被拒绝，其他网站不受影响。核对无误后，请在主界面点击「确认使用此 IP」。",
+                                             "\nUntil it is confirmed, Claude's connections are refused; other sites carry on. Once it looks right, click Use this IP on the overview."),
+                ToolTipIcon.Warning);
+        }
+
+        /// <summary>
+        /// The two exits of a check still running (Probe.Exits' early; again with the lookups when
+        /// the DNS leak test is still on): the verdict at once; the full result follows and replaces it. Only what is still true is carried over: UDP (this
+        /// PC's network) always, Claude's exit while the overseas IP is the same.
+        /// </summary>
+        void OnEarlyExits(ExitState e, int epoch)
+        {
+            if (epoch != _exitEpoch) return;
+            ExitState prev = _exits ?? _carry;
+            if (prev != null)
+            {
+                if (e.Udp == null) e.Udp = prev.Udp;
+                if (e.Claude == null && prev.Overseas != null && prev.Overseas.Ok && prev.Overseas.Ip == e.Overseas.Ip) e.Claude = prev.Claude;
+            }
+            _exits = e;
+            ApplyGate(e);
+            CheckExitChange(e);
+            Update();
+        }
+
+        void OnExits(ExitState x, int epoch)
+        {
+            // Started before protection went on or off: what it saw may be the other way out.
+            // Still good when it ran with the filters in place and they are meant to be now.
+            if (epoch != _exitEpoch && !(x.Guarded && _direct == false))
+            {
+                App.Log("exit check from before the protection change dropped");
+                _lastExitCheck = DateTime.MinValue;
+                Tick(true, false);
+                return;
+            }
+            _carry = null;
             if (x.Udp != null)
             {
                 // No STUN server answered, not even the domestic control (UDP was not up yet,
@@ -390,6 +578,9 @@ namespace ClashGuard
                 if (x.Claude == null) x.Claude = _exits.Claude;
             }
             _exits = x;
+            // 出口质量: only while protection is on (otherwise the check may not go through the exit at all)
+            if (x.Guarded && x.Overseas != null && !Probe.IsLeak(x)) Quality.Record(x.Time, x.Overseas.Ok, x.Overseas.Ms);
+            ApplyGate(x);
             CheckExitChange(x);
             if (x.Overseas != null && !x.Overseas.Ok)
             {
@@ -423,7 +614,7 @@ namespace ClashGuard
             get
             {
                 return (Paths.OnDesktop ? L.T("ClashGuard 放在桌面上，", "ClashGuard is on the Desktop, which ") : L.T("ClashGuard 所在的位置", "ClashGuard's location ")) +
-                       L.T("受到安全软件（例如金山毒霸）的限制：无法读取防火墙接口，它启动的脚本也会被拦截。\n", "is restricted by security software (such as Kingsoft Antivirus): the firewall interface cannot be read, and the scripts it starts get blocked too.\n") +
+                       L.T("受到安全软件（例如金山毒霸）的限制：无法读取防火墙接口，其启动的脚本也会被拦截。\n", "is restricted by security software (such as Kingsoft Antivirus): the firewall interface cannot be read, and the scripts it starts get blocked too.\n") +
                        L.T("请将整个 ClashGuard 文件夹（包括 scripts）移动到 D:\\ClashGuard 等位置后重新打开。", "Move the whole ClashGuard folder (with scripts) somewhere like D:\\ClashGuard and open it again.");
             }
         }
@@ -436,13 +627,14 @@ namespace ClashGuard
                 App.Log("restricted environment: dataFallback=" + Paths.DataDirIsFallback + " fw=" + (_local == null ? "?" : _local.FirewallSource) + " exe=" + Paths.ExeDir);
                 Balloon(10000, L.T("ClashGuard 受到安全软件限制", "ClashGuard is restricted by security software"), FirstLine(RestrictedText.Replace("\n", " ")), ToolTipIcon.Warning);
             }
-            _verdict = Probe.Evaluate(_local, _exits, _overseasFailStreak);
+            _verdict = Probe.Evaluate(_local, _exits, _overseasFailStreak, _gate.Pending, ClaudeGate.Enabled && _gateRoute != null && _gateRoute.GateMissing);
             History.State(_verdict.State, _local == null ? "" : _local.Paused ? "paused" : _local.VergeQuit ? "verge" : "");
             _tray.Icon = IconFor(_verdict, SystemInformation.SmallIconSize.Width);
             string tip = "ClashGuard · " + _verdict.Headline;
             _tray.Text = tip.Length > 63 ? tip.Substring(0, 62) + "…" : tip;
             if (!Notify()) NotifyOnce();
             CheckVergeUpdate();
+            CheckWeekly();
             if (_form != null && _form.Visible) Render();
         }
 
@@ -525,16 +717,74 @@ namespace ClashGuard
                 return;
             }
             Balloon(8000, L.T("Clash Verge 已更新到 " + to, "Clash Verge was updated to " + to),
-                L.T("正在自动运行普通验收（不会断网，约 1 分钟），检查断网保护和防泄漏设置是否仍然有效。",
+                L.T("正在自动运行普通验收（不断网，约 1 分钟），检查断网保护和防泄漏设置是否仍然有效。",
                     "Running the quiet acceptance tests now (no outage, about a minute) to check that protection and the leak settings still hold."),
                 ToolTipIcon.Info, OpenAcceptance);
+        }
+
+        // ------------------------------------------------------------ 每周自动验收
+
+        static string WeeklyOffPath { get { return Path.Combine(Paths.DataDir, "weekly-acceptance.off"); } }
+        public const int WeeklyDays = 7;
+        DateTime _weeklyCheck = DateTime.MinValue;
+
+        public bool WeeklyAcceptanceOn { get { return !File.Exists(WeeklyOffPath); } }
+
+        public void ToggleWeeklyAcceptance()
+        {
+            try
+            {
+                if (WeeklyAcceptanceOn) File.WriteAllText(WeeklyOffPath, "");
+                else File.Delete(WeeklyOffPath);
+            }
+            catch (Exception e) { Dialog.Show(L.T("设置失败：", "Could not save the setting: ") + e.Message, "ClashGuard"); }
+        }
+
+        /// <summary>
+        /// The quiet tests, once the last run of them (by hand, after 开启保护, after a Clash Verge update
+        /// or by this) is 7 days old: only while protected with Claude going through (test 4 opens
+        /// claude.ai), not in the first 10 minutes after start, and never beside another run.
+        /// A balloon only when something failed.
+        /// </summary>
+        void CheckWeekly()
+        {
+            if ((DateTime.Now - _weeklyCheck).TotalMinutes < 10) return;
+            _weeklyCheck = DateTime.Now;
+            if (!WeeklyAcceptanceOn || _quiet != null || Paths.ScriptsDir == null || (DateTime.Now - _started).TotalMinutes < 10) return;
+            if (_verdict.State != Overall.Protected || _verdict.ClaudeGated) return;
+            if (_runner != null && !_runner.IsDisposed && _runner.Busy) return;
+            LastRun last = LastRun.Read();
+            if (last != null && (DateTime.Now - last.Time).TotalDays < WeeklyDays) return;
+            try
+            {
+                _quiet = QuietRun.Start(ScriptAction.Acceptance(), r => { _quiet = null; OnWeeklyAcceptance(r); });
+                App.Log("weekly acceptance: started (last run " + (last == null ? "never" : last.Time.ToString("yyyy-MM-dd HH:mm")) + ")");
+            }
+            catch (Exception e) { App.Log("weekly acceptance: " + e.Message); }
+        }
+
+        void OnWeeklyAcceptance(QuietRun r)
+        {
+            int fail = r.Tests.Count(t => t.State == "FAIL");
+            if (r.Tests.Count == 0)
+                Balloon(10000, L.T("每周自动验收未完成", "The weekly acceptance did not finish"),
+                    L.T("点击打开「验收」页查看日志，或手动运行普通验收。", "Click to open the Acceptance page and see the log, or run the quiet tests yourself."),
+                    ToolTipIcon.Warning, OpenAcceptance);
+            else if (fail > 0)
+            {
+                TestResult first = r.Tests.First(t => t.State == "FAIL");
+                Balloon(15000, L.T("每周自动验收：" + fail + " 项未通过", "Weekly acceptance: " + fail + " test" + (fail == 1 ? "" : "s") + " failed"),
+                    RunnerForm.TestLabel(first.Number) + ". " + RunnerForm.TestName(first.Number) + "\n" + L.T("点击查看详情。", "Click for details."),
+                    ToolTipIcon.Warning, OpenAcceptance);
+            }
+            RefreshNow();
         }
 
         void OnVergeAcceptance(string version, QuietRun r)
         {
             int pass = r.Tests.Count(t => t.State == "PASS"), fail = r.Tests.Count(t => t.State == "FAIL");
             if (r.Tests.Count == 0)
-                Balloon(10000, L.T("Clash Verge 更新后的自动验收没有完成", "The acceptance run after the Clash Verge update did not finish"),
+                Balloon(10000, L.T("Clash Verge 更新后的自动验收未完成", "The acceptance run after the Clash Verge update did not finish"),
                     L.T("点击打开「验收」页查看日志，或手动运行普通验收。", "Click to open the Acceptance page and see the log, or run the quiet tests yourself."),
                     ToolTipIcon.Warning, OpenAcceptance);
             else if (fail == 0)
@@ -563,7 +813,7 @@ namespace ClashGuard
         {
             if (_runner != null && !_runner.IsDisposed && _runner.Busy)
             {
-                Dialog.Show(L.T("仍有脚本正在运行，请等它结束后再重新启动。", "A script is still running. Restart once it has finished."), "ClashGuard");
+                Dialog.Show(L.T("仍有脚本正在运行，请等待其结束后再重新启动。", "A script is still running. Restart once it has finished."), "ClashGuard");
                 return;
             }
             try
@@ -604,7 +854,7 @@ namespace ClashGuard
                 if (fresh.Count > 0)
                 {
                     App.Log("direct apps missing: " + string.Join(", ", fresh));
-                    Balloon(10000, L.T("直连程序找不到了", "A direct program is missing"), Probe.MissingDirectText(fresh), ToolTipIcon.Warning);
+                    Balloon(10000, L.T("直连程序文件不存在", "A direct program is missing"), Probe.MissingDirectText(fresh), ToolTipIcon.Warning);
                     return;
                 }
 
@@ -738,11 +988,11 @@ namespace ClashGuard
         public void RunDisruptive(IWin32Window owner)
         {
             DialogResult r = Dialog.Show(owner,
-                L.T("破坏性验收会依次制造三种故障，检查程序是否会绕过代理、使用真实 IP 联网：\n\n", "The disruptive acceptance causes three faults one after another and checks that no program goes around the proxy with the real IP:\n\n") +
-                L.T("• 1：把出口临时切换到一个不可用的节点（只用住宅时，临时屏蔽住宅），结束后切回原节点。\n", "• 1: switches the exit to a dead node for a while (with residential only, blocks the residential for a while), then switches back.\n") +
+                L.T("破坏性验收将依次模拟三种故障，检查程序是否会绕过代理、使用真实 IP 联网：\n\n", "The disruptive acceptance causes three faults one after another and checks that no program goes around the proxy with the real IP:\n\n") +
+                L.T("• 1：将出口临时切换到不可用的节点（只用住宅时临时屏蔽住宅），结束后切换回原节点。\n", "• 1: switches the exit to a dead node for a while (with residential only, blocks the residential for a while), then switches back.\n") +
                 L.T("• 2：停止 Clash Verge 服务，结束后重新启动。\n", "• 2: stops the Clash Verge service, then starts it again.\n") +
                 L.T("• 3：退出 Clash Verge 界面，结束后重新打开。\n\n", "• 3: closes the Clash Verge window, then opens it again.\n\n") +
-                L.T("约需 2-5 分钟，期间会短暂断网，每项结束后自动恢复。需要管理员确认（UAC），开始后不能中途停止。", "It takes about 2-5 minutes. The network drops for short spells and comes back after each step. It needs administrator approval (UAC) and cannot be stopped once started."),
+                L.T("约需 2-5 分钟，期间短暂断网，每项结束后自动恢复。需要管理员确认（UAC），开始后无法中途停止。", "It takes about 2-5 minutes. The network drops for short spells and comes back after each step. It needs administrator approval (UAC) and cannot be stopped once started."),
                 L.T("ClashGuard · 运行破坏性验收？", "ClashGuard · Run the disruptive acceptance?"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
                 L.T("开始验收", "Start"), L.T("暂不运行", "Not now"));
             if (r == DialogResult.Yes) RunAction(ScriptAction.Disruptive(), owner);
@@ -798,10 +1048,10 @@ namespace ClashGuard
             string d = ScriptAction.Duration(minutes), at = DateTime.Now.AddMinutes(minutes).ToString("HH:mm");
             DialogResult r = Dialog.Show(owner,
                 L.T("暂停 " + d + "，约 " + at + " 自动恢复：\n\n" +
-                    L.T("• 暂停期间，代理一旦断开，所有程序都会直接使用你的真实 IP 联网。\n", "• While paused, every program uses your real IP as soon as the proxy drops.\n") +
-                    L.T("• 到时间后由系统的自愈任务恢复保护，即使 ClashGuard 已退出或电脑重启过也会恢复。\n", "• When the time is up, the system watchdog task turns protection back on, even if ClashGuard was closed or the PC restarted.\n") +
-                    L.T("• 需要提前结束时，点击「立即恢复」即可。\n\n", "• To end it early, click Resume now.\n\n") +
-                    L.T("接下来会弹出管理员确认（UAC）。", "Windows asks for administrator approval (UAC) next."),
+                    L.T("• 暂停期间，代理一旦断开，所有程序将直接使用真实 IP 联网。\n", "• While paused, every program uses your real IP as soon as the proxy drops.\n") +
+                    L.T("• 到时间后由系统的自愈任务恢复保护，即使 ClashGuard 已退出或电脑已重启也会恢复。\n", "• When the time is up, the system watchdog task turns protection back on, even if ClashGuard was closed or the PC restarted.\n") +
+                    L.T("• 如需提前结束，点击「立即恢复」即可。\n\n", "• To end it early, click Resume now.\n\n") +
+                    L.T("接下来将弹出管理员确认（UAC）。", "Windows asks for administrator approval (UAC) next."),
                     "Pause for " + d + ", until about " + at + ":\n\n" +
                     "• While paused, every program uses your real IP as soon as the proxy drops.\n" +
                     "• The system watchdog task turns protection back on by then, even if ClashGuard has quit or the PC has restarted.\n" +
@@ -840,10 +1090,10 @@ namespace ClashGuard
         public bool ConfirmOff(IWin32Window owner)
         {
             DialogResult r = Dialog.Show(owner,
-                L.T("关闭后，代理一旦断开，所有程序都会直接使用你的真实 IP 联网，不再自动断网。\n\n", "Once it is off, every program uses your real IP as soon as the proxy drops, and the network is no longer cut.\n\n") +
-                L.T("• 接下来会弹出管理员确认（UAC），选择「是」后立即执行，中途不能停止。\n", "• Windows asks for administrator approval (UAC) next; after Yes it runs at once and cannot be stopped.\n") +
-                L.T("• 如果是误操作，执行页面中有「重新开启保护」，约 1-2 分钟即可恢复。\n\n", "• If this is a mistake, the run page has Turn protection back on, which takes about 1-2 minutes.\n\n") +
-                L.T("如果只是无法上网，请先打开 Clash Verge 并等待约 1 分钟。", "If you only cannot get online, open Clash Verge first and wait about a minute."),
+                L.T("关闭后，代理一旦断开，所有程序将直接使用真实 IP 联网，不再自动断网。\n\n", "Once it is off, every program uses your real IP as soon as the proxy drops, and the network is no longer cut.\n\n") +
+                L.T("• 接下来将弹出管理员确认（UAC），选择「是」后立即执行，中途无法停止。\n", "• Windows asks for administrator approval (UAC) next; after Yes it runs at once and cannot be stopped.\n") +
+                L.T("• 如为误操作，可在执行页面点击「重新开启保护」，约 1-2 分钟即可恢复。\n\n", "• If this is a mistake, the run page has Turn protection back on, which takes about 1-2 minutes.\n\n") +
+                L.T("如仅为无法上网，请先打开 Clash Verge 并等待约 1 分钟。", "If you only cannot get online, open Clash Verge first and wait about a minute."),
                 L.T("ClashGuard · 确定要关闭断网保护吗？", "ClashGuard · Turn protection off?"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
                 L.T("关闭保护", "Turn off"), L.T("暂不关闭", "Keep it on"));
             return r == DialogResult.Yes;
@@ -880,7 +1130,7 @@ namespace ClashGuard
             int pass = r.Tests.Count(t => t.State == "PASS"), fail = r.Tests.Count(t => t.State == "FAIL");
             App.Log("acceptance after on: exit " + r.ExitCode + ", " + pass + " passed, " + fail + " failed");
             if (r.Tests.Count == 0)
-                Balloon(10000, L.T("开启保护后的普通验收没有完成", "The acceptance after turning protection on did not finish"),
+                Balloon(10000, L.T("开启保护后的普通验收未完成", "The acceptance after turning protection on did not finish"),
                     L.T("断网保护本身已开启。点击打开「验收」页查看日志，或手动运行普通验收。", "Protection itself is on. Click to open the Acceptance page and see the log, or run the quiet tests yourself."),
                     ToolTipIcon.Warning, OpenAcceptance);
             else if (fail == 0)
@@ -917,8 +1167,8 @@ namespace ClashGuard
                 L.T("恢复到部署 ClashGuard 之前的状态：\n\n", "Restores the state from before ClashGuard was installed:\n\n") +
                 L.T("• 删除 ClashGuard 的过滤规则、自愈任务和直连程序列表（旧版修改过的防火墙设置也一并还原）\n", "• Removes ClashGuard's filters, watchdog tasks and direct program list (and undoes firewall settings changed by old versions)\n") +
                 L.T("• Clash Verge 配置恢复为部署前的备份\n", "• Puts back the Clash Verge profile from the backup made before the install\n") +
-                L.T("• 部署前使用 v2rayN 的，会切换回 v2rayN\n\n", "• Switches back to v2rayN if it was in use before the install\n\n") +
-                L.T("如果只是想临时关闭保护，使用「关闭断网保护」即可。", "To turn protection off for a while, use Turn protection off instead."),
+                L.T("• 部署前使用 v2rayN 的，将切换回 v2rayN\n\n", "• Switches back to v2rayN if it was in use before the install\n\n") +
+                L.T("如只需临时关闭保护，请使用「关闭断网保护」。", "To turn protection off for a while, use Turn protection off instead."),
                 L.T("ClashGuard · 恢复到部署前？", "ClashGuard · Restore the pre-install state?"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
                 L.T("恢复到部署前", "Restore"), L.T("取消", "Cancel"));
             if (r == DialogResult.Yes) RunAction(ScriptAction.Restore(), owner);
@@ -937,7 +1187,7 @@ namespace ClashGuard
                 {
                     ShowStatus();
                     _form.OpenRunner(_runner);
-                    Dialog.Show(_form, L.T("上一个操作（", "The previous task (") + _runner.Action.Title + L.T("）尚未结束，请等它完成后再试。", ") has not finished yet. Wait for it, then try again."), "ClashGuard");
+                    Dialog.Show(_form, L.T("上一个操作（", "The previous task (") + _runner.Action.Title + L.T("）尚未结束，请等待完成后重试。", ") has not finished yet. Wait for it, then try again."), "ClashGuard");
                     return false;
                 }
                 _runner.Close(); // finished: its page makes way for the new run
@@ -945,10 +1195,10 @@ namespace ClashGuard
             if (Restricted)
             {
                 string extra = a.Key == "off"
-                    ? L.T("\n\n如需尽快恢复网络，请双击桌面上的「ClashGuard 恢复网络」，它不受此限制。", "\n\nTo get the network back quickly, double-click \"ClashGuard 恢复网络\" on the Desktop; it is not restricted.")
+                    ? L.T("\n\n如需尽快恢复网络，请双击桌面上的「ClashGuard 恢复网络」，该快捷方式不受此限制。", "\n\nTo get the network back quickly, double-click \"ClashGuard 恢复网络\" on the Desktop; it is not restricted.")
                     : "";
                 DialogResult r = Dialog.Show(owner,
-                    RestrictedText + L.T("\n\n此时执行「", "\n\nRunning \"") + a.Title + L.T("」很可能被拦截，或只完成一部分。", "\" now will likely be blocked, or only partly done.") + extra + L.T("\n\n仍要继续吗？", "\n\nGo on anyway?"),
+                    RestrictedText + L.T("\n\n此时执行「", "\n\nRunning \"") + a.Title + L.T("」很可能被拦截或仅部分完成。", "\" now will likely be blocked, or only partly done.") + extra + L.T("\n\n仍要继续吗？", "\n\nGo on anyway?"),
                     "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, L.T("仍要继续", "Go on"), L.T("取消", "Cancel"));
                 if (r != DialogResult.Yes) return false;
             }
@@ -991,10 +1241,10 @@ namespace ClashGuard
             DialogResult r = Dialog.Show(owner,
                 L.T("将把程序文件夹的权限改为：\n\n", "The program folder's permissions become:\n\n") +
                 L.T("• 管理员和系统：完全控制\n", "• Administrators and SYSTEM: full control\n") +
-                L.T("• 你的账户（", "• Your account (") + Environment.UserName + L.T("）：可以修改\n", "): change\n") +
+                L.T("• 当前账户（", "• Your account (") + Environment.UserName + L.T("）：可以修改\n", "): change\n") +
                 L.T("• 其他账户：只能读取和运行\n\n", "• Other accounts: read and run only\n\n") +
                 dir + "\n\n" +
-                L.T("日常使用和自动更新不受影响。接下来会弹出管理员确认（UAC）。", "Everyday use and automatic updates are not affected. Windows asks for administrator approval (UAC) next."),
+                L.T("日常使用和自动更新不受影响。接下来将弹出管理员确认（UAC）。", "Everyday use and automatic updates are not affected. Windows asks for administrator approval (UAC) next."),
                 L.T("ClashGuard · 收紧程序文件夹权限？", "ClashGuard · Tighten the program folder's permissions?"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1,
                 L.T("收紧权限", "Tighten"), L.T("取消", "Cancel"));
             if (r == DialogResult.Yes) RunAction(ScriptAction.HardenFolder(dir), owner);
@@ -1061,7 +1311,7 @@ namespace ClashGuard
                 Shell.CreateEmergencyShortcut();
                 App.Log("emergency shortcut " + Shell.EmergencyShortcutPath);
                 if (interactive)
-                    Dialog.Show(L.T("已在桌面创建「ClashGuard 恢复网络」。\n无法上网且托盘程序无法打开时，双击它并在管理员确认中选择「是」。", "\"ClashGuard 恢复网络\" is on the Desktop.\nIf you cannot get online and the tray program will not open, double-click it and choose Yes when Windows asks for approval."),
+                    Dialog.Show(L.T("已在桌面创建「ClashGuard 恢复网络」。\n无法上网且托盘程序无法打开时，双击该快捷方式并在管理员确认中选择「是」。", "\"ClashGuard 恢复网络\" is on the Desktop.\nIf you cannot get online and the tray program will not open, double-click it and choose Yes when Windows asks for approval."),
                         "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception e)
@@ -1078,15 +1328,15 @@ namespace ClashGuard
         public static string QuitText(bool direct)
         {
             string head = L.T("退出后断网保护仍然有效，重启电脑也不会解除：\n\n", "Protection stays on after you quit, even across a restart:\n\n") +
-                          L.T("• Clash Verge 开着：照常上网，海外流量走代理。\n", "• With Clash Verge open: you get online as usual, overseas traffic through the proxy.\n");
-            string off = L.T("选「关闭保护并退出」：断网保护和 Clash Verge（代理）一起关闭，之后所有程序直接用真实 IP 上网（会弹出管理员确认）。",
+                          L.T("• Clash Verge 运行时：正常上网，海外流量经过代理。\n", "• With Clash Verge open: you get online as usual, overseas traffic through the proxy.\n");
+            string off = L.T("选择「关闭保护并退出」：断网保护和 Clash Verge（代理）将一并关闭，此后所有程序直接使用真实 IP 上网（将弹出管理员确认）。",
                              "Turn off and quit switches protection off and quits Clash Verge (the proxy) too; after that every program goes online directly with your real IP (Windows asks for administrator approval).");
             if (direct)
                 return head +
-                       L.T("• Clash Verge 也退出：1-2 分钟后自动放行，所有程序直接用真实 IP 联网；再打开 Clash Verge，保护自动恢复。\n\n", "• With Clash Verge quit too: after 1-2 minutes traffic goes out directly with your real IP; open Clash Verge again and protection comes back by itself.\n\n") +
+                       L.T("• Clash Verge 也退出时：1-2 分钟后自动放行，所有程序直接使用真实 IP 联网；重新打开 Clash Verge 后保护自动恢复。\n\n", "• With Clash Verge quit too: after 1-2 minutes traffic goes out directly with your real IP; open Clash Verge again and protection comes back by itself.\n\n") +
                        off;
             return head +
-                   L.T("• Clash Verge 也退出：所有程序都无法联网，这样真实 IP 不会泄漏。\n\n", "• With Clash Verge closed too: no program can get online, so your real IP cannot leak.\n\n") +
+                   L.T("• Clash Verge 也退出时：所有程序均无法联网，真实 IP 不会泄漏。\n\n", "• With Clash Verge closed too: no program can get online, so your real IP cannot leak.\n\n") +
                    off;
         }
 
@@ -1120,10 +1370,10 @@ namespace ClashGuard
                 if (code != 0 && !stillProxied) return;
                 App.Log("quit: protection turned off first" + (withVerge ? (stillProxied ? "; Clash Verge's TUN is still up" : "; Clash Verge quit") : ""));
                 string text = !withVerge
-                    ? L.T("断网保护已关闭，现在可以退出 Clash Verge，直接上网。\n\n需要时打开 ClashGuard，重新开启断网保护。", "Protection is off. You can quit Clash Verge now and go online directly.\n\nWhen you need it again, open ClashGuard and turn protection back on.")
+                    ? L.T("断网保护已关闭，现在可以退出 Clash Verge 直接上网。\n\n需要时请打开 ClashGuard 重新开启断网保护。", "Protection is off. You can quit Clash Verge now and go online directly.\n\nWhen you need it again, open ClashGuard and turn protection back on.")
                     : stillProxied
-                    ? L.T("断网保护已关闭，但 Clash Verge 的代理没能自动停下（原因见执行页的日志），网络可能仍在走代理。\n\n请打开 Clash Verge，在托盘菜单中选择「退出」，之后就会直接上网。", "Protection is off, but Clash Verge's proxy did not stop by itself (the run log says why), so traffic may still go through it.\n\nOpen Clash Verge and choose Quit in its tray menu; after that you go online directly.")
-                    : L.T("断网保护和 Clash Verge 都已关闭，这台电脑现在直接上网（真实 IP）。\n\n要走代理时，打开 Clash Verge；要断网保护时，打开 ClashGuard 重新开启。", "Protection and Clash Verge are both off; this PC now goes online directly (your real IP).\n\nTo use the proxy, open Clash Verge; for protection, open ClashGuard and turn it back on.");
+                    ? L.T("断网保护已关闭，但未能自动停止 Clash Verge 的代理（原因见执行页日志），网络可能仍经过代理。\n\n请打开 Clash Verge，在其托盘菜单中选择「退出」，之后即可直接上网。", "Protection is off, but Clash Verge's proxy did not stop by itself (the run log says why), so traffic may still go through it.\n\nOpen Clash Verge and choose Quit in its tray menu; after that you go online directly.")
+                    : L.T("断网保护和 Clash Verge 均已关闭，本机现在直接上网（真实 IP）。\n\n需要代理时请打开 Clash Verge；需要断网保护时请打开 ClashGuard 重新开启。", "Protection and Clash Verge are both off; this PC now goes online directly (your real IP).\n\nTo use the proxy, open Clash Verge; for protection, open ClashGuard and turn it back on.");
                 Post(() =>
                 {
                     Dialog.Show(_form, text, "ClashGuard", MessageBoxButtons.OK, stillProxied ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
@@ -1201,7 +1451,7 @@ namespace ClashGuard
             }
             if (err != null)
             {
-                if (Dialog.Show(owner, Updater.Explain(err) + L.T("。\n\n也可以打开发布页，手动下载新版并解压覆盖。", ".\n\nYou can also open the release page, download the new version and unpack it over the old one."), L.T("ClashGuard · 检查更新失败", "ClashGuard · Update check failed"),
+                if (Dialog.Show(owner, Updater.Explain(err) + L.T("。\n\n也可打开发布页，手动下载新版本并解压覆盖。", ".\n\nYou can also open the release page, download the new version and unpack it over the old one."), L.T("ClashGuard · 检查更新失败", "ClashGuard · Update check failed"),
                         MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, L.T("打开发布页", "Open release page"), L.T("关闭", "Close")) == DialogResult.Yes)
                     Shell.Open(Updater.ReleasesPage);
                 return;
@@ -1222,7 +1472,7 @@ namespace ClashGuard
             if (r == null || _updateBusy) return;
             if (_runner != null && !_runner.IsDisposed && _runner.Busy)
             {
-                Dialog.Show(owner, L.T("上一个操作（", "The previous task (") + _runner.Action.Title + L.T("）尚未结束，请等它完成后再更新。", ") has not finished yet. Wait for it, then update."), "ClashGuard");
+                Dialog.Show(owner, L.T("上一个操作（", "The previous task (") + _runner.Action.Title + L.T("）尚未结束，请等待完成后再更新。", ") has not finished yet. Wait for it, then update."), "ClashGuard");
                 return;
             }
             string why = Updater.CannotReplace();
@@ -1238,7 +1488,7 @@ namespace ClashGuard
                 L.T("当前版本为 ", "This version is ") + App.Version + L.T("。", ". ") + (notes.Length > 0 ? L.T("本次更新内容：\n", "What is new:\n") + notes : L.T("更新内容见 GitHub 发布页。", "See the GitHub release page for what is new.")) + "\n\n" +
                 L.T("将从 GitHub 下载新版本，核对发布者的签名后替换程序文件夹中的文件，并自动重新启动 ClashGuard，约需半分钟。期间断网保护持续有效，节点和设置均会保留。", "The new version is downloaded from GitHub, its publisher signature checked, the program folder's files replaced, and ClashGuard restarted; about half a minute. Protection stays on throughout, and nodes and settings are kept."),
                 L.T("ClashGuard · 更新到 ", "ClashGuard · Update to ") + r.Tag + L.T("？", "?"), MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1,
-                L.T("下载并更新", "Download and update"), L.T("稍后再说", "Later"));
+                L.T("下载并更新", "Download and update"), L.T("稍后", "Later"));
             if (go != DialogResult.Yes) return;
             _updateBusy = true;
             try
@@ -1254,7 +1504,7 @@ namespace ClashGuard
                     }
                     if (res == DialogResult.Cancel) return;
                     App.Log("update download: " + f.Error);
-                    if (Dialog.Show(owner, (f.Error == null ? L.T("未知错误", "Unknown error") : Updater.Explain(f.Error)) + L.T("。\n\n可以再次尝试更新，或打开发布页手动下载新版本并解压覆盖。", ".\n\nTry the update again, or open the release page, download the new version and unpack it over the old one."),
+                    if (Dialog.Show(owner, (f.Error == null ? L.T("未知错误", "Unknown error") : Updater.Explain(f.Error)) + L.T("。\n\n可再次尝试更新，或打开发布页手动下载新版本并解压覆盖。", ".\n\nTry the update again, or open the release page, download the new version and unpack it over the old one."),
                             L.T("ClashGuard · 更新失败", "ClashGuard · Update failed"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
                             L.T("打开发布页", "Open release page"), L.T("关闭", "Close")) == DialogResult.Yes)
                         Shell.Open(r.Page);
@@ -1272,7 +1522,7 @@ namespace ClashGuard
         {
             if (_runner != null && !_runner.IsDisposed && _runner.Busy)
             {
-                Dialog.Show(L.T("仍有脚本正在运行，请等它结束后再退出。", "A script is still running. Wait for it to finish, then quit."), "ClashGuard");
+                Dialog.Show(L.T("仍有脚本正在运行，请等待其结束后再退出。", "A script is still running. Wait for it to finish, then quit."), "ClashGuard");
                 return;
             }
             History.Mark("stop");
@@ -1283,6 +1533,7 @@ namespace ClashGuard
             if (_showWait != null) _showWait.Unregister(null);
             _timer.Stop();
             if (_updateTimer != null) _updateTimer.Dispose();
+            if (_meter != null) _meter.Dispose();
             _tray.Visible = false;
             _tray.Dispose();
             if (_form != null) _form.Dispose();

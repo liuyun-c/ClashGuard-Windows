@@ -83,9 +83,9 @@ namespace ClashGuard
         public static JumpNode ParseJump(string link)
         {
             link = (link ?? "").Trim();
-            if (link.Length == 0) throw new FormatException(L.T("是空的", "it is empty"));
+            if (link.Length == 0) throw new FormatException(L.T("为空", "it is empty"));
             int sep = link.IndexOf("://", StringComparison.Ordinal);
-            if (sep <= 0) throw new FormatException(L.T("不是分享链接（应以 hysteria2:// 、vless:// 等开头）", "not a share link (it should start with hysteria2://, vless:// or the like)"));
+            if (sep <= 0) throw new FormatException(L.T("不是分享链接（应以 hysteria2://、vless:// 等开头）", "not a share link (it should start with hysteria2://, vless:// or the like)"));
             string scheme = link.Substring(0, sep).ToLowerInvariant();
             switch (scheme)
             {
@@ -96,7 +96,7 @@ namespace ClashGuard
                 case "ss": return Shadowsocks(link.Substring(sep + 3));
                 case "vmess": return Vmess(link.Substring(sep + 3));
                 default:
-                    throw new FormatException(L.T("暂不支持 ", "not supported yet: ") + scheme + L.T("://（支持 hysteria2、vless、trojan、ss、vmess）。其他协议的节点请在 Clash Verge 里自己添加", ":// (supported: hysteria2, vless, trojan, ss, vmess). Add nodes of other protocols in Clash Verge yourself"));
+                    throw new FormatException(L.T("暂不支持 ", "not supported yet: ") + scheme + L.T("://（支持 hysteria2、vless、trojan、ss、vmess）。其他协议的节点请在 Clash Verge 中自行添加", ":// (supported: hysteria2, vless, trojan, ss, vmess). Add nodes of other protocols in Clash Verge yourself"));
             }
         }
 
@@ -144,12 +144,12 @@ namespace ClashGuard
                 p.User = Unescape(rest.Substring(0, at));
                 rest = rest.Substring(at + 1);
             }
-            else if (needUser) throw new FormatException(L.T("链接里缺少密码 / UUID（@ 前面那一段）", "the link has no password / UUID (the part before @)"));
+            else if (needUser) throw new FormatException(L.T("链接中缺少密码 / UUID（@ 之前的部分）", "the link has no password / UUID (the part before @)"));
 
             if (rest.StartsWith("["))
             {
                 int close = rest.IndexOf(']');
-                if (close < 0) throw new FormatException(L.T("服务器地址格式不对", "the server address is malformed"));
+                if (close < 0) throw new FormatException(L.T("服务器地址格式有误", "the server address is malformed"));
                 p.Host = rest.Substring(1, close - 1);
                 p.PortText = rest.Substring(close + 1).TrimStart(':');
             }
@@ -161,7 +161,7 @@ namespace ClashGuard
             }
             p.Host = p.Host.Trim();
             if (p.Host.Length == 0) throw new FormatException(L.T("缺少服务器地址", "the server address is missing"));
-            if (!Regex.IsMatch(p.Host, @"^[A-Za-z0-9.\-:_]+$")) throw new FormatException(L.T("服务器地址里有不认识的字符", "the server address has characters that are not allowed"));
+            if (!Regex.IsMatch(p.Host, @"^[A-Za-z0-9.\-:_]+$")) throw new FormatException(L.T("服务器地址中含有无法识别的字符", "the server address has characters that are not allowed"));
             Match m = Regex.Match(p.PortText, @"^\d+");
             if (m.Success) p.Port = int.Parse(m.Value, CultureInfo.InvariantCulture);
             return p;
@@ -175,7 +175,7 @@ namespace ClashGuard
         static void RequirePort(Parts p, int fallback)
         {
             if (p.Port == 0) p.Port = fallback;
-            if (p.Port <= 0 || p.Port > 65535) throw new FormatException(L.T("端口不对：", "wrong port: ") + p.PortText);
+            if (p.Port <= 0 || p.Port > 65535) throw new FormatException(L.T("端口有误：", "wrong port: ") + p.PortText);
         }
 
         static bool IsIp(string host)
@@ -243,7 +243,7 @@ namespace ClashGuard
             Parts p = Split(rest, true);
             RequirePort(p, 443);
             var n = new JumpNode { Protocol = "vless", Host = p.Host, Port = p.Port, Name = p.Name };
-            if (!Regex.IsMatch(p.User, @"^[0-9a-fA-F\-]{32,36}$")) throw new FormatException(L.T("UUID 格式不对", "the UUID is malformed"));
+            if (!Regex.IsMatch(p.User, @"^[0-9a-fA-F\-]{32,36}$")) throw new FormatException(L.T("UUID 格式有误", "the UUID is malformed"));
             n.Add("uuid", Yaml.Q(p.User));
             n.Add("udp", "true");
             Transport(n, p.Q("type").ToLowerInvariant(), p);
@@ -306,7 +306,7 @@ namespace ClashGuard
             string user = p.User;
             if (user.IndexOf(':') < 0) user = Base64(user);
             int colon = user.IndexOf(':');
-            if (colon <= 0) throw new FormatException(L.T("ss 链接里的加密方式/密码格式不对", "the cipher/password part of the ss link is malformed"));
+            if (colon <= 0) throw new FormatException(L.T("ss 链接中的加密方式/密码格式有误", "the cipher/password part of the ss link is malformed"));
             var n = new JumpNode { Protocol = "ss", Host = p.Host, Port = p.Port, Name = p.Name };
             n.Add("cipher", Yaml.Q(user.Substring(0, colon)));
             n.Add("password", Yaml.Q(user.Substring(colon + 1)));
@@ -323,7 +323,7 @@ namespace ClashGuard
             {
                 j = new JavaScriptSerializer().DeserializeObject(Base64(rest.Trim())) as Dictionary<string, object>;
             }
-            catch (Exception e) { throw new FormatException(L.T("vmess 链接解不开：", "the vmess link cannot be decoded: ") + e.Message); }
+            catch (Exception e) { throw new FormatException(L.T("无法解析 vmess 链接：", "the vmess link cannot be decoded: ") + e.Message); }
             if (j == null) throw new FormatException(L.T("vmess 链接内容不是 JSON", "the vmess link does not hold JSON"));
             Func<string, string> g = k =>
             {
@@ -331,11 +331,11 @@ namespace ClashGuard
                 return j.TryGetValue(k, out v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture).Trim() : "";
             };
             int port;
-            if (!int.TryParse(g("port"), out port) || port <= 0 || port > 65535) throw new FormatException(L.T("端口不对", "wrong port"));
+            if (!int.TryParse(g("port"), out port) || port <= 0 || port > 65535) throw new FormatException(L.T("端口有误", "wrong port"));
             string host = g("add");
-            if (host.Length == 0 || !Regex.IsMatch(host, @"^[A-Za-z0-9.\-:_]+$")) throw new FormatException(L.T("服务器地址不对", "wrong server address"));
+            if (host.Length == 0 || !Regex.IsMatch(host, @"^[A-Za-z0-9.\-:_]+$")) throw new FormatException(L.T("服务器地址有误", "wrong server address"));
             var n = new JumpNode { Protocol = "vmess", Host = host, Port = port, Name = g("ps") };
-            if (!Regex.IsMatch(g("id"), @"^[0-9a-fA-F\-]{32,36}$")) throw new FormatException(L.T("UUID 格式不对", "the UUID is malformed"));
+            if (!Regex.IsMatch(g("id"), @"^[0-9a-fA-F\-]{32,36}$")) throw new FormatException(L.T("UUID 格式有误", "the UUID is malformed"));
             n.Add("uuid", Yaml.Q(g("id")));
             int aid;
             n.Add("alterId", (int.TryParse(g("aid"), out aid) ? aid : 0).ToString(CultureInfo.InvariantCulture));
@@ -375,7 +375,7 @@ namespace ClashGuard
                 case 3: s += "="; break;
             }
             try { return Encoding.UTF8.GetString(Convert.FromBase64String(s)); }
-            catch { throw new FormatException(L.T("Base64 内容解不开", "the Base64 content cannot be decoded")); }
+            catch { throw new FormatException(L.T("无法解码 Base64 内容", "the Base64 content cannot be decoded")); }
         }
 
         // ------------------------------------------------------------ residential
@@ -388,14 +388,14 @@ namespace ClashGuard
         public static Residential ParseResidential(string text)
         {
             string s = (text ?? "").Trim();
-            if (s.Length == 0) throw new FormatException(L.T("是空的", "it is empty"));
+            if (s.Length == 0) throw new FormatException(L.T("为空", "it is empty"));
             var r = new Residential();
             int sep = s.IndexOf("://", StringComparison.Ordinal);
             if (sep >= 0)
             {
                 string scheme = s.Substring(0, sep).ToLowerInvariant();
                 if (scheme != "socks5" && scheme != "socks" && scheme != "socks5h")
-                    throw new FormatException(L.T("住宅要是 SOCKS5（", "the residential must be SOCKS5 (") + scheme + L.T(":// 不行）", ":// will not do)"));
+                    throw new FormatException(L.T("住宅必须是 SOCKS5（", "the residential must be SOCKS5 (") + scheme + L.T(":// 不支持）", ":// will not do)"));
                 s = s.Substring(sep + 3);
                 // A share link's remark and query say nothing the profile needs.
                 int hash = s.IndexOf('#');
@@ -420,23 +420,23 @@ namespace ClashGuard
             if (parts.Length < 2) throw new FormatException(L.T("格式应为 host:port:用户名:密码", "the format is host:port:username:password"));
             r.Host = parts[0].Trim();
             int port;
-            if (!int.TryParse(parts[1].Trim(), out port) || port <= 0 || port > 65535) throw new FormatException(L.T("端口不对：", "wrong port: ") + parts[1]);
+            if (!int.TryParse(parts[1].Trim(), out port) || port <= 0 || port > 65535) throw new FormatException(L.T("端口有误：", "wrong port: ") + parts[1]);
             r.Port = port;
             if (userinfo != null)
             {
-                if (parts.Length > 2) throw new FormatException(L.T("格式不对：@ 后面只能是 host:port", "wrong format: only host:port may follow @"));
+                if (parts.Length > 2) throw new FormatException(L.T("格式有误：@ 之后只能是 host:port", "wrong format: only host:port may follow @"));
                 int c = userinfo.IndexOf(':');
                 Func<string, string> un = x => decoded ? x : Unescape(x);
                 r.Username = un(c < 0 ? userinfo : userinfo.Substring(0, c));
                 r.Password = c < 0 ? "" : un(userinfo.Substring(c + 1));
             }
-            else if (parts.Length == 3) throw new FormatException(L.T("有用户名没密码：格式应为 host:port:用户名:密码", "a username without a password: the format is host:port:username:password"));
+            else if (parts.Length == 3) throw new FormatException(L.T("有用户名但缺少密码：格式应为 host:port:用户名:密码", "a username without a password: the format is host:port:username:password"));
             else if (parts.Length == 4)
             {
                 r.Username = parts[2];
                 r.Password = parts[3];
             }
-            if (r.Host.Length == 0 || !Regex.IsMatch(r.Host, @"^[A-Za-z0-9.\-_]+$")) throw new FormatException(L.T("服务器地址不对", "wrong server address"));
+            if (r.Host.Length == 0 || !Regex.IsMatch(r.Host, @"^[A-Za-z0-9.\-_]+$")) throw new FormatException(L.T("服务器地址有误", "wrong server address"));
             return r;
         }
     }

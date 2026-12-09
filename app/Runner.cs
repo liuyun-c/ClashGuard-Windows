@@ -40,7 +40,7 @@ namespace ClashGuard
             {
                 Key = "install-profile", Title = L.T("写入 Clash Verge 配置", "Write the Clash Verge profile"), Script = RepoScript("install_profile.ps1"),
                 Args = "-ProfilePath " + Quote(profilePath),
-                Running = L.T("正在把配置写入 Clash Verge（设为当前配置，并开启 TUN 和开机自启）…", "Writing the profile to Clash Verge (made current, with TUN and start at login on)…"),
+                Running = L.T("正在将配置写入 Clash Verge（设为当前配置，并开启 TUN 和开机自启）…", "Writing the profile to Clash Verge (made current, with TUN and start at login on)…"),
                 Success = L.T("配置已写入 Clash Verge。", "The profile is in Clash Verge."),
                 Failure = L.T("写入失败，请查看下方日志中的错误信息。", "Writing failed; see the errors in the log below."),
             };
@@ -53,8 +53,8 @@ namespace ClashGuard
                 Key = "disruptive", Title = L.T("破坏性验收", "Disruptive acceptance"), Script = RepoScript("disruptive.ps1"),
                 Elevated = true, MustNotInterrupt = true, ParseTests = true,
                 Running = L.T("正在运行破坏性验收：依次模拟出口失效、代理服务停止、Clash Verge 界面退出。期间会短暂断网，每项结束后自动恢复，约需 2-5 分钟…", "Running the disruptive acceptance: a dead exit, a stopped proxy service and a closed Clash Verge window, one after another. The network drops for short spells and comes back after each one; about 2-5 minutes…"),
-                Success = L.T("破坏性验收全部通过：出口失效或代理服务停止时，都不会暴露真实 IP。", "The disruptive acceptance passed: neither a dead exit nor a stopped proxy service exposes the real IP."),
-                Failure = L.T("有项目未通过。请查看日志中的 restored= 行；如果网络没有恢复，请按「遇到问题」页的步骤处理。", "Some checks failed. See the restored= lines in the log; if the network did not come back, follow the steps on the Help page."),
+                Success = L.T("破坏性验收全部通过：出口失效或代理服务停止时，均不会暴露真实 IP。", "The disruptive acceptance passed: neither a dead exit nor a stopped proxy service exposes the real IP."),
+                Failure = L.T("有项目未通过，请查看日志中的 restored= 行；如网络未恢复，请按「遇到问题」页的步骤处理。", "Some checks failed. See the restored= lines in the log; if the network did not come back, follow the steps on the Help page."),
             };
         }
 
@@ -64,9 +64,9 @@ namespace ClashGuard
             {
                 Key = "winget-clash-verge", Title = L.T("安装 Clash Verge Rev", "Install Clash Verge Rev"),
                 Command = "winget install --id ClashVergeRev.ClashVergeRev -e --accept-package-agreements --accept-source-agreements",
-                Running = L.T("正在通过 winget 下载并安装 Clash Verge Rev（需要能访问 GitHub，可能会弹出管理员确认）…", "Downloading and installing Clash Verge Rev with winget (needs access to GitHub; Windows may ask for administrator approval)…"),
+                Running = L.T("正在通过 winget 下载并安装 Clash Verge Rev（需要能访问 GitHub，可能弹出管理员确认）…", "Downloading and installing Clash Verge Rev with winget (needs access to GitHub; Windows may ask for administrator approval)…"),
                 Success = L.T("Clash Verge Rev 已安装。", "Clash Verge Rev is installed."),
-                Failure = L.T("安装未成功。可以点击「打开下载页」，手动下载 x64-setup.exe 安装。", "The install did not succeed. Click Open download page and install x64-setup.exe yourself."),
+                Failure = L.T("安装未成功，可点击「打开下载页」，手动下载 x64-setup.exe 进行安装。", "The install did not succeed. Click Open download page and install x64-setup.exe yourself."),
             };
         }
 
@@ -76,8 +76,8 @@ namespace ClashGuard
             {
                 Key = "off", Title = L.T("关闭断网保护", "Turn protection off"), Script = Paths.OffScript, Elevated = true, MustNotInterrupt = true,
                 Running = L.T("正在关闭断网保护，删除 ClashGuard 的过滤规则…", "Turning protection off: removing ClashGuard's filters…"),
-                Success = L.T("断网保护已关闭，过滤规则已删除，Clash Verge 可照常使用。\n请注意：此后代理一旦断开，程序会直接使用真实 IP 联网。如果是误操作，请点击下方的「重新开启保护」。", "Protection is off and its filters are gone; Clash Verge works as before.\nNote: from now on, programs use your real IP as soon as the proxy drops. If this was a mistake, click Turn protection back on below."),
-                Failure = L.T("关闭未完成，请查看日志中的 FAIL 行。如果仍然无法上网，请按「遇到问题」页的步骤处理。", "Turning off did not finish; see the FAIL lines in the log. If you still cannot get online, follow the steps on the Help page."),
+                Success = L.T("断网保护已关闭，过滤规则已删除，Clash Verge 可正常使用。\n请注意：此后代理一旦断开，程序会直接使用真实 IP 联网。如为误操作，请点击下方的「重新开启保护」。", "Protection is off and its filters are gone; Clash Verge works as before.\nNote: from now on, programs use your real IP as soon as the proxy drops. If this was a mistake, click Turn protection back on below."),
+                Failure = L.T("关闭未完成，请查看日志中的 FAIL 行。如仍无法上网，请按「遇到问题」页的步骤处理。", "Turning off did not finish; see the FAIL lines in the log. If you still cannot get online, follow the steps on the Help page."),
             };
         }
 
@@ -99,9 +99,9 @@ namespace ClashGuard
                     ? L.T("正在开启断网保护（检查 → 备份 → 浏览器 WebRTC 设置 → 写入过滤规则），约需 10 秒…", "Turning protection on (checks → backup → browser WebRTC settings → filters); about 10 seconds…")
                     : L.T("正在开启断网保护（备份 → 浏览器 WebRTC 设置 → 写入过滤规则 → 普通验收），约需 1-2 分钟…", "Turning protection on (backup → browser WebRTC settings → filters → acceptance); about 1-2 minutes…"),
                 Success = quick
-                    ? L.T("断网保护已开启。\n普通验收正在后台运行（约 1 分钟，不会断网），有未通过的项目会提醒你。", "Protection is on.\nThe acceptance tests now run in the background (about a minute, no outage); you are told if any fail.")
+                    ? L.T("断网保护已开启。\n普通验收正在后台运行（约 1 分钟，不断网），如有未通过的项目将发出提醒。", "Protection is on.\nThe acceptance tests now run in the background (about a minute, no outage); you are told if any fail.")
                     : L.T("断网保护已开启，普通验收全部通过。", "Protection is on, and the acceptance passed."),
-                Failure = L.T("未能全部完成，请查看下方标红的项目和日志中的 FAIL 行。\n如果只是验收未通过，断网保护本身可能已经开启。", "Not everything finished; see the items in red below and the FAIL lines in the log.\nIf only the acceptance failed, protection itself may already be on."),
+                Failure = L.T("未能全部完成，请查看下方标红的项目和日志中的 FAIL 行。\n如仅验收未通过，断网保护本身可能已开启。", "Not everything finished; see the items in red below and the FAIL lines in the log.\nIf only the acceptance failed, protection itself may already be on."),
             };
         }
 
@@ -120,9 +120,9 @@ namespace ClashGuard
                        " -UserAppData " + Quote(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)) +
                        " -UserSid " + Quote(FolderAcl.UserSid),
                 Elevated = true, MustNotInterrupt = true,
-                Running = L.T("正在关闭断网保护，再退出 Clash Verge（停止代理）…", "Turning protection off, then quitting Clash Verge (stopping the proxy)…"),
-                Success = L.T("断网保护和 Clash Verge 都已关闭，这台电脑现在直接上网（真实 IP）。", "Protection and Clash Verge are both off; this PC now goes online directly (your real IP)."),
-                Failure = L.T("没有全部完成，请查看日志中的 FAIL 行。\n如果只是 Clash Verge 没能退出：打开 Clash Verge，在托盘菜单中选择「退出」，之后就会直接上网。", "Not everything finished; see the FAIL lines in the log.\nIf only Clash Verge did not quit: open Clash Verge and choose Quit in its tray menu; after that you go online directly."),
+                Running = L.T("正在关闭断网保护并退出 Clash Verge（停止代理）…", "Turning protection off, then quitting Clash Verge (stopping the proxy)…"),
+                Success = L.T("断网保护和 Clash Verge 均已关闭，本机现在直接上网（真实 IP）。", "Protection and Clash Verge are both off; this PC now goes online directly (your real IP)."),
+                Failure = L.T("未全部完成，请查看日志中的 FAIL 行。\n如仅 Clash Verge 未能退出：请打开 Clash Verge，在其托盘菜单中选择「退出」，之后即可直接上网。", "Not everything finished; see the FAIL lines in the log.\nIf only Clash Verge did not quit: open Clash Verge and choose Quit in its tray menu; after that you go online directly."),
             };
         }
 
@@ -133,7 +133,7 @@ namespace ClashGuard
                 Key = "restore", Title = L.T("恢复到部署前", "Restore the pre-install state"), Script = Paths.RestoreScript, Elevated = true, MustNotInterrupt = true,
                 Running = L.T("正在恢复到部署前的状态…", "Restoring the state from before the install…"),
                 Success = L.T("已恢复到部署前的状态，ClashGuard 的过滤规则和自愈任务均已移除。", "The pre-install state is back; ClashGuard's filters and watchdog tasks are removed."),
-                Failure = L.T("恢复未完成，请查看日志中的 FAIL 行；如果无法上网，请按「遇到问题」页的步骤处理。", "The restore did not finish; see the FAIL lines in the log. If you cannot get online, follow the steps on the Help page."),
+                Failure = L.T("恢复未完成，请查看日志中的 FAIL 行；如无法上网，请按「遇到问题」页的步骤处理。", "The restore did not finish; see the FAIL lines in the log. If you cannot get online, follow the steps on the Help page."),
             };
         }
 
@@ -144,7 +144,7 @@ namespace ClashGuard
                 Key = "acceptance", Title = L.T("普通验收", "Acceptance"),
                 Script = RepoScript("acceptance.ps1"),
                 Args = "-Mode auto", Elevated = false, ParseTests = true,
-                Running = L.T("正在运行普通验收（不会断网），约需 30-60 秒…", "Running the acceptance (the network stays up); about 30-60 seconds…"),
+                Running = L.T("正在运行普通验收（不断网），约需 30-60 秒…", "Running the acceptance (the network stays up); about 30-60 seconds…"),
                 Success = L.T("普通验收全部通过。", "The acceptance passed."),
                 Failure = L.T("有项目未通过，请查看下方标红的项目。", "Some checks failed; see the items in red below."),
             };
@@ -186,9 +186,9 @@ namespace ClashGuard
             {
                 Key = "helpers", Title = L.T("更新自愈任务", "Update the watchdog"), Script = RepoScript("pause.ps1"),
                 Args = "-Helpers", Elevated = true, MustNotInterrupt = true,
-                Running = L.T("正在把自愈任务和应急脚本更新到这一版，并检查一次过滤规则…", "Bringing the watchdog and the emergency scripts up to this version, then checking the filters once…"),
-                Success = L.T("自愈任务已更新到这一版，断网保护照常生效。", "The watchdog is up to date, and protection is on as before."),
-                Failure = L.T("更新未完成，请查看日志中的 FAIL 行。断网保护不受影响，自愈任务继续用旧版本运行。", "The update did not finish; see the FAIL lines in the log. Protection is not affected, and the watchdog keeps running the old version."),
+                Running = L.T("正在将自愈任务和应急脚本更新为当前版本，并检查过滤规则…", "Bringing the watchdog and the emergency scripts up to this version, then checking the filters once…"),
+                Success = L.T("自愈任务已更新为当前版本，断网保护正常生效。", "The watchdog is up to date, and protection is on as before."),
+                Failure = L.T("更新未完成，请查看日志中的 FAIL 行。断网保护不受影响，自愈任务继续以旧版本运行。", "The update did not finish; see the FAIL lines in the log. Protection is not affected, and the watchdog keeps running the old version."),
             };
         }
 
@@ -202,11 +202,11 @@ namespace ClashGuard
             {
                 Key = "vergequit", Title = L.T("退出 Clash Verge 后直接联网", "Go online directly when Clash Verge is quit"), Script = RepoScript("pause.ps1"),
                 Args = "-VergeQuit " + (direct ? "Direct" : "Block"), Elevated = true, MustNotInterrupt = true,
-                Running = L.T("正在更改设置，并检查一次过滤规则…", "Changing the setting, then checking the filters once…"),
+                Running = L.T("正在更改设置并检查过滤规则…", "Changing the setting, then checking the filters once…"),
                 Success = direct
-                    ? L.T("已开启：退出 Clash Verge 后，1-2 分钟内自动放行直连；重新打开 Clash Verge，保护自动恢复。", "On: after you quit Clash Verge, traffic goes out directly within 1-2 minutes; open Clash Verge again and protection comes back by itself.")
+                    ? L.T("已开启：退出 Clash Verge 后，1-2 分钟内自动放行直连；重新打开 Clash Verge 后保护自动恢复。", "On: after you quit Clash Verge, traffic goes out directly within 1-2 minutes; open Clash Verge again and protection comes back by itself.")
                     : L.T("已关闭：Clash Verge 退出后网络保持断开，真实 IP 不会泄漏。", "Off: the network stays cut while Clash Verge is quit, so your real IP cannot leak."),
-                Failure = L.T("设置没有更改，请查看日志中的 FAIL 行。断网保护不受影响。", "The setting did not change; see the FAIL lines in the log. Protection is not affected."),
+                Failure = L.T("设置未更改，请查看日志中的 FAIL 行。断网保护不受影响。", "The setting did not change; see the FAIL lines in the log. Protection is not affected."),
             };
         }
 
@@ -219,7 +219,7 @@ namespace ClashGuard
                 Args = "-Resume", Elevated = true, MustNotInterrupt = true,
                 Running = L.T("正在恢复断网保护，重新写入过滤规则…", "Resuming protection: putting the filters back…"),
                 Success = L.T("断网保护已恢复：代理断开时会自动断网。", "Protection is back on: the network is cut whenever the proxy drops."),
-                Failure = L.T("恢复未完成，请查看日志中的 FAIL 行。自愈任务每分钟会再试一次；如果几分钟后仍未恢复，请关闭再重新开启「断网保护」。",
+                Failure = L.T("恢复未完成，请查看日志中的 FAIL 行。自愈任务每分钟重试一次；如几分钟后仍未恢复，请关闭后重新开启「断网保护」。",
                               "Protection did not come back; see the FAIL lines in the log. The watchdog tries again every minute. If it is still off after a few minutes, turn protection off and on again."),
             };
         }
@@ -231,9 +231,9 @@ namespace ClashGuard
             {
                 Key = "harden", Title = L.T("收紧程序文件夹权限", "Tighten the program folder's permissions"), Script = RepoScript("harden_appdir.ps1"),
                 Args = "-Dir " + Quote(dir) + " -UserSid " + Quote(FolderAcl.UserSid), Elevated = true,
-                Running = L.T("正在收紧程序文件夹的权限：管理员和系统完全控制，你的账户可以修改，其他账户只能读取和运行…", "Tightening the program folder's permissions: full control for administrators and SYSTEM, change for your account, read and run for everyone else…"),
-                Success = L.T("程序文件夹的权限已收紧：其他账户只能读取和运行其中的文件，不能再修改。", "The program folder's permissions are tightened: other accounts can only read and run its files, not change them."),
-                Failure = L.T("没有完成，请查看日志中的 FAIL 或 REFUSED 行。", "It did not finish; see the FAIL or REFUSED lines in the log."),
+                Running = L.T("正在收紧程序文件夹的权限：管理员和系统完全控制，当前账户可以修改，其他账户只能读取和运行…", "Tightening the program folder's permissions: full control for administrators and SYSTEM, change for your account, read and run for everyone else…"),
+                Success = L.T("程序文件夹的权限已收紧：其他账户只能读取和运行其中的文件，无法修改。", "The program folder's permissions are tightened: other accounts can only read and run its files, not change them."),
+                Failure = L.T("未完成，请查看日志中的 FAIL 或 REFUSED 行。", "It did not finish; see the FAIL or REFUSED lines in the log."),
             };
         }
 
@@ -352,7 +352,7 @@ namespace ClashGuard
             _header = new Panel { Dock = DockStyle.Top, BackColor = Theme.Rail, Height = Ui.Px(76) };
             _mark = new MarkBox { Location = new Point(Ui.Px(20), Ui.Px(18)), Size = Ui.Size(28, 28) };
             _title = new Label { Text = action.Title, AutoSize = true, Font = Theme.H2, Location = new Point(Ui.Px(62), Ui.Px(16)) };
-            _status = new Label { Text = action.Running, AutoSize = true, ForeColor = Theme.Muted, UseMnemonic = false };
+            _status = new WrapLabel { Text = action.Running, AutoSize = true, ForeColor = Theme.Muted, UseMnemonic = false };
             _header.Controls.Add(_mark);
             _header.Controls.Add(_title);
             _header.Controls.Add(_status);
@@ -386,7 +386,7 @@ namespace ClashGuard
             _log = new TextBox
             {
                 Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true,
-                Font = new Font("Consolas", 9f), BackColor = Theme.Surface, ForeColor = Theme.Text2, BorderStyle = BorderStyle.None,
+                Font = Ui.NewFont("Consolas", 9f), BackColor = Theme.Surface, ForeColor = Theme.Text2, BorderStyle = BorderStyle.None,
                 TabStop = false, // focus would select the whole log
             };
             Theme.DarkScroll(_log);
@@ -459,7 +459,7 @@ namespace ClashGuard
             if (state == "blocked") // the administrator prompt was declined, or never showed
             {
                 f._action.Elevated = true;
-                f.Done(null, L.T("已取消：没有在管理员确认窗口中选择「是」。", "Cancelled: Yes was not chosen in the administrator prompt.") + "\n" + ElevationBlockedHelp, false);
+                f.Done(null, L.T("已取消：未在管理员确认窗口中选择「是」。", "Cancelled: Yes was not chosen in the administrator prompt.") + "\n" + ElevationBlockedHelp, false);
                 return f;
             }
             string log = "> acceptance.ps1 -Mode auto\r\nTEST 1 PASS mode=rule tun=on autostart=on ipv6=off\r\nTEST 2 PASS mode=chain group=海外出口 inUse=住宅SOCKS5\r\n" +
@@ -484,7 +484,7 @@ namespace ClashGuard
             if (_running && _action.MustNotInterrupt)
             {
                 e.Cancel = true;
-                Dialog.Show(this, L.T("脚本正在修改断网保护的规则，中途停止可能导致断网。请等待它运行结束。", "The script is changing the protection filters, and stopping it halfway could cut the network. Wait for it to finish."), "ClashGuard",
+                Dialog.Show(this, L.T("脚本正在修改断网保护的规则，中途停止可能导致断网，请等待运行结束。", "The script is changing the protection filters, and stopping it halfway could cut the network. Wait for it to finish."), "ClashGuard",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -507,7 +507,7 @@ namespace ClashGuard
         {
             get
             {
-                return L.T("如果根本没有弹出管理员确认窗口，通常是安全软件（如卡巴斯基）拦截了 ClashGuard 申请管理员权限，并且记住了这个选择。请在安全软件中把 ClashGuard 所在的文件夹加入信任（排除）后再试；也可以退出 ClashGuard，右键 ClashGuard.exe 选择「以管理员身份运行」后再操作。",
+                return L.T("如未弹出管理员确认窗口，通常是安全软件（如卡巴斯基）拦截了 ClashGuard 申请管理员权限并记住了该选择。请在安全软件中将 ClashGuard 所在文件夹加入信任（排除）后重试；也可退出 ClashGuard，右键 ClashGuard.exe 选择「以管理员身份运行」后再操作。",
                            "If no administrator prompt showed at all, security software (Kaspersky, say) usually stopped ClashGuard from asking for administrator rights, and remembers that choice. Add ClashGuard's folder to its trusted list (exclusions) and try again; or quit ClashGuard, right-click ClashGuard.exe, choose Run as administrator and try again.");
             }
         }
@@ -584,7 +584,7 @@ namespace ClashGuard
                 // Also what comes back, with no prompt shown, when security software stops the request
                 // (issue #3: after Kaspersky blocked it once, every later try ended here at once).
                 App.Log("run " + _action.Key + " not started: elevation cancelled (1223) after " + started.ElapsedMilliseconds + " ms");
-                Done(null, L.T("已取消：没有在管理员确认窗口中选择「是」。", "Cancelled: Yes was not chosen in the administrator prompt.") +
+                Done(null, L.T("已取消：未在管理员确认窗口中选择「是」。", "Cancelled: Yes was not chosen in the administrator prompt.") +
                            (_action.Elevated ? "\n" + ElevationBlockedHelp : ""), false);
                 return;
             }

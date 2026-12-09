@@ -31,6 +31,7 @@ namespace ClashGuard
         public int OtherOutboundAllow = -1; // enabled outbound Allow outside ClashGuard
         public ClashGuardWfp.State Wfp;    // the WFP kill switch (scripts\wfp.cs), read without admin
         public bool TunUp;
+        public string TunName = "Meta"; // the adapter's name (Meta unless renamed in Clash Verge)
         public bool ServiceInstalled;
         public bool ServiceRunning;
         public bool ClientRunning;
@@ -85,7 +86,7 @@ namespace ClashGuard
             get
             {
                 if (KillSwitchOn) return null;
-                if (Wfp == null || !Wfp.Known) return L.T("WFP：", "WFP: ") + (Wfp == null ? L.T("没有读", "not read") : Wfp.Error);
+                if (Wfp == null || !Wfp.Known) return L.T("WFP：", "WFP: ") + (Wfp == null ? L.T("未读取", "not read") : Wfp.Error);
                 if (FirewallError != null) return L.T("防火墙：", "Firewall: ") + FirewallError;
                 return null;
             }
@@ -112,6 +113,7 @@ namespace ClashGuard
         public string Where = "";   // human readable location
         public string Country = ""; // ISO code when known
         public string Error = "";
+        public int Ms;              // how long the request took (overseas: through the jump and the residential)
     }
 
     sealed class ExitState
@@ -127,14 +129,21 @@ namespace ClashGuard
         public RouteInfo Route; // the nodes in use, read with the exits; null when unknown
         public DnsState Dns;    // the DNS leak test (DnsLeak); null until the first one, then every 30 minutes
         public bool Guarded;    // protection was on when these checks ran (a DNS test from the other state does not count)
+        public string Timing = ""; // when each part was in, ms from the start ("domestic=310 overseas=420 …"), for --selftest and diagnostics
     }
 
     /// <summary>The nodes overseas traffic goes through now, by name.</summary>
     sealed class RouteInfo
     {
         public string Jump;         // the jump node in use; null with 只用住宅
+        public bool JumpAuto;       // picked by 跳板自动切换 (the jump group uses its fallback group)
         public string JumpType;     // its protocol (hysteria2, vless, ...); null when unknown
         public string Residential;  // the residential node in use; null with 直连 (只走跳板)
+        public string ExitGroup;    // the overseas exit group (the MATCH target)
+        public string ClaudeGroup;  // Claude 闸门's group, or null (see ProfileEditor.ClaudeGroup)
+        public string ClaudeNow;    // what that group uses in the core now (the exit group, or REJECT); null when unknown
+        public bool GateMissing;    // the Claude rules go to the exit group itself: no group for the gate yet
+        public bool Saver;          // 省流 is on
     }
 
     /// <summary>What ip-api.com says about the IP a request came from (the overseas exit).</summary>
@@ -144,6 +153,8 @@ namespace ClashGuard
         public bool Ok;
         public string Ip = "", Country = "", Isp = "", As = "", Error = "";
         public bool Hosting, Proxy, Mobile;
+        public string TimeZone = "";  // the IP's place, as an IANA zone (America/Los_Angeles)
+        public int? Offset;           // its UTC offset now, in seconds (summer time included)
 
         /// <summary>A data center, or listed as a proxy/VPN: sites may treat it as one.</summary>
         public bool Suspect { get { return Ok && (Hosting || Proxy); } }
@@ -251,6 +262,8 @@ namespace ClashGuard
         public bool VergeQuit;
         /// <summary>Protected, but the helper scripts in the guard dir are older than this version: the overview offers 更新自愈任务.</summary>
         public bool UpdateHelpers;
+        /// <summary>Protected, but Claude waits on a new exit IP (Claude 闸门): the overview offers 确认使用此 IP.</summary>
+        public bool ClaudeGated;
     }
 
     static class Probe
@@ -281,8 +294,20 @@ namespace ClashGuard
                 r.Residential = now;
                 if (ed.Chain && jg != null) r.Jump = Verge.GroupNow(jg, out all);
             }
+            // 跳板自动切换: the jump group uses its fallback group, which uses one of the jumps.
+            if (r.Jump != null && r.Jump == ed.AutoJumpGroup)
+            {
+                string inner = Verge.GroupNow(r.Jump, out all);
+                r.JumpAuto = true;
+                if (!string.IsNullOrEmpty(inner)) r.Jump = inner;
+            }
             JumpEntry used = r.Jump == null ? null : ed.Jumps.FirstOrDefault(j => j.Name == r.Jump && j.IsProxy);
             if (used != null) r.JumpType = used.Type;
+            r.ExitGroup = ed.ExitGroup;
+            r.ClaudeGroup = ed.ClaudeGroup;
+            r.GateMissing = ed.ClaudeGateMissing;
+            r.Saver = ed.SaverOn;
+            if (r.ClaudeGroup != null) r.ClaudeNow = Verge.GroupNow(r.ClaudeGroup, out all);
             return r;
         }
 
@@ -322,9 +347,9 @@ namespace ClashGuard
 
             try
             {
-                NetworkInterface tun = NetworkInterface.GetAllNetworkInterfaces()
-                    .FirstOrDefault(n => string.Equals(n.Name, "Meta", StringComparison.OrdinalIgnoreCase));
+                NetworkInterface tun = Verge.FindTun();
                 s.TunUp = tun != null && tun.OperationalStatus == OperationalStatus.Up;
+                if (tun != null) s.TunName = tun.Name;
             }
             catch { s.TunUp = false; }
 
@@ -603,7 +628,7 @@ namespace ClashGuard
         const string ClaudeFallbackUrl = "https://www.anthropic.com/cdn-cgi/trace";
         // Residential or data center. Free, HTTP only; the request leaves through the overseas
         // exit, so ip-api.com learns nothing but that exit's IP, which every site sees anyway.
-        const string IpTypeUrl = "http://ip-api.com/json/?fields=status,message,countryCode,isp,as,mobile,proxy,hosting,query";
+        const string IpTypeUrl = "http://ip-api.com/json/?fields=status,message,countryCode,timezone,offset,isp,as,mobile,proxy,hosting,query";
         // IPPure's documented public API: the score, residential and native of the calling IP.
         // Like ip-api it learns only the overseas exit, which every site sees anyway.
         const string IpPureUrl = "https://my.ippure.com/v1/info";
@@ -617,21 +642,49 @@ namespace ClashGuard
         /// <param name="knownTrust">the last ip.net.coffee lookup; reused the same way</param>
         /// <param name="knownDns">the last DNS leak test; run again with the slow checks when due (DnsLeak.Due), and at once when protection went on or off</param>
         /// <param name="force">立即检查: a DNS leak or failure is tested again at once</param>
-        public static ExitState Exits(bool slow = true, IpType known = null, IpPure knownPure = null, IpTrust knownTrust = null, DnsState knownDns = null, bool force = false)
+        /// <param name="early">
+        /// given the two exits as soon as they are known and clean (no leak), with the lookups
+        /// still good for that IP, before the slower checks (STUN, Claude, DNS, the IP lookups)
+        /// end: the overview shows the verdict in a second or two instead of after all of them
+        /// </param>
+        public static ExitState Exits(bool slow = true, IpType known = null, IpPure knownPure = null, IpTrust knownTrust = null, DnsState knownDns = null, bool force = false,
+                                      Action<ExitState> early = null)
         {
             var st = new ExitState { Time = DateTime.Now, Guarded = DnsLeak.GuardOnNow() };
-            Task<UdpState> stun = slow ? Task.Run(() => Stun.Check()) : null;
-            Task<ExitInfo> claude = slow ? Task.Run(() =>
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var done = new System.Collections.Concurrent.ConcurrentDictionary<string, long>();
+            Func<string, Func<object>, Func<object>> timed = (name, f) => () => { object r = f(); done[name] = clock.ElapsedMilliseconds; return r; };
+            Task<UdpState> stun = slow ? Task.Run(() => (UdpState)timed("stun", () => Stun.Check())()) : null;
+            Task<ExitInfo> claude = slow ? Task.Run(() => (ExitInfo)timed("claude", () =>
             {
                 ExitInfo c = CheckOverseas(ClaudeUrl);
                 return c.Ok ? c : CheckOverseas(ClaudeFallbackUrl);
-            }) : null;
-            st.Domestic = CheckDomestic();
+            })()) : null;
+            // the two ways out at the same time (they do not depend on each other)
+            Task<ExitInfo> domestic = Task.Run(() => (ExitInfo)timed("domestic", () => CheckDomestic())());
             st.Overseas = CheckOverseas(OverseasUrl);
             if (!st.Overseas.Ok)
             {
                 ExitInfo fb = CheckOverseas(OverseasFallbackUrl);
                 if (fb.Ok) st.Overseas = fb;
+            }
+            done["overseas"] = clock.ElapsedMilliseconds;
+            try { st.Domestic = domestic.Result; }
+            catch (Exception e) { st.Domestic = new ExitInfo { Ok = false, Error = e.GetBaseException().Message }; }
+            if (early != null && st.Overseas.Ok && !IsLeak(st))
+            {
+                string ip0 = st.Overseas.Ip;
+                var e0 = new ExitState
+                {
+                    Time = st.Time, Guarded = st.Guarded, Domestic = st.Domestic, Overseas = st.Overseas,
+                    Type = known != null && known.Ip == ip0 ? known : null,
+                    Pure = knownPure != null && knownPure.ForIp == ip0 ? knownPure : null,
+                    Trust = knownTrust != null && knownTrust.ForIp == ip0 ? knownTrust : null,
+                    Dns = knownDns != null && knownDns.ForIp == ip0 ? knownDns : null,
+                };
+                done["early"] = clock.ElapsedMilliseconds;
+                try { early(e0); }
+                catch (Exception e) { App.Log("early exits: " + e.Message); }
             }
             st.Type = known;
             st.Pure = knownPure;
@@ -642,15 +695,15 @@ namespace ClashGuard
                 string ip = st.Overseas.Ip;
                 bool guarded = st.Guarded;
                 bool flipped = knownDns != null && knownDns.Guarded != guarded;
-                Task<DnsState> dns = (slow || flipped) && DnsLeak.Due(knownDns, ip, guarded, force) ? Task.Run(() => DnsLeak.Check(ip, guarded)) : null;
+                Task<DnsState> dns = (slow || flipped) && DnsLeak.Due(knownDns, ip, guarded, force) ? Task.Run(() => (DnsState)timed("dns", () => DnsLeak.Check(ip, guarded))()) : null;
                 bool pureDue = knownPure == null || Due(knownPure.ForIp, knownPure.Time, knownPure.Ok, ip);
-                Task<IpPure> pure = pureDue ? Task.Run(() => CheckIpPure(ip)) : null;
+                Task<IpPure> pure = pureDue ? Task.Run(() => (IpPure)timed("ippure", () => CheckIpPure(ip))()) : null;
                 bool trustDue = knownTrust == null || Due(knownTrust.ForIp, knownTrust.Time, knownTrust.Ok, ip);
-                Task<IpTrust> trust = trustDue ? Task.Run(() => CheckIpTrust(ip)) : null;
+                Task<IpTrust> trust = trustDue ? Task.Run(() => (IpTrust)timed("netcoffee", () => CheckIpTrust(ip))()) : null;
                 if (TypeDue(known, ip))
                 {
                     // A failed lookup keeps the last good answer for the same IP.
-                    IpType t = CheckIpType();
+                    IpType t = (IpType)timed("ipapi", () => CheckIpType())();
                     st.Type = t.Ok || known == null || known.Ip != ip ? t : known;
                 }
                 if (pure != null)
@@ -670,6 +723,21 @@ namespace ClashGuard
                         st.Trust = t.Ok || knownTrust == null || knownTrust.ForIp != ip || !knownTrust.Ok ? t : knownTrust;
                     }
                     catch (Exception e) { App.Log("ip.net.coffee: " + e.GetBaseException().Message); }
+                }
+                if (early != null && dns != null && !dns.IsCompleted)
+                {
+                    // The DNS leak test takes 5-7 s more: the lookups (and STUN and Claude, when in) first.
+                    var e1 = new ExitState
+                    {
+                        Time = st.Time, Guarded = st.Guarded, Domestic = st.Domestic, Overseas = st.Overseas,
+                        Type = st.Type, Pure = st.Pure, Trust = st.Trust,
+                        Dns = knownDns != null && knownDns.ForIp == ip ? knownDns : null,
+                        Udp = stun != null && stun.Status == TaskStatus.RanToCompletion ? stun.Result : null,
+                        Claude = claude != null && claude.Status == TaskStatus.RanToCompletion ? claude.Result : null,
+                    };
+                    done["early2"] = clock.ElapsedMilliseconds;
+                    try { early(e1); }
+                    catch (Exception e) { App.Log("early exits: " + e.Message); }
                 }
                 if (dns != null)
                 {
@@ -694,6 +762,7 @@ namespace ClashGuard
                 try { st.Claude = claude.Result; }
                 catch (Exception e) { App.Log("claude trace: " + e.GetBaseException().Message); }
             }
+            st.Timing = string.Join(" ", done.OrderBy(kv => kv.Value).Select(kv => kv.Key + "=" + kv.Value)) + " total=" + clock.ElapsedMilliseconds;
             return st;
         }
 
@@ -790,6 +859,9 @@ namespace ClashGuard
                 t.Hosting = JsonField(body, "hosting") == "true";
                 t.Proxy = JsonField(body, "proxy") == "true";
                 t.Mobile = JsonField(body, "mobile") == "true";
+                t.TimeZone = JsonField(body, "timezone");
+                int off;
+                if (int.TryParse(JsonField(body, "offset"), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out off)) t.Offset = off;
             }
             catch (Exception ex) { t.Error = Short(ex); }
             return t;
@@ -827,7 +899,9 @@ namespace ClashGuard
             var e = new ExitInfo();
             try
             {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 string body = HttpGet(url, 8000);
+                e.Ms = (int)sw.ElapsedMilliseconds;
                 Match ip = Regex.Match(body, @"(?m)^ip=(\S+)");
                 Match loc = Regex.Match(body, @"(?m)^loc=([A-Z]{2})");
                 if (!ip.Success) { e.Error = L.T("返回内容无法识别", "Unrecognized response"); return e; }
@@ -980,7 +1054,9 @@ namespace ClashGuard
         }
 
         /// <param name="overseasFailStreak">consecutive overseas failures; one miss is not enough to alarm</param>
-        public static Verdict Evaluate(LocalState l, ExitState x, int overseasFailStreak)
+        /// <param name="gatePending">the exit IP Claude 闸门 waits on, or null</param>
+        /// <param name="gateMissing">the gate is on but the profile has no group for it yet</param>
+        public static Verdict Evaluate(LocalState l, ExitState x, int overseasFailStreak, string gatePending = null, bool gateMissing = false)
         {
             var v = new Verdict();
             if (l == null)
@@ -994,7 +1070,7 @@ namespace ClashGuard
             {
                 v.State = Overall.NotDeployed; v.Severity = Severity.Neutral;
                 v.Headline = L.T("尚未开启断网保护", "Protection is not set up yet");
-                v.Advice = L.T("点击「开始部署」，按向导的步骤完成配置，约需 10 分钟。\n恢复到部署前之后如需重新开启，同样点击「开始部署」。", "Click Start setup and follow the wizard; it takes about 10 minutes.\nAfter restoring the pre-install state, click Start setup again to turn it back on.");
+                v.Advice = L.T("点击「开始部署」，按向导步骤完成配置，约需 10 分钟。\n恢复到部署前后如需重新开启，同样点击「开始部署」。", "Click Start setup and follow the wizard; it takes about 10 minutes.\nAfter restoring the pre-install state, click Start setup again to turn it back on.");
                 if (leak) v.Advice = L.T("海外网站目前看到的是国内 IP。\n", "Overseas sites see the domestic IP right now.\n") + v.Advice;
                 return v;
             }
@@ -1002,7 +1078,7 @@ namespace ClashGuard
             {
                 v.State = Overall.Off; v.Severity = Severity.Warn;
                 v.Headline = L.T("断网保护已关闭", "Protection is off");
-                v.Advice = L.T("此时代理一旦断开，程序会直接使用真实 IP 联网。\n用完后请重新打开「断网保护」开关。", "Programs now use your real IP as soon as the proxy drops.\nSwitch Protection back on when you are done.");
+                v.Advice = L.T("此时代理一旦断开，程序会直接使用真实 IP 联网。\n使用完毕后请重新打开「断网保护」开关。", "Programs now use your real IP as soon as the proxy drops.\nSwitch Protection back on when you are done.");
                 if (leak) v.Advice = L.T("海外网站目前看到的是国内 IP（真实 IP）。\n", "Overseas sites see the domestic IP (your real IP) right now.\n") + v.Advice;
                 return v;
             }
@@ -1012,8 +1088,8 @@ namespace ClashGuard
                 v.Headline = PauseHeadline(l.PauseUntil.Value);
                 v.Advice = L.T("暂停期间，代理一旦断开，程序会直接使用真实 IP 联网。\n", "While paused, programs use your real IP as soon as the proxy drops.\n") +
                            ((DateTime.Now - l.PauseUntil.Value).TotalMinutes > 3
-                               ? L.T("自愈任务没有按时恢复保护：请点击「立即恢复」。", "The watchdog did not bring protection back on time: click Resume now.")
-                               : L.T("到时间后自愈任务会自动恢复保护（最多晚 1 分钟），也可以随时点击「立即恢复」。",
+                               ? L.T("自愈任务未按时恢复保护，请点击「立即恢复」。", "The watchdog did not bring protection back on time: click Resume now.")
+                               : L.T("到时间后自愈任务将自动恢复保护（最多延迟 1 分钟），也可随时点击「立即恢复」。",
                                      "The watchdog turns it back on by then (at most a minute late). You can also click Resume now at any time."));
                 if (leak) v.Advice = L.T("海外网站目前看到的是国内 IP（真实 IP）。\n", "Overseas sites currently see your domestic (real) IP.\n") + v.Advice;
                 return v;
@@ -1022,8 +1098,8 @@ namespace ClashGuard
             {
                 v.State = Overall.Off; v.Severity = Severity.Warn; v.VergeQuit = true;
                 v.Headline = L.T("Clash Verge 已退出，当前直连", "Clash Verge is quit: direct access");
-                v.Advice = L.T("退出 Clash Verge 后，断网保护暂时放行，所有程序都用真实 IP 联网。\n", "With Clash Verge quit, protection lets traffic through for now: every program uses your real IP.\n") +
-                           L.T("重新打开 Clash Verge，1 分钟内自动恢复保护。需要住宅 IP 的程序（例如 Claude）请等 Clash Verge 连上后再用。",
+                v.Advice = L.T("Clash Verge 退出期间，断网保护暂时放行，所有程序均使用真实 IP 联网。\n", "With Clash Verge quit, protection lets traffic through for now: every program uses your real IP.\n") +
+                           L.T("重新打开 Clash Verge 后，1 分钟内自动恢复保护。需要住宅 IP 的程序（例如 Claude）请在 Clash Verge 连接后再使用。",
                                "Open Clash Verge again and protection is back within a minute. Wait until it connects before using anything that needs the residential IP, such as Claude.");
                 return v;
             }
@@ -1032,7 +1108,7 @@ namespace ClashGuard
             {
                 v.State = Overall.Abnormal; v.Severity = Severity.Bad;
                 v.Headline = L.T("保护异常：断网保护的过滤规则缺失", "Protection fault: the protection filters are missing");
-                v.Advice = L.T("自愈任务每分钟检查并补全一次。如果 2 分钟后仍是这样，请关闭再重新开启「断网保护」。", "The watchdog checks and repairs them every minute. If it is still like this after 2 minutes, turn Protection off and on again.");
+                v.Advice = L.T("自愈任务每分钟检查并补全一次。如 2 分钟后仍未恢复，请关闭后重新开启「断网保护」。", "The watchdog checks and repairs them every minute. If it is still like this after 2 minutes, turn Protection off and on again.");
                 return v;
             }
             if (leak)
@@ -1046,8 +1122,8 @@ namespace ClashGuard
             {
                 v.State = Overall.Leak; v.Severity = Severity.Bad;
                 v.Headline = L.T("检测到泄漏：Claude 看到的是国内 IP", "Leak: Claude sees the domestic IP");
-                v.Advice = L.T("Claude 的流量没有经过住宅出口（其他海外网站正常）。请暂时不要登录 Claude。\n", "Claude's traffic does not go through the residential exit (other overseas sites are fine). Hold off on signing in to Claude.\n") +
-                           L.T("打开「管理节点」，点击「保存并生效」重新写入规则；如果仍然如此，请导出诊断包并提交到 GitHub Issues。", "Open Nodes and click Save and apply to write the rules again. If it stays like this, export diagnostics and send them to GitHub Issues.");
+                v.Advice = L.T("Claude 的流量未经过住宅出口（其他海外网站正常），请暂时不要登录 Claude。\n", "Claude's traffic does not go through the residential exit (other overseas sites are fine). Hold off on signing in to Claude.\n") +
+                           L.T("打开「管理节点」，点击「保存并生效」重新写入规则；如仍未解决，请导出诊断包并提交到 GitHub Issues。", "Open Nodes and click Save and apply to write the rules again. If it stays like this, export diagnostics and send them to GitHub Issues.");
                 return v;
             }
             StunReply udpLeak = UdpLeak(x);
@@ -1056,9 +1132,9 @@ namespace ClashGuard
                 bool real = (x.Domestic != null && x.Domestic.Ok && x.Domestic.Ip == udpLeak.Mapped) ||
                             x.Udp.Domestic.Any(d => d.Mapped == udpLeak.Mapped);
                 v.State = Overall.Leak; v.Severity = Severity.Bad;
-                v.Headline = L.T("检测到泄漏：海外网站走 UDP 看到的是", "Leak: over UDP, overseas sites see ") + (real ? L.T("真实 IP", "the real IP") : L.T("非住宅 IP", "a non-residential IP"));
-                v.Advice = L.T("QUIC（HTTP/3）、WebRTC 等 UDP 流量绕过了住宅出口。请暂时不要登录重要账号。\n", "UDP traffic such as QUIC (HTTP/3) and WebRTC goes around the residential exit. Hold off on signing in to important accounts.\n") +
-                           L.T("打开「管理节点」：配置缺少 UDP 防泄漏规则时会自动补上，点击「保存并生效」即可。如果补上后仍然如此，请导出诊断包并提交到 GitHub Issues。", "Open Nodes: missing UDP leak rules are added there; click Save and apply. If it stays like this afterwards, export diagnostics and send them to GitHub Issues.");
+                v.Headline = L.T("检测到泄漏：海外网站经 UDP 看到的是", "Leak: over UDP, overseas sites see ") + (real ? L.T("真实 IP", "the real IP") : L.T("非住宅 IP", "a non-residential IP"));
+                v.Advice = L.T("QUIC（HTTP/3）、WebRTC 等 UDP 流量绕过了住宅出口，请暂时不要登录重要账号。\n", "UDP traffic such as QUIC (HTTP/3) and WebRTC goes around the residential exit. Hold off on signing in to important accounts.\n") +
+                           L.T("打开「管理节点」：配置缺少 UDP 防泄漏规则时会自动补全，点击「保存并生效」即可。如补全后仍未解决，请导出诊断包并提交到 GitHub Issues。", "Open Nodes: missing UDP leak rules are added there; click Save and apply. If it stays like this afterwards, export diagnostics and send them to GitHub Issues.");
                 return v;
             }
             DnsState dns = CurrentDns(x);
@@ -1066,8 +1142,8 @@ namespace ClashGuard
             {
                 v.State = Overall.Leak; v.Severity = Severity.Bad;
                 v.Headline = L.T("检测到泄漏：DNS 查询经过了国内服务器", "Leak: DNS queries go through domestic servers");
-                v.Advice = L.T("IP 没有泄漏，但国内的 DNS 服务器能看到你访问了哪些网站，网站也能判断出 DNS 在国内。\n", "The IP does not leak, but domestic DNS servers see which sites you visit, and sites can tell your DNS is domestic.\n") +
-                           L.T("请在 Clash Verge 中确认「DNS 覆写」已关闭，再打开「管理节点」点击「保存并生效」；如果仍然如此，请导出诊断包并提交到 GitHub Issues。", "Make sure DNS override is off in Clash Verge, then open Nodes and click Save and apply. If it stays like this, export diagnostics and send them to GitHub Issues.");
+                v.Advice = L.T("IP 未泄漏，但国内 DNS 服务器可以看到访问了哪些网站，网站也能判断出 DNS 位于国内。\n", "The IP does not leak, but domestic DNS servers see which sites you visit, and sites can tell your DNS is domestic.\n") +
+                           L.T("请在 Clash Verge 中确认「DNS 覆写」已关闭，再打开「管理节点」点击「保存并生效」；如仍未解决，请导出诊断包并提交到 GitHub Issues。", "Make sure DNS override is off in Clash Verge, then open Nodes and click Save and apply. If it stays like this, export diagnostics and send them to GitHub Issues.");
                 return v;
             }
             if (!l.ClientRunning && !l.TunUp)
@@ -1076,19 +1152,19 @@ namespace ClashGuard
                 // filters let nothing out without its TUN. Say so, rather than send people to its
                 // settings. Unless strict, the watchdog takes them off once it has seen it quit.
                 v.State = Overall.TunDown; v.Severity = Severity.Warn; v.VergeClosed = true;
-                v.Headline = L.T("Clash Verge 没有运行，网络已断开", "Clash Verge is not running: offline");
+                v.Headline = L.T("Clash Verge 未运行，网络已断开", "Clash Verge is not running: offline");
                 if (l.StrictVerge)
-                    v.Advice = L.T("断网保护只放行经过 Clash Verge 的流量，设置中也关闭了「退出 Clash Verge 后直接联网」，所以 Clash Verge 退出后网络保持断开，真实 IP 不会泄漏。\n", "Protection only lets traffic out through Clash Verge, and \"Go online directly when Clash Verge is quit\" is off in Settings, so the network stays cut while Clash Verge is closed and your real IP cannot leak.\n") +
-                               L.T("点击「打开 Clash Verge」，连上后网络会自动恢复。想不走代理直接上网，请先关闭断网保护，或在设置中打开这一项。", "Click Open Clash Verge; the network comes back once it connects. To go online without the proxy, turn protection off, or turn that setting on.");
+                    v.Advice = L.T("断网保护只放行经过 Clash Verge 的流量，且设置中已关闭「退出 Clash Verge 后直接联网」，因此 Clash Verge 退出后网络保持断开，真实 IP 不会泄漏。\n", "Protection only lets traffic out through Clash Verge, and \"Go online directly when Clash Verge is quit\" is off in Settings, so the network stays cut while Clash Verge is closed and your real IP cannot leak.\n") +
+                               L.T("点击「打开 Clash Verge」，连接后网络自动恢复。如需不经代理直接上网，请先关闭断网保护，或在设置中开启该选项。", "Click Open Clash Verge; the network comes back once it connects. To go online without the proxy, turn protection off, or turn that setting on.");
                 else if (l.HelpersOutdated)
                 {
                     v.UpdateHelpers = true;
-                    v.Advice = L.T("系统里的自愈任务还是旧版本，Clash Verge 退出后会一直断网。点击「更新自愈任务」（会弹出管理员确认）后，退出 Clash Verge 约 1 分钟就会自动放行直连。\n", "The watchdog on this PC is an older version, which keeps the network cut while Clash Verge is closed. Click Update the watchdog (Windows asks for administrator approval); after that, quitting Clash Verge lets traffic through directly in about a minute.\n") +
-                               L.T("要走代理，点击「打开 Clash Verge」，连上后网络会自动恢复。", "To use the proxy, click Open Clash Verge; the network comes back once it connects.");
+                    v.Advice = L.T("系统中的自愈任务为旧版本，Clash Verge 退出后会持续断网。点击「更新自愈任务」（将弹出管理员确认）后，退出 Clash Verge 约 1 分钟即自动放行直连。\n", "The watchdog on this PC is an older version, which keeps the network cut while Clash Verge is closed. Click Update the watchdog (Windows asks for administrator approval); after that, quitting Clash Verge lets traffic through directly in about a minute.\n") +
+                               L.T("如需使用代理，请点击「打开 Clash Verge」，连接后网络自动恢复。", "To use the proxy, click Open Clash Verge; the network comes back once it connects.");
                 }
                 else
-                    v.Advice = L.T("如果是你退出了 Clash Verge，断网保护会在 1-2 分钟后自动放行，直接用真实 IP 上网（刚登录 Windows 时多等 2 分钟，留给 Clash Verge 启动）。\n", "If you quit Clash Verge, protection lets traffic through directly (your real IP) in 1-2 minutes; right after you sign in to Windows it waits 2 more minutes for Clash Verge to start.\n") +
-                               L.T("要走代理，点击「打开 Clash Verge」，连上后网络会自动恢复。", "To use the proxy, click Open Clash Verge; the network comes back once it connects.");
+                    v.Advice = L.T("如已主动退出 Clash Verge，断网保护将在 1-2 分钟后自动放行，直接使用真实 IP 上网（刚登录 Windows 时额外等待 2 分钟，供 Clash Verge 启动）。\n", "If you quit Clash Verge, protection lets traffic through directly (your real IP) in 1-2 minutes; right after you sign in to Windows it waits 2 more minutes for Clash Verge to start.\n") +
+                               L.T("如需使用代理，请点击「打开 Clash Verge」，连接后网络自动恢复。", "To use the proxy, click Open Clash Verge; the network comes back once it connects.");
                 v.Advice += OthersAdvice(l, "\n");
                 return v;
             }
@@ -1096,7 +1172,7 @@ namespace ClashGuard
             {
                 v.State = Overall.TunDown; v.Severity = Severity.Warn;
                 v.Headline = l.ServiceRunning ? L.T("虚拟网卡（TUN）未连接", "The virtual adapter (TUN) is not connected") : L.T("Clash Verge 服务未运行", "The Clash Verge service is not running");
-                v.Advice = L.T("目前所有程序都无法联网，这是断网保护在起作用，不会泄漏 IP。\n", "No program can get online right now. That is protection at work, and the IP does not leak.\n") +
+                v.Advice = L.T("目前所有程序均无法联网，这是断网保护在生效，IP 不会泄漏。\n", "No program can get online right now. That is protection at work, and the IP does not leak.\n") +
                            L.T("请打开 Clash Verge → 设置 → 虚拟网卡模式，确认已开启；如提示安装服务，点击「安装服务」。", "Open Clash Verge → Settings → TUN mode and make sure it is on; if it asks to install the service, click Install service.") +
                            OthersAdvice(l, "\n");
                 return v;
@@ -1106,7 +1182,7 @@ namespace ClashGuard
                 v.State = Overall.AllDown; v.Severity = Severity.Warn;
                 v.Headline = L.T("国内外网站均无法连接", "Neither domestic nor overseas sites can be reached");
                 v.Advice = OthersAdvice(l, "") ?? "";
-                v.Advice += (v.Advice.Length > 0 ? "\n" : "") + L.T("Clash Verge 内核可能已停止响应：请在 Clash Verge 中重启内核，或退出后重新打开。\n断网保护仍在生效，不会泄漏 IP。", "The Clash Verge core may have stopped responding: restart the core in Clash Verge, or quit and open it again.\nProtection is still on, and the IP does not leak.");
+                v.Advice += (v.Advice.Length > 0 ? "\n" : "") + L.T("Clash Verge 内核可能已停止响应，请在 Clash Verge 中重启内核，或退出后重新打开。\n断网保护仍在生效，IP 不会泄漏。", "The Clash Verge core may have stopped responding: restart the core in Clash Verge, or quit and open it again.\nProtection is still on, and the IP does not leak.");
                 return v;
             }
             if (x != null && x.Overseas != null && !x.Overseas.Ok && overseasFailStreak >= 2)
@@ -1114,7 +1190,7 @@ namespace ClashGuard
                 v.State = Overall.OverseasDown; v.Severity = Severity.Warn;
                 v.Headline = L.T("海外网站无法连接", "Overseas sites cannot be reached");
                 v.Advice = OthersAdvice(l, "") ?? "";
-                v.Advice += (v.Advice.Length > 0 ? "\n" : "") + L.T("跳板节点或住宅代理可能不可用（或住宅已到期）。断网保护正常，不会泄漏真实 IP。\n请在「管理节点」中更换跳板或住宅，或检查住宅代理的状态。", "The jump node or the residential proxy may be down (or the residential has expired). Protection works, and the real IP does not leak.\nChange the jump or the residential in Nodes, or check the residential proxy's status.");
+                v.Advice += (v.Advice.Length > 0 ? "\n" : "") + L.T("跳板节点或住宅代理可能不可用（或住宅已到期）。断网保护正常，真实 IP 不会泄漏。\n请在「管理节点」中更换跳板或住宅，或检查住宅代理的状态。", "The jump node or the residential proxy may be down (or the residential has expired). Protection works, and the real IP does not leak.\nChange the jump or the residential in Nodes, or check the residential proxy's status.");
                 return v;
             }
 
@@ -1122,24 +1198,24 @@ namespace ClashGuard
             v.Severity = Severity.Good;
             v.Headline = L.T("保护中", "Protected");
             if (x == null || x.Overseas == null) v.Advice = L.T("正在检查出口 IP…", "Checking the exit IP…");
-            else if (!x.Overseas.Ok) v.Advice = L.T("海外检测失败一次，正在复查…", "One overseas check failed; checking again…");
+            else if (!x.Overseas.Ok) v.Advice = L.T("海外检测失败一次，正在重新检测…", "One overseas check failed; checking again…");
             else v.Advice = L.T("海外出口 ", "Overseas exit ") + x.Overseas.Country + " " + x.Overseas.Ip;
 
             string concern = QualityConcern(x);
             if (concern != null)
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n" + concern + L.T("，网站可能也会这样判断。如果使用的是住宅，请咨询服务商，或在「管理节点」中更换；直连（只经跳板）时这属于正常现象（跳板通常是机房 IP）。", "; sites may judge it the same way. With a residential, ask the provider or change it in Nodes. Going direct (through the jump only), this is normal: jumps usually have datacenter IPs.");
+                v.Advice += "\n" + concern + L.T("，网站可能作出相同判断。使用住宅时，请咨询服务商或在「管理节点」中更换；直连（只经过跳板）时属于正常现象（跳板通常为机房 IP）。", "; sites may judge it the same way. With a residential, ask the provider or change it in Nodes. Going direct (through the jump only), this is normal: jumps usually have datacenter IPs.");
             }
             if (l.KillSwitchReadError != null)
             {
                 v.Severity = Severity.Info;
-                v.Advice += L.T("\n无法读取断网保护规则的状态（", "\nThe protection filters cannot be read (") + l.KillSwitchReadError + L.T("），目前根据其他检测结果判断。", "); the state is judged from the other checks for now.");
+                v.Advice += L.T("\n无法读取断网保护规则的状态（", "\nThe protection filters cannot be read (") + l.KillSwitchReadError + L.T("），目前依据其他检测结果判断。", "); the state is judged from the other checks for now.");
             }
             else if (l.LegacyFirewall && !(l.Wfp != null && l.Wfp.On))
             {
                 v.Severity = Severity.Info;
-                v.Advice += L.T("\n当前仍在使用旧版的防火墙方案。关闭再重新开启「断网保护」，即可切换到新的 WFP 方案。", "\nThe old firewall scheme is still in use. Turn Protection off and on again to move to the new WFP scheme.");
+                v.Advice += L.T("\n当前仍在使用旧版防火墙方案，关闭后重新开启「断网保护」即可切换到新的 WFP 方案。", "\nThe old firewall scheme is still in use. Turn Protection off and on again to move to the new WFP scheme.");
             }
             else if (l.WatchdogFailed)
             {
@@ -1149,13 +1225,13 @@ namespace ClashGuard
             else if (WatchdogStale(l))
             {
                 v.Severity = Severity.Info;
-                v.Advice += L.T("\n自愈任务已超过 ", "\nThe watchdog has not run for more than ") + WatchdogStaleMinutes + L.T(" 分钟未运行：请先运行普通验收；如需重新部署，关闭再重新开启「断网保护」即可。", " minutes: run the acceptance first. To set it up again, turn Protection off and on again.");
+                v.Advice += L.T("\n自愈任务已超过 ", "\nThe watchdog has not run for more than ") + WatchdogStaleMinutes + L.T(" 分钟未运行，请先运行普通验收；如需重新部署，关闭后重新开启「断网保护」即可。", " minutes: run the acceptance first. To set it up again, turn Protection off and on again.");
             }
             if (l.HelpersOutdated && l.KillSwitchReadError == null)
             {
                 v.Severity = Severity.Info;
                 v.UpdateHelpers = true;
-                v.Advice += L.T("\n自愈任务还在用旧版本的脚本（更新 ClashGuard 不会替换它们）：点击「更新自愈任务」，会弹出管理员确认。", "\nThe watchdog still runs the scripts of an older version (updating ClashGuard does not replace them): click Update the watchdog; Windows asks for administrator approval.");
+                v.Advice += L.T("\n自愈任务仍在使用旧版本的脚本（更新 ClashGuard 不会替换这些脚本），请点击「更新自愈任务」，将弹出管理员确认。", "\nThe watchdog still runs the scripts of an older version (updating ClashGuard does not replace them): click Update the watchdog; Windows asks for administrator approval.");
             }
             string others = OthersAdvice(l, "");
             if (others != null)
@@ -1174,6 +1250,23 @@ namespace ClashGuard
                 v.Severity = Severity.Info;
                 v.Advice += "\n" + FolderText(l.Folder);
             }
+            if (gatePending != null)
+            {
+                // Claude 闸门 closed: Claude waits on a new exit IP; the rest of the advice stays under it.
+                string cc = x != null && x.Overseas != null && x.Overseas.Ip == gatePending ? x.Overseas.Country : "";
+                v.Severity = Severity.Warn;
+                v.ClaudeGated = true;
+                v.Headline = L.T("Claude 已暂停：出口 IP 待确认", "Claude waits: confirm the exit IP");
+                string rest = v.Advice.Contains("\n") ? v.Advice.Substring(v.Advice.IndexOf('\n')) : "";
+                v.Advice = L.T("海外出口 IP 已变为 ", "The overseas exit IP is now ") + gatePending + (cc.Length > 0 ? L.T("（" + cc + "）", " (" + cc + ")") : "") +
+                           L.T("，确认之前 Claude 的连接被拒绝，其他网站不受影响。\n请核对下方的 IP 类型和评分，无误后点击「确认使用此 IP」。",
+                               ". Until it is confirmed, Claude's connections are refused; other sites carry on.\nCheck the IP's type and scores below, then click Use this IP.") + rest;
+            }
+            else if (gateMissing)
+            {
+                v.Severity = Severity.Info;
+                v.Advice += L.T("\n「出口 IP 变化后暂停 Claude」尚未生效：打开「管理节点」，点击「保存并生效」即可添加所需的策略组。", "\nPausing Claude when the exit IP changes is not in effect yet: open Nodes and click Save and apply to add the group it needs.");
+            }
             return v;
         }
 
@@ -1187,12 +1280,12 @@ namespace ClashGuard
         {
             string what = l.OtherClients.Count > 0
                 ? string.Join(L.T("、", ", "), l.OtherClients) + L.T(" 正在运行", (l.OtherClients.Count > 1 ? " are" : " is") + " running")
-                : l.ForeignProxy != null ? L.T("系统代理指向 ", "The system proxy points to ") + l.ForeignProxy + L.T("（不是 Clash Verge 的 7897）", " (not Clash Verge's 7897)") : null;
+                : l.ForeignProxy != null ? L.T("系统代理指向 ", "The system proxy points to ") + l.ForeignProxy + L.T("（不是 Clash Verge 的 " + Verge.MixedPort + "）", " (not Clash Verge's " + Verge.MixedPort + ")") : null;
             if (what == null) return null;
-            return lead + what + L.T("：这类代理软件的虚拟网卡和系统代理会抢走其他程序的流量，开着断网保护时它们自己的流量又会被拦截，所以会出现时有时无的断网。",
+            return lead + what + L.T("：此类代理软件的虚拟网卡和系统代理会接管其他程序的流量，而断网保护开启时其自身流量又会被拦截，因此会出现间歇性断网。",
                                      ": such proxy software takes other programs' traffic with its virtual adapter and system proxy, and with protection on its own traffic is blocked, so the network comes and goes.") +
                    (l.OtherClients.Count > 0
-                       ? L.T("请右键托盘图标退出这类软件，并在它的设置中关闭开机自启（v2rayN：设置 → 参数设置 → 开机启动）。", " Quit it from its tray icon, and turn off its start at login in its settings (v2rayN: Settings → Option settings → Start at login).")
+                       ? L.T("请右键托盘图标退出此类软件，并在其设置中关闭开机自启（v2rayN：设置 → 参数设置 → 开机启动）。", " Quit it from its tray icon, and turn off its start at login in its settings (v2rayN: Settings → Option settings → Start at login).")
                        : L.T("请在 Windows 设置 → 网络和 Internet → 代理中关闭「使用代理服务器」。", " Turn off Use a proxy server in Windows Settings → Network & internet → Proxy."));
         }
 
@@ -1217,13 +1310,13 @@ namespace ClashGuard
         public static string MissingDirectText(List<string> missing)
         {
             return L.T("直连程序 ", "The direct program ") + string.Join(L.T("、", ", "), missing.Take(3).Select(p => L.T("「", "\"") + Path.GetFileName(p) + L.T("」", "\""))) + (missing.Count > 3 ? L.T(" 等", " etc.") : "") +
-                   L.T(" 的文件已不存在（可能更新后换了位置），目前不能直连。请在概览的「直连程序」中点击「重新选择」。", " no longer exists (an update may have moved it), so it cannot go direct now. Click Choose again under Direct programs on the overview.");
+                   L.T(" 的文件已不存在（可能更新后位置发生变化），目前无法直连。请在概览的「直连程序」中点击「重新选择」。", " no longer exists (an update may have moved it), so it cannot go direct now. Click Choose again under Direct programs on the overview.");
         }
 
         /// <summary>Other accounts can change the program folder, and what to do.</summary>
         public static string FolderText(FolderAcl.Result f)
         {
-            return L.T("其他账户（", "Other accounts (") + string.Join(L.T("、", ", "), f.Writers.Take(3)) + (f.Writers.Count > 3 ? L.T(" 等", " etc.") : "") + L.T("）也能修改程序文件夹 ", ") can change the program folder ") + f.Dir +
+            return L.T("其他账户（", "Other accounts (") + string.Join(L.T("、", ", "), f.Writers.Take(3)) + (f.Writers.Count > 3 ? L.T(" 等", " etc.") : "") + L.T("）也可以修改程序文件夹 ", ") can change the program folder ") + f.Dir +
                    L.T("，而 ClashGuard 会以管理员身份运行其中的脚本。请在「设置」中点击「收紧权限」。", ", and ClashGuard runs its scripts as administrator. Click Tighten in Settings.");
         }
     }

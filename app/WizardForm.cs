@@ -27,7 +27,7 @@ namespace ClashGuard
         static readonly string[] Steps = { L.T("欢迎", "Welcome"), L.T("连接方式", "Connection"), L.T("节点信息", "Nodes"), L.T("写入配置", "Profile"), L.T("服务和 TUN", "Service and TUN"), L.T("开启保护", "Protection"), L.T("完成", "Done") };
         static readonly string[] Subtitles =
         {
-            L.T("先检查这台电脑是否满足部署条件，全部通过后点击「开始」。", "First check that this PC is ready; when everything passes, click Start."),
+            L.T("检查本机是否满足部署条件，全部通过后点击「开始」。", "First check that this PC is ready; when everything passes, click Start."),
             L.T("选择海外流量的出口方式。不确定时选 A；暂无住宅代理时选 B。", "Choose how overseas traffic exits: A if unsure, B without a residential yet."),
             L.T("粘贴节点信息，每一项下方会显示识别出的内容。", "Paste the node details; what was recognized shows under each."),
             L.T("确认配置无误后，写入 Clash Verge。", "Check the profile, then write it to Clash Verge."),
@@ -56,12 +56,13 @@ namespace ClashGuard
         // An earlier run wrote the profile and stopped before 开启保护: what it wrote, one line.
         string _resume;
         List<string> _fakeOthers; // preview only
+        bool _fakeStandard;       // preview only: a standard Windows account
 
         bool UsesJumps { get { return _mode != Mode.Direct; } }
         bool UsesResidential { get { return _mode != Mode.Jump; } }
 
         // page 0
-        StatusLine _p0Location, _p0Verge, _p0Init, _p0Others, _p0Protect;
+        StatusLine _p0Location, _p0Account, _p0Verge, _p0Init, _p0Others, _p0Protect;
         FlatButton _p0Winget, _p0Download, _p0InitBtn, _p0StopOthers, _p0OffBtn, _p0Folder;
         Callout _p0Resume;
         Control _p0ResumeRow;
@@ -72,6 +73,9 @@ namespace ClashGuard
         TextBox _tbJ1, _tbJ2, _tbRes;
         StatusLine _lbJ1, _lbJ2, _lbRes;
         Control _jumpBox, _resBox;
+        BackupContent _imported;   // 从迁移文件导入: its profile is written instead of one built from the boxes
+        StatusLine _lbImport;
+        FlatButton _btnImport, _btnImportClear;
         // page 6
         Callout _p6Jump;
         // page 3
@@ -138,6 +142,17 @@ namespace ClashGuard
                 w.PickMode(Mode.Direct);
                 w._fakeOthers = new List<string> { "sing-box", "v2rayN", "xray" };
             }
+            else if (variant == "standard") w._fakeStandard = true;
+            else if (variant == "imported")
+            {
+                // page 2 after 从迁移文件导入 (the profile built from the sample links; needs the release folder's templates)
+                try
+                {
+                    string yaml = ProfileBuilder.Build(true, new List<JumpNode> { LinkParser.ParseJump(w._tbJ1.Text) }, LinkParser.ParseResidential(w._tbRes.Text));
+                    w.UseImport(new BackupContent { App = "0.9.0", Created = "2026-12-09 10:00", Profile = yaml, DirectApps = { @"C:\Program Files\ToDesk\ToDesk.exe" } });
+                }
+                catch (Exception e) { App.Log("preview import: " + e.Message); }
+            }
             else if (variant == "stuck") w._fakeOthers = new List<string>(); // page 4 failing for minutes, page 5 failed
             else if (variant == "rules") w._fakeOthers = new List<string>(); // page 4: only the rule sets missing, retry failed
             else if (variant == "unloaded") w._fakeOthers = new List<string>(); // page 4: profiles.yaml unreadable, Clash Verge has no profile
@@ -173,7 +188,7 @@ namespace ClashGuard
         {
             _app = app;
             _preview = app == null;
-            Text = L.T("ClashGuard · 部署向导", "ClashGuard · Setup wizard") + (_preview ? L.T("（预览，不会执行任何操作）", " (preview, nothing runs)") : "");
+            Text = L.T("ClashGuard · 部署向导", "ClashGuard · Setup wizard") + (_preview ? L.T("（预览，不执行任何操作）", " (preview, nothing runs)") : "");
             Theme.Window(this);
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = Ui.Size(860, 640);
@@ -187,7 +202,7 @@ namespace ClashGuard
             side.Controls.Add(new Label { Text = L.T("部署向导", "Setup wizard"), AutoSize = true, Font = Theme.H2, Location = new Point(Ui.Px(20), Ui.Px(22)) });
             side.Controls.Add(new Label
             {
-                Text = L.T("约需 5-10 分钟，期间会弹出\n几次管理员确认（UAC）", "About 5-10 minutes; Windows\nasks for approval (UAC)\na few times"), AutoSize = true, ForeColor = Theme.Muted, Font = Theme.Small,
+                Text = L.T("约需 5-10 分钟，期间将弹出\n数次管理员确认（UAC）", "About 5-10 minutes; Windows\nasks for approval (UAC)\na few times"), AutoSize = true, ForeColor = Theme.Muted, Font = Theme.Small,
                 Location = new Point(Ui.Px(20), Ui.Px(50)),
             });
             _stepper = new Stepper(Steps) { Location = new Point(0, Ui.Px(100)), Size = new Size(Ui.Px(200), Ui.Px(46) * Steps.Length + Ui.Px(10)) };
@@ -197,7 +212,7 @@ namespace ClashGuard
             // right: title, the page, buttons
             var header = new Panel { Dock = DockStyle.Top, Height = Ui.Px(84) };
             _title = new Label { AutoSize = true, Font = Theme.Title, Location = new Point(Ui.Px(28), Ui.Px(18)) };
-            _subtitle = new Label { AutoSize = true, ForeColor = Theme.Muted, Location = new Point(Ui.Px(30), Ui.Px(54)), MaximumSize = new Size(_cw, 0) };
+            _subtitle = new WrapLabel { AutoSize = true, ForeColor = Theme.Muted, Location = new Point(Ui.Px(30), Ui.Px(54)), MaximumSize = new Size(_cw, 0) };
             header.Controls.Add(_title);
             header.Controls.Add(_subtitle);
 
@@ -339,7 +354,7 @@ namespace ClashGuard
                 Margin = Ui.Pad(0, 14, 0, 0),
             };
             var line = new StatusLine(width) { AutoHide = false, QuietTail = true, TailFont = Theme.Small, Margin = Ui.Pad(0, 0, 0, 6) };
-            line.Set(Mark.Info, L.T("始终无法通过？请导出诊断包，发给协助部署的人\n对方可以从中看到停在了哪一步。诊断包不含节点密码和地址，公网 IP 只保留前两段。", "Still not passing? Export diagnostics and send them to whoever helps you set up;\nthey show where it stopped. They hold no node passwords or addresses, and public IPs keep only their first two parts."));
+            line.Set(Mark.Info, L.T("如始终无法通过，请导出诊断包发送给协助部署的人员\n对方可从中查看部署停在哪一步。诊断包不含节点密码和地址，公网 IP 仅保留前两段。", "Still not passing? Export diagnostics and send them to whoever helps you set up;\nthey show where it stopped. They hold no node passwords or addresses, and public IPs keep only their first two parts."));
             box.Controls.Add(line);
             var export = Btn(L.T("导出诊断包", "Export diagnostics"), null, ButtonKind.Secondary, Theme.GlyphPackage);
             var reveal = Btn(L.T("在文件夹中显示", "Show in folder"), null, ButtonKind.Ghost, Theme.GlyphFolder);
@@ -404,7 +419,7 @@ namespace ClashGuard
             string sub = _page == 0 && _resume != null ? Subtitles[0].Replace(L.T("「开始」", "Start"), L.T("「继续」", "Continue")) : Subtitles[_page];
             _subtitle.Text = sub.Length > 0 ? L.T("第 ", "Step ") + (_page + 1) + L.T(" 步，共 ", " of ") + Steps.Length + L.T(" 步 · ", " · ") + sub : "";
             _stepper.Current = _page == 6 && _deployed ? Steps.Length : _page;
-            if (_page == 2) { _jumpBox.Visible = UsesJumps; _resBox.Visible = UsesResidential; }
+            if (_page == 2) { _jumpBox.Visible = UsesJumps && _imported == null; _resBox.Visible = UsesResidential && _imported == null; }
             if (_page == 3) RenderSummary();
             if (_page == 6) _p6Jump.Visible = _mode == Mode.Jump;
             if (_page == 4) EnsureVergeOpen();
@@ -423,8 +438,9 @@ namespace ClashGuard
             {
                 case 0: can = _p0Ok; break;
                 case 2:
-                    can = (!UsesResidential || _res != null) &&
-                          (!UsesJumps || (_j1 != null && (_tbJ2.Text.Trim().Length == 0 || _j2 != null)));
+                    can = _imported != null ||
+                          ((!UsesResidential || _res != null) &&
+                           (!UsesJumps || (_j1 != null && (_tbJ2.Text.Trim().Length == 0 || _j2 != null))));
                     break;
                 case 3: can = _installed; break;
                 case 4: can = _p4Ok; break;
@@ -442,7 +458,7 @@ namespace ClashGuard
             if (_resume != null && _page == 4)
             {
                 DialogResult r = Dialog.Show(this,
-                    L.T("上次写入的节点不会自动填回。返回「节点信息」后，需要重新粘贴节点，再写入一次配置。", "The nodes written last time are not filled back in. Back on Nodes, paste them again and write the profile once more."),
+                    L.T("上次写入的节点不会自动填回。返回「节点信息」后，需要重新粘贴节点并再次写入配置。", "The nodes written last time are not filled back in. Back on Nodes, paste them again and write the profile once more."),
                     "ClashGuard", MessageBoxButtons.OKCancel, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1,
                     L.T("返回节点信息", "Back to Nodes"), L.T("取消", "Cancel"));
                 if (r != DialogResult.OK) return;
@@ -472,8 +488,8 @@ namespace ClashGuard
             {
                 bool typed = !_installed && (_tbJ1.Text.Trim().Length > 0 || _tbJ2.Text.Trim().Length > 0 || _tbRes.Text.Trim().Length > 0);
                 string what = _installed
-                    ? L.T("配置已写入 Clash Verge，但断网保护尚未开启，真实 IP 仍未受到保护。\n下次打开 ClashGuard 时会回到这里，从「服务和 TUN」继续，无需重新填写节点。", "The profile is in Clash Verge, but protection is not on yet, so the real IP is not protected.\nNext time ClashGuard opens, it comes back here and goes on from Service and TUN without entering the nodes again.")
-                    : L.T("部署尚未完成，ClashGuard 目前还不能保护这台电脑。\n下次打开 ClashGuard 时会回到这里继续", "Setup is not finished, so ClashGuard cannot protect this PC yet.\nNext time ClashGuard opens, it comes back here") +
+                    ? L.T("配置已写入 Clash Verge，但断网保护尚未开启，真实 IP 仍未受到保护。\n下次打开 ClashGuard 时将回到此处，从「服务和 TUN」继续，无需重新填写节点。", "The profile is in Clash Verge, but protection is not on yet, so the real IP is not protected.\nNext time ClashGuard opens, it comes back here and goes on from Service and TUN without entering the nodes again.")
+                    : L.T("部署尚未完成，ClashGuard 目前无法保护本机。\n下次打开 ClashGuard 时将回到此处继续", "Setup is not finished, so ClashGuard cannot protect this PC yet.\nNext time ClashGuard opens, it comes back here") +
                       (typed ? L.T("（已填写的节点信息尚未写入配置，届时需要重新粘贴）", " (the node details entered are not in the profile yet and must be pasted again then)") : "") + L.T("。", ".");
                 DialogResult r = Dialog.Show(this, what,
                     L.T("ClashGuard · 关闭部署向导？", "ClashGuard · Close the setup wizard?"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2,
@@ -505,11 +521,11 @@ namespace ClashGuard
             _p0ResumeRow.Visible = false;
             p.Controls.Add(_p0ResumeRow);
 
-            Section intro = Card(L.T("部署完成后，这台电脑将这样联网", "Once set up, this PC goes online like this"));
+            Section intro = Card(L.T("部署完成后，本机的联网方式", "Once set up, this PC goes online like this"));
             foreach (string line in new[]
             {
                 L.T("国内网站不经过代理，速度与平时相同", "Domestic sites skip the proxy and are as fast as ever"),
-                L.T("海外网站全部经过你的代理（经住宅，或直连跳板）", "All overseas sites go through your proxy (the residential, or the jump directly)"),
+                L.T("海外网站全部经过代理（经住宅，或直连跳板）", "All overseas sites go through your proxy (the residential, or the jump directly)"),
                 L.T("代理一旦断开即自动断网，真实 IP 不会泄漏", "The network is cut as soon as the proxy drops, so the real IP does not leak"),
             })
             {
@@ -521,17 +537,19 @@ namespace ClashGuard
 
             Section checks = Card(L.T("检查环境", "Check this PC"));
             _p0Location = CheckLine();
+            _p0Account = CheckLine();
             _p0Folder = Btn(L.T("打开 ClashGuard 所在文件夹", "Open ClashGuard's folder"), (s, e) => Shell.Open(Paths.ExeDir), ButtonKind.Secondary, Theme.GlyphFolder);
             _p0Verge = CheckLine();
             _p0Winget = Btn(L.T("用 winget 自动安装", "Install with winget"), (s, e) => RunAndRefresh(ScriptAction.InstallClashVerge()), ButtonKind.Primary);
-            _p0Download = Btn(L.T("打开下载页（选 x64-setup.exe）", "Open the download page (pick x64-setup.exe)"), (s, e) => Shell.Open("https://github.com/clash-verge-rev/clash-verge-rev/releases"), ButtonKind.Secondary, Theme.GlyphOpen);
+            string setup = CoreCheck.Arm64 ? "arm64-setup.exe" : "x64-setup.exe";
+            _p0Download = Btn(L.T("打开下载页（选 " + setup + "）", "Open the download page (pick " + setup + ")"), (s, e) => Shell.Open("https://github.com/clash-verge-rev/clash-verge-rev/releases"), ButtonKind.Secondary, Theme.GlyphOpen);
             _p0Init = CheckLine();
             _p0InitBtn = Btn(L.T("打开一次 Clash Verge", "Open Clash Verge once"), (s, e) => OpenClashVerge(), ButtonKind.Secondary, Theme.GlyphOpen);
             _p0Others = CheckLine();
             _p0StopOthers = Btn(L.T("关闭这些程序", "Close these programs"), (s, e) => StopOthers(), ButtonKind.Primary, Theme.GlyphPower);
             _p0Protect = CheckLine();
             _p0OffBtn = Btn(L.T("关闭保护", "Turn protection off"), (s, e) => { if (_app == null || _app.ConfirmOff(this)) RunAndRefresh(ScriptAction.Off()); }, ButtonKind.Danger, Theme.GlyphPower);
-            checks.Add(_p0Location, Row(_p0Folder), _p0Verge, Row(_p0Winget, _p0Download), _p0Init, Row(_p0InitBtn),
+            checks.Add(_p0Location, Row(_p0Folder), _p0Account, _p0Verge, Row(_p0Winget, _p0Download), _p0Init, Row(_p0InitBtn),
                        _p0Others, Row(_p0StopOthers), _p0Protect, Row(_p0OffBtn));
             p.Controls.Add(checks);
 
@@ -539,7 +557,7 @@ namespace ClashGuard
             need.Add(Para(
                 L.T("• 跳板节点的分享链接（hysteria2://、vless:// 等），1-2 个\n", "• Share links for 1-2 jump nodes (hysteria2://, vless:// and the like)\n") +
                 L.T("• 住宅 SOCKS5：host、端口、账号、密码\n", "• A residential SOCKS5: host, port, username, password\n") +
-                L.T("暂无住宅代理也可以先部署（下一步选择「直连」，只经跳板），之后在「管理节点」中添加住宅；如果住宅服务商支持从你的网络直接连接，也可以不使用跳板（选择「只用住宅」）。", "Without a residential proxy you can still set up now (choose Direct in the next step, through the jump only) and add the residential later in Nodes. If the residential provider accepts direct connections from your network, you can also skip the jump (choose Residential only)."),
+                L.T("暂无住宅代理时也可先部署（下一步选择「直连」，只经过跳板），之后在「管理节点」中添加住宅；如住宅服务商支持从本地网络直接连接，也可不使用跳板（选择「只用住宅」）。", "Without a residential proxy you can still set up now (choose Direct in the next step, through the jump only) and add the residential later in Nodes. If the residential provider accepts direct connections from your network, you can also skip the jump (choose Residential only)."),
                 false, false, need.ContentWidth));
             p.Controls.Add(need);
             return p;
@@ -552,6 +570,12 @@ namespace ClashGuard
                 ? L.T("程序受到安全软件限制。", "The program is restricted by security software.") + TrayApp.RestrictedText.Replace("\n", "")
                 : L.T("程序位置正常", "The program's location is fine"));
             _p0Folder.Parent.Visible = restricted;
+
+            bool standard = _fakeStandard || CoreCheck.StandardAccount();
+            SetCheck(_p0Account, !standard, standard
+                ? L.T("当前 Windows 账户不是管理员：使用其他账户的密码授权时，部署将修改那个账户的设置。请先将当前账户改为管理员（设置 → 账户 → 其他用户 → 更改账户类型），注销并重新登录后再部署",
+                      "This Windows account is not an administrator: approving with another account's password would set up that account instead. Make this account an administrator first (Settings → Accounts → Other users → Change account type), then sign out and back in")
+                : L.T("当前 Windows 账户是管理员", "This Windows account is an administrator"));
 
             string verge = Paths.FindClashVergeExe();
             SetCheck(_p0Verge, verge != null, verge != null ? L.T("已安装 Clash Verge Rev", "Clash Verge Rev is installed") : L.T("尚未安装 Clash Verge Rev：可通过 winget 安装，或下载安装包安装后回到这里", "Clash Verge Rev is not installed: install it with winget, or download the installer, install it and come back"));
@@ -570,7 +594,7 @@ namespace ClashGuard
             string proxy = others.Count == 0 ? CoreCheck.ForeignSystemProxy() : null;
             bool othersOk = others.Count == 0 && proxy == null;
             SetCheck(_p0Others, othersOk,
-                others.Count > 0 ? string.Join(L.T("、", ", "), others) + L.T(" 仍在运行，会与 Clash Verge 争用网络（导致后面的「服务和 TUN」一步无法通过）。请点击「关闭这些程序」，或右键它的托盘图标选择「退出」", " is still running and competes with Clash Verge for the network (so the Service and TUN step would fail). Click Close these programs, or right-click its tray icon and choose Quit") :
+                others.Count > 0 ? string.Join(L.T("、", ", "), others) + L.T(" 仍在运行，会与 Clash Verge 争用网络（导致后续「服务和 TUN」一步无法通过）。请点击「关闭这些程序」，或右键其托盘图标选择「退出」", " is still running and competes with Clash Verge for the network (so the Service and TUN step would fail). Click Close these programs, or right-click its tray icon and choose Quit") :
                 proxy != null ? L.T("系统代理仍指向 ", "The system proxy still points at ") + proxy + L.T("（其他代理软件遗留的设置），浏览器将无法打开网页。请点击「清除系统代理」", " (left by other proxy software), so browsers cannot open pages. Click Clear system proxy") :
                 L.T("没有其他代理软件（v2rayN 等）在运行", "No other proxy software (v2rayN and the like) is running"));
             _p0StopOthers.Text = others.Count > 0 ? L.T("关闭这些程序", "Close these programs") : L.T("清除系统代理", "Clear system proxy");
@@ -581,11 +605,11 @@ namespace ClashGuard
             bool on = l != null && l.ProtectionOn;
             SetCheck(_p0Protect, l == null ? (bool?)null : !on,
                 l == null ? L.T("正在检查断网保护状态…", "Checking protection…") :
-                on ? L.T("断网保护正在运行。如需重新部署，请先关闭保护（向导最后会重新开启）。如果只是添加跳板、更换住宅或连接方式，请使用「管理节点」，无需关闭保护", "Protection is on. To set up again, turn it off first (the wizard turns it back on at the end). To add a jump or change the residential or connection mode, use Nodes; protection can stay on") :
+                on ? L.T("断网保护正在运行。如需重新部署，请先关闭保护（向导最后将重新开启）。如仅需添加跳板、更换住宅或连接方式，请使用「管理节点」，无需关闭保护", "Protection is on. To set up again, turn it off first (the wizard turns it back on at the end). To add a jump or change the residential or connection mode, use Nodes; protection can stay on") :
                 deployed ? L.T("此前已部署，保护目前处于关闭状态，可以重新配置", "Set up before, and protection is off now; ready to set up again") : L.T("尚未部署，可以开始", "Not set up yet; ready to start"));
             _p0OffBtn.Parent.Visible = on;
 
-            _p0Ok = !restricted && verge != null && init && l != null && !on && othersOk;
+            _p0Ok = !restricted && !standard && verge != null && init && l != null && !on && othersOk;
             UpdateButtons();
         }
 
@@ -598,8 +622,8 @@ namespace ClashGuard
             if (left.Count > 0 && CoreCheck.KillElevated(left)) left = CoreCheck.StopOtherProxyClients();
             if (left.Count > 0)
                 Dialog.Show(this,
-                    string.Join(L.T("、", ", "), left) + L.T(" 仍在运行（它以管理员权限启动，无法自动关闭）。\n\n", " is still running (it was started as administrator, so it cannot be closed automatically).\n\n") +
-                    L.T("请右键它的托盘图标（v2rayN 是右下角的 V 字图标），选择「退出」。关闭后本页会自动更新为通过。", "Right-click its tray icon (v2rayN is the V icon at the bottom right) and choose Quit. This page turns to passed once it is closed."),
+                    string.Join(L.T("、", ", "), left) + L.T(" 仍在运行（该程序以管理员权限启动，无法自动关闭）。\n\n", " is still running (it was started as administrator, so it cannot be closed automatically).\n\n") +
+                    L.T("请右键其托盘图标（v2rayN 为右下角的 V 字图标），选择「退出」。关闭后本页将自动更新为通过。", "Right-click its tray icon (v2rayN is the V icon at the bottom right) and choose Quit. This page turns to passed once it is closed."),
                     "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Information);
             Poll();
         }
@@ -645,13 +669,13 @@ namespace ClashGuard
         {
             FlowLayoutPanel p = Page();
             _rbChain = new ChoiceCard(L.T("A. 链式代理（推荐）", "A. Chained (recommended)"),
-                L.T("本机 → 跳板节点 → 住宅 SOCKS5 → 网站\n需要跳板节点和住宅 SOCKS5。网站看到的是住宅 IP；住宅服务商只能看到跳板的 IP，本地网络只能看到你在连接跳板节点。", "PC → Jump node → Residential SOCKS5 → Site\nNeeds a jump node and a residential SOCKS5. Sites see the residential IP; the residential provider sees only the jump's IP, and your local network sees only that you connect to the jump node."), _cw)
+                L.T("本机 → 跳板节点 → 住宅 SOCKS5 → 网站\n需要跳板节点和住宅 SOCKS5。网站看到的是住宅 IP；住宅服务商只能看到跳板的 IP，本地网络只能看到与跳板节点的连接。", "PC → Jump node → Residential SOCKS5 → Site\nNeeds a jump node and a residential SOCKS5. Sites see the residential IP; the residential provider sees only the jump's IP, and your local network sees only that you connect to the jump node."), _cw)
             { Checked = true, Margin = Ui.Pad(0, 0, 0, 10) };
             _rbDirect = new ChoiceCard(L.T("C. 只用住宅（不用跳板）", "C. Residential only (no jump)"),
-                L.T("本机 → 住宅 SOCKS5 → 网站\n只需住宅 SOCKS5，前提是服务商支持从你的网络直接连接住宅。SOCKS5 本身不加密：账号密码和你访问的域名会以明文经过本地网络，住宅服务商能看到你的真实 IP，跨境 SOCKS5 也更容易受到干扰、出现断流。", "PC → Residential SOCKS5 → Site\nNeeds only the residential SOCKS5, if the provider accepts direct connections from your network. SOCKS5 itself is not encrypted: the username, password and the domains you visit cross the local network in plain text, the residential provider sees your real IP, and cross-border SOCKS5 is more prone to interference and drops."), _cw)
+                L.T("本机 → 住宅 SOCKS5 → 网站\n只需住宅 SOCKS5，前提是服务商支持从本地网络直接连接住宅。SOCKS5 本身不加密：账号密码和访问的域名会以明文经过本地网络，住宅服务商能看到真实 IP，跨境 SOCKS5 也更容易受到干扰、出现断流。", "PC → Residential SOCKS5 → Site\nNeeds only the residential SOCKS5, if the provider accepts direct connections from your network. SOCKS5 itself is not encrypted: the username, password and the domains you visit cross the local network in plain text, the residential provider sees your real IP, and cross-border SOCKS5 is more prone to interference and drops."), _cw)
             { Margin = Ui.Pad(0, 0, 0, 10) };
             _rbJump = new ChoiceCard(L.T("B. 直连（不用住宅）", "B. Direct (no residential)"),
-                L.T("本机 → 跳板节点 → 网站\n只需跳板节点，无需住宅。网站看到的是跳板的 IP（通常是机房 IP，而非住宅 IP），重视 IP 类型的网站可能会区别对待。断网保护同样有效；之后有了住宅，在「管理节点」中添加即可变为链式代理，无需重新部署。", "PC → Jump node → Site\nNeeds only a jump node, no residential. Sites see the jump's IP (usually a datacenter IP, not a residential one), and sites that care about the IP type may treat you differently. Protection works the same; once you have a residential, add it in Nodes to switch to Chained without setting up again."), _cw)
+                L.T("本机 → 跳板节点 → 网站\n只需跳板节点，无需住宅。网站看到的是跳板的 IP（通常为机房 IP，而非住宅 IP），重视 IP 类型的网站可能区别对待。断网保护同样有效；之后获得住宅时，在「管理节点」中添加即可改为链式代理，无需重新部署。", "PC → Jump node → Site\nNeeds only a jump node, no residential. Sites see the jump's IP (usually a datacenter IP, not a residential one), and sites that care about the IP type may treat you differently. Protection works the same; once you have a residential, add it in Nodes to switch to Chained without setting up again."), _cw)
             { Margin = Ui.Pad(0, 0, 0, 10) };
             _rbChain.Click += (s, e) => PickMode(Mode.Chain);
             _rbDirect.Click += (s, e) => PickMode(Mode.Direct);
@@ -665,7 +689,11 @@ namespace ClashGuard
 
         void PickMode(Mode mode)
         {
-            if (_mode != mode) _installed = false;
+            if (_mode != mode)
+            {
+                _installed = false;
+                if (_imported != null && _page == 1) ClearImport(); // another way out than the file's: fill in by hand
+            }
             _mode = mode;
             _rbChain.Checked = mode == Mode.Chain;
             _rbDirect.Checked = mode == Mode.Direct;
@@ -686,7 +714,7 @@ namespace ClashGuard
             _tbJ1 = Input(jump, L.T("粘贴分享链接", "Paste a share link"));
             _lbJ1 = Hint(jump);
             jump.Add(Para(L.T("跳板 2（可选，留空则只使用一个）", "Jump 2 (optional; leave it empty to use one)"), false, true, jump.ContentWidth));
-            _tbJ2 = Input(jump, L.T("可以留空", "May stay empty"));
+            _tbJ2 = Input(jump, L.T("可留空", "May stay empty"));
             _lbJ2 = Hint(jump);
             _jumpBox = jump;
             p.Controls.Add(jump);
@@ -697,8 +725,22 @@ namespace ClashGuard
             _resBox = res;
             p.Controls.Add(res);
 
+            Section import = Card(L.T("从其他电脑迁移（可选）", "From another PC (optional)"),
+                L.T("如有在其他电脑上从 ClashGuard「设置」导出的迁移文件，可直接导入，无需填写上方信息；直连程序、到期日和流量额度也会一并恢复。", "With a migration file exported from ClashGuard's Settings on another PC, import it instead of filling in the boxes above; its direct programs, expiry dates and quotas come along."));
+            _btnImport = Btn(L.T("从迁移文件导入…", "Import a migration file…"), (s, e) => ImportBackup(), ButtonKind.Secondary, Theme.GlyphFolder);
+            _btnImportClear = Btn(L.T("改为手动填写", "Fill in by hand"), (s, e) => ClearImport(), ButtonKind.Ghost, Theme.GlyphCancel);
+            _btnImportClear.Visible = false;
+            _btnImport.Margin = Ui.Pad(0, 0, 8, 0);
+            _btnImportClear.Margin = Padding.Empty;
+            var importRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 0, 0, 4) };
+            importRow.Controls.Add(_btnImport);
+            importRow.Controls.Add(_btnImportClear);
+            import.Add(importRow);
+            _lbImport = Hint(import);
+            p.Controls.Add(import);
+
             var privacy = new StatusLine(_cw) { AutoHide = false };
-            privacy.Set(Mark.Info, L.T("这些信息只写入本机 Clash Verge 的配置文件，不会上传，也不会出现在诊断包中。", "These details go only into this PC's Clash Verge profile; they are never uploaded and never appear in diagnostics."));
+            privacy.Set(Mark.Info, L.T("以上信息仅写入本机 Clash Verge 的配置文件，不会上传，也不会出现在诊断包中。", "These details go only into this PC's Clash Verge profile; they are never uploaded and never appear in diagnostics."));
             privacy.TextColor = Theme.Muted;
             p.Controls.Add(privacy);
 
@@ -761,6 +803,62 @@ namespace ClashGuard
             }
         }
 
+        void ImportBackup()
+        {
+            if (_preview) return;
+            BackupContent c = Backup.ImportInteractive(this);
+            if (c != null) UseImport(c);
+        }
+
+        void UseImport(BackupContent c)
+        {
+            ProfileEditor ed = c.Editor();
+            _imported = c;
+            _installed = false;
+            // the way out is the profile's: 直连 when it has no residential, 只用住宅 when no jump
+            PickMode(!ed.Chain ? Mode.Direct : ed.Exits.Count == 0 ? Mode.Jump : Mode.Chain);
+            SetCheck(_lbImport, true, L.T("已导入：", "Imported: ") + Backup.Summary(c));
+            _btnImport.Text = L.T("重新选择…", "Pick another…");
+            _btnImportClear.Visible = true;
+            _jumpBox.Visible = _resBox.Visible = false;
+            UpdateButtons();
+        }
+
+        void ClearImport()
+        {
+            _imported = null;
+            _installed = false;
+            _lbImport.Set(null, "");
+            _btnImport.Text = L.T("从迁移文件导入…", "Import a migration file…");
+            _btnImportClear.Visible = false;
+            _jumpBox.Visible = UsesJumps;
+            _resBox.Visible = UsesResidential;
+            UpdateButtons();
+        }
+
+        /// <summary>After setup from a migration file: its direct programs that exist on this PC, if wanted.</summary>
+        void OfferImportedDirectApps()
+        {
+            if (_imported == null || _app == null || _imported.DirectApps.Count == 0) return;
+            List<string> here = _imported.DirectApps.Where(f => File.Exists(f) && DirectApps.Refuse(f) == null).ToList();
+            List<string> missing = _imported.DirectApps.Where(f => !here.Contains(f, StringComparer.OrdinalIgnoreCase)).ToList();
+            if (here.Count == 0)
+            {
+                Dialog.Show(this, L.T("迁移文件中的直连程序在本机均未找到（安装位置可能不同）：\n", "The migration file's direct programs are not on this PC (they may be installed elsewhere):\n") +
+                    string.Join("\n", missing.Select(f => "• " + f)) + L.T("\n\n可在主界面「直连程序」中重新添加。", "\n\nAdd them again under Direct programs in the main window."),
+                    "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            DialogResult r = Dialog.Show(this,
+                L.T("迁移文件中有以下直连程序，是否在本机同样设为直连？\n", "The migration file has these direct programs. Let them go direct on this PC too?\n") +
+                string.Join("\n", here.Select(f => "• " + DirectApps.Name(f) + "（" + f + "）")) +
+                (missing.Count > 0 ? L.T("\n\n本机未找到（可稍后手动添加）：\n", "\n\nNot on this PC (add them later by hand):\n") + string.Join("\n", missing.Select(f => "• " + f)) : "") +
+                L.T("\n\n直连程序不受断网保护限制，对方可能看到真实 IP。接下来将弹出管理员确认（UAC）。", "\n\nDirect programs are not held by protection, so the other side may see the real IP. Windows asks for administrator approval (UAC) next."),
+                L.T("ClashGuard · 恢复直连程序？", "ClashGuard · Restore the direct programs?"), MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button1, L.T("设为直连", "Let them go direct"), L.T("暂不设置", "Not now"));
+            if (r == DialogResult.Yes) _app.SetDirectApps(this, here);
+        }
+
         // ------------------------------------------------------------ 3. install
 
         Control BuildInstall()
@@ -772,7 +870,7 @@ namespace ClashGuard
             p.Controls.Add(sum);
 
             Section what = Card(L.T("将执行以下操作", "What happens next"));
-            what.Add(Para(L.T("按模板生成配置 → 用 Clash Verge 的内核校验 → 退出 Clash Verge → 将配置设为当前配置，并开启 TUN 和开机自启。", "Build the profile from the template → check it with Clash Verge's core → quit Clash Verge → make it the current profile, with TUN and start at login on."), true, false, what.ContentWidth));
+            what.Add(Para(L.T("按模板生成配置 → 使用 Clash Verge 内核校验 → 退出 Clash Verge → 将配置设为当前配置，并开启 TUN 和开机自启。", "Build the profile from the template → check it with Clash Verge's core → quit Clash Verge → make it the current profile, with TUN and start at login on."), true, false, what.ContentWidth));
             _p3Install = Btn(L.T("检查并写入", "Check and write"), (s, e) => Install(), ButtonKind.Primary, Theme.GlyphSave);
             _p3Install.Margin = Ui.Pad(0, 4, 0, 4);
             what.Add(_p3Install);
@@ -790,12 +888,22 @@ namespace ClashGuard
             var sb = new StringBuilder();
             sb.AppendLine(L.T("连接方式：", "Connection: ") + (_mode == Mode.Chain ? L.T("链式代理（本机 → 跳板 → 住宅 → 网站）", "Chained (PC → jump → residential → site)") :
                                           _mode == Mode.Direct ? L.T("只用住宅（本机 → 住宅 → 网站）", "Residential only (PC → residential → site)") : L.T("直连（本机 → 跳板 → 网站，不用住宅）", "Direct (PC → jump → site, no residential)")));
-            if (UsesJumps)
+            if (_imported != null)
             {
-                if (_j1 != null) sb.AppendLine(L.T("跳板 1：", "Jump 1: ") + _j1.Summary);
-                if (_j2 != null) sb.AppendLine(L.T("跳板 2：", "Jump 2: ") + _j2.Summary);
+                ProfileEditor ed = _imported.Editor();
+                sb.AppendLine(L.T("来源：迁移文件（", "From: a migration file (") + Backup.Summary(_imported) + L.T("）", ")"));
+                foreach (JumpEntry j in ed.Jumps.Where(j => j.IsProxy && !j.Dead)) sb.AppendLine(L.T("跳板：", "Jump: ") + j.Name + " · " + j.Type);
+                foreach (ExitEntry x in ed.Exits) sb.AppendLine(L.T("住宅：", "Residential: ") + x.Name + " · " + x.Host + ":" + x.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
-            if (UsesResidential && _res != null) sb.AppendLine(L.T("住宅：", "Residential: ") + _res.Summary);
+            else
+            {
+                if (UsesJumps)
+                {
+                    if (_j1 != null) sb.AppendLine(L.T("跳板 1：", "Jump 1: ") + _j1.Summary);
+                    if (_j2 != null) sb.AppendLine(L.T("跳板 2：", "Jump 2: ") + _j2.Summary);
+                }
+                if (UsesResidential && _res != null) sb.AppendLine(L.T("住宅：", "Residential: ") + _res.Summary);
+            }
             if (_mode == Mode.Jump) sb.AppendLine(L.T("住宅：暂无，之后可在「管理节点」中添加", "Residential: none yet; add it later in Nodes"));
             _p3Summary.Text = sb.ToString().TrimEnd();
             if (!_installed) _p3Status.Set(null, "");
@@ -828,14 +936,14 @@ namespace ClashGuard
                 if (_j2 != null) jumps.Add(_j2);
             }
             string yaml;
-            try { yaml = ProfileBuilder.Build(UsesJumps, jumps, UsesResidential ? _res : null); }
+            try { yaml = _imported != null ? _imported.Profile : ProfileBuilder.Build(UsesJumps, jumps, UsesResidential ? _res : null); }
             catch (Exception e) { FailInstall(L.T("生成配置失败：", "Building the profile failed: ") + e.Message); return; }
 
             DeletePending();
             _pendingProfile = Path.Combine(Paths.DataDir, "guard-pending.yaml");
             File.WriteAllText(_pendingProfile, yaml, new UTF8Encoding(false));
             string path = _pendingProfile;
-            Status3(L.T("正在用 Clash Verge 的内核校验配置…", "Checking the profile with Clash Verge's core…"), null);
+            Status3(L.T("正在使用 Clash Verge 内核校验配置…", "Checking the profile with Clash Verge's core…"), null);
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -860,7 +968,7 @@ namespace ClashGuard
             if (gui.Length > 0)
             {
                 DialogResult r = Dialog.Show(this,
-                    L.T("写入配置前需要先退出 Clash Verge（已安装服务时，内核和网络不受影响）。\n现在退出吗？", "Clash Verge must quit before the profile is written (with its service installed, the core and network are not affected).\nQuit it now?"),
+                    L.T("写入配置前需要先退出 Clash Verge（已安装服务时，内核和网络不受影响）。\n是否现在退出？", "Clash Verge must quit before the profile is written (with its service installed, the core and network are not affected).\nQuit it now?"),
                     "ClashGuard", MessageBoxButtons.OKCancel, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1,
                     L.T("退出 Clash Verge", "Quit Clash Verge"), L.T("取消", "Cancel"));
                 if (r != DialogResult.OK)
@@ -886,6 +994,7 @@ namespace ClashGuard
                 if (code == 0)
                 {
                     _installed = true;
+                    if (_imported != null) Backup.RestoreData(_imported);
                     Status3(note + L.T("已写入 Clash Verge，并设为当前配置。", "Written to Clash Verge and made the current profile."), true);
                     UpdateButtons();
                     Go(4);
@@ -898,7 +1007,7 @@ namespace ClashGuard
             if (!started)
             {
                 DeletePending();
-                FailInstall(L.T("无法开始写入：另一个操作仍在运行。请等它完成后再次点击「检查并写入」。", "Cannot start writing: another task is still running. Wait for it, then click Check and write again."), false);
+                FailInstall(L.T("无法开始写入：另一个操作仍在运行，请等待完成后再次点击「检查并写入」。", "Cannot start writing: another task is still running. Wait for it, then click Check and write again."), false);
             }
         }
 
@@ -917,7 +1026,7 @@ namespace ClashGuard
         {
             FlowLayoutPanel p = Page();
             Section how = Card(L.T("在 Clash Verge 中操作", "In Clash Verge"));
-            how.Add(Para(L.T("1. ClashGuard 会自动打开 Clash Verge，没有看到窗口时点击下面的「打开 Clash Verge」\n2. 设置 → 虚拟网卡模式 → 安装服务（弹出 UAC 时选择「是」）\n3. 打开「虚拟网卡模式」开关", "1. ClashGuard opens Clash Verge for you; if no window shows, click Open Clash Verge below\n2. Settings → TUN mode → Install service (choose Yes when UAC asks)\n3. Turn the TUN mode switch on"), false, false, how.ContentWidth));
+            how.Add(Para(L.T("1. ClashGuard 将自动打开 Clash Verge，如未看到窗口，请点击下方的「打开 Clash Verge」\n2. 设置 → 虚拟网卡模式 → 安装服务（弹出 UAC 时选择「是」）\n3. 打开「虚拟网卡模式」开关", "1. ClashGuard opens Clash Verge for you; if no window shows, click Open Clash Verge below\n2. Settings → TUN mode → Install service (choose Yes when UAC asks)\n3. Turn the TUN mode switch on"), false, false, how.ContentWidth));
             var open = Btn(L.T("打开 Clash Verge", "Open Clash Verge"), (s, e) => OpenClashVerge(), ButtonKind.Primary, Theme.GlyphOpen);
             open.Margin = Ui.Pad(0, 2, 0, 8);
             how.Add(open);
@@ -942,7 +1051,7 @@ namespace ClashGuard
             p.Controls.Add(how);
 
             Section checks = Card(L.T("检查结果", "Checks"), L.T("每 3 秒自动检查一次", "Checked every 3 seconds"));
-            _p4Names = new[] { L.T("Clash Verge 服务在运行", "The Clash Verge service is running"), L.T("虚拟网卡（TUN）已连接", "The virtual adapter (TUN) is connected"), L.T("代理端口 7897 在监听", "Proxy port 7897 is listening"), L.T("Clash Verge 已加载 ClashGuard 的配置", "Clash Verge has loaded ClashGuard's profile"), L.T("外网测试通过（经 TUN 访问 Google）", "Overseas test passed (Google through TUN)"), L.T("分流规则集已下载", "The routing rule sets are downloaded") };
+            _p4Names = new[] { L.T("Clash Verge 服务正在运行", "The Clash Verge service is running"), L.T("虚拟网卡（TUN）已连接", "The virtual adapter (TUN) is connected"), L.T("代理端口 " + Verge.MixedPort + " 正在监听", "Proxy port " + Verge.MixedPort + " is listening"), L.T("Clash Verge 已加载 ClashGuard 的配置", "Clash Verge has loaded ClashGuard's profile"), L.T("外网测试通过（经 TUN 访问 Google）", "Overseas test passed (Google through TUN)"), L.T("分流规则集已下载", "The routing rule sets are downloaded") };
             _p4Checks = new StatusLine[_p4Names.Length];
             for (int i = 0; i < _p4Names.Length; i++)
             {
@@ -1004,7 +1113,7 @@ namespace ClashGuard
                 _rulesRetryAt = now;
                 string err = Verge.RefetchEmptyRuleProviders();
                 r.Rules = CoreCheck.RulesDownloaded();
-                _rulesError = r.Rules ? "" : err ?? L.T("内核已重新下载，但文件还没出现", "the core downloaded them again, but the files have not appeared");
+                _rulesError = r.Rules ? "" : err ?? L.T("内核已重新下载，但文件尚未出现", "the core downloaded them again, but the files have not appeared");
                 App.Log("wizard: rule sets refetched, now " + (r.Rules ? "present" : "missing: " + _rulesError));
             }
             r.RulesDetail = _rulesError;
@@ -1017,13 +1126,13 @@ namespace ClashGuard
             string[] fix =
             {
                 L.T("在 Clash Verge 中：设置 → 虚拟网卡模式 → 安装服务，弹出 UAC 时选择「是」。", "In Clash Verge: Settings → TUN mode → Install service, and choose Yes when UAC asks."),
-                L.T("在 Clash Verge 设置中打开「虚拟网卡模式」开关。刚安装完服务时，需要重新打开一次。", "Turn the TUN mode switch on in Clash Verge's settings. Right after installing the service, turn it on once more."),
+                L.T("在 Clash Verge 设置中打开「虚拟网卡模式」开关。刚安装服务后需要重新打开一次。", "Turn the TUN mode switch on in Clash Verge's settings. Right after installing the service, turn it on once more."),
                 L.T("Clash Verge 未打开，或内核尚未启动：点击上方的「打开 Clash Verge」，等待其启动完成。", "Clash Verge is not open, or its core has not started: click Open Clash Verge above and wait for it to start."),
-                L.T("Clash Verge 没有用上写入的配置（它首页的「订阅」显示「导入订阅」）。请点击「上一步」重新写入配置；仍然如此时，请导出诊断包。", "Clash Verge is not running the profile that was written (its home page shows Import subscription). Click Back and write the profile again; if it stays so, export diagnostics."),
+                L.T("Clash Verge 未使用写入的配置（其首页的「订阅」显示「导入订阅」）。请点击「上一步」重新写入配置；如仍未解决，请导出诊断包。", "Clash Verge is not running the profile that was written (its home page shows Import subscription). Click Back and write the profile again; if it stays so, export diagnostics."),
                 UsesJumps
                     ? L.T("通常是节点信息有误：请在 Clash Verge 的「代理」页查看 Jump 组节点的延迟。如需修改节点，点击「上一步」返回「节点信息」重新写入。", "Usually the node details are wrong: check the Jump group's node latency on Clash Verge's Proxies page. To change the nodes, click Back to return to Nodes and write them again.")
-                    : L.T("请在 Clash Verge 的「代理」页查看 Overseas 组住宅的延迟。如果始终不通，通常是服务商不支持从你的网络直连住宅（跨境 SOCKS5 常受干扰），可以返回「连接方式」改用链式代理，或先使用直连（只经跳板）。", "Check the Overseas group's residential latency on Clash Verge's Proxies page. If it never connects, the provider usually does not accept direct connections from your network (cross-border SOCKS5 often meets interference); go back to Connection and use Chained, or Direct (through the jump only) for now."),
-                L.T("首次下载需要几十秒，请稍候。没下载成功时，ClashGuard 每 30 秒让内核重新下载一次，失败原因显示在上面；也可以在 Clash Verge 的「规则」页手动更新。",
+                    : L.T("请在 Clash Verge 的「代理」页查看 Overseas 组住宅的延迟。如始终不可用，通常是服务商不支持从本地网络直连住宅（跨境 SOCKS5 常受干扰），可返回「连接方式」改用链式代理，或先使用直连（只经过跳板）。", "Check the Overseas group's residential latency on Clash Verge's Proxies page. If it never connects, the provider usually does not accept direct connections from your network (cross-border SOCKS5 often meets interference); go back to Connection and use Chained, or Direct (through the jump only) for now."),
+                L.T("首次下载需要几十秒，请稍候。下载失败时，ClashGuard 每 30 秒让内核重新下载一次，失败原因显示在上方；也可在 Clash Verge 的「规则」页手动更新。",
                     "The first download takes some tens of seconds. If it fails, ClashGuard has the core download them again every 30 seconds and shows the reason above; you can also update them on Clash Verge's Rules page."),
             };
             bool told = false;
@@ -1034,8 +1143,8 @@ namespace ClashGuard
                 if (i == 5 && !r.Rules && r.RulesDetail.Length > 0) name += L.T("：", ": ") + r.RulesDetail;
                 if (!ok[i] && !told)
                 {
-                    name += "\n" + (others.Count > 0 ? string.Join(L.T("、", ", "), others) + L.T(" 仍在运行并占用网络。请按下面的提示先将其关闭。", " is still running and holds the network. Close it as described below first.")
-                        : !r.Gui ? L.T("Clash Verge 没有打开：刚写入的配置要等它打开后才生效。请点击上方的「打开 Clash Verge」。", "Clash Verge is not open: the profile just written takes effect only once it starts. Click Open Clash Verge above.")
+                    name += "\n" + (others.Count > 0 ? string.Join(L.T("、", ", "), others) + L.T(" 仍在运行并占用网络，请按下方提示先将其关闭。", " is still running and holds the network. Close it as described below first.")
+                        : !r.Gui ? L.T("Clash Verge 未打开：刚写入的配置需在其打开后生效，请点击上方的「打开 Clash Verge」。", "Clash Verge is not open: the profile just written takes effect only once it starts. Click Open Clash Verge above.")
                         : fix[i]);
                     told = true;
                 }
@@ -1043,8 +1152,8 @@ namespace ClashGuard
             }
             string hint = "";
             if (!r.All && others.Count > 0)
-                hint = string.Join(L.T("、", ", "), others) + L.T(" 仍在运行，它的虚拟网卡和系统代理会占用 Clash Verge 的网络，导致规则集无法下载、外网无法连通。", " is still running; its virtual adapter and system proxy take Clash Verge's network, so rule sets cannot download and overseas access fails. ") +
-                       L.T("请点击下面的「关闭这些程序」，或右键它的托盘图标选择「退出」（v2rayN 是右下角的 V 字图标）。", "Click Close these programs below, or right-click its tray icon and choose Quit (v2rayN is the V icon at the bottom right).");
+                hint = string.Join(L.T("、", ", "), others) + L.T(" 仍在运行，其虚拟网卡和系统代理会占用 Clash Verge 的网络，导致规则集无法下载、外网无法连通。", " is still running; its virtual adapter and system proxy take Clash Verge's network, so rule sets cannot download and overseas access fails. ") +
+                       L.T("请点击下方的「关闭这些程序」，或右键其托盘图标选择「退出」（v2rayN 为右下角的 V 字图标）。", "Click Close these programs below, or right-click its tray icon and choose Quit (v2rayN is the V icon at the bottom right).");
             _p4Hint.Set(hint.Length > 0 ? Mark.Info : Mark.None, hint);
             _p4StopOthers.Visible = hint.Length > 0;
             // Still failing after 45 seconds of checks: offer the diagnostics.
@@ -1060,10 +1169,10 @@ namespace ClashGuard
         Control BuildDeploy()
         {
             FlowLayoutPanel p = Page();
-            Section what = Card(L.T("开启断网保护", "Turn protection on"), L.T("会弹出一次管理员确认（UAC），约需 1-2 分钟。", "Windows asks for administrator approval (UAC) once; about 1-2 minutes."));
-            what.Add(Para(L.T("将执行以下操作：停止 v2rayN / sing-box、清除系统代理 → 备份客户端配置 → 设置浏览器 WebRTC（Chrome、Edge、Firefox）→ 断网保护（WFP 过滤规则：只放行 TUN、代理内核、局域网和你指定的直连程序，其余一律拦截，开机即生效；不修改 Windows 防火墙）→ 自愈任务 → 普通验收 1-9。", "What happens: stop v2rayN / sing-box, clear the system proxy → back up the client profile → set browser WebRTC (Chrome, Edge, Firefox) → protection (WFP filters that let only TUN, the proxy core, the LAN and your direct programs through and block everything else, in effect from boot; the Windows firewall is not changed) → watchdog → acceptance 1-9."), true, false, what.ContentWidth));
+            Section what = Card(L.T("开启断网保护", "Turn protection on"), L.T("将弹出一次管理员确认（UAC），约需 1-2 分钟。", "Windows asks for administrator approval (UAC) once; about 1-2 minutes."));
+            what.Add(Para(L.T("将执行以下操作：停止 v2rayN / sing-box、清除系统代理 → 备份客户端配置 → 设置浏览器 WebRTC（Chrome、Edge、Firefox）→ 断网保护（WFP 过滤规则：只放行 TUN、代理内核、局域网和指定的直连程序，其余一律拦截，开机即生效；不修改 Windows 防火墙）→ 自愈任务 → 普通验收 1-9。", "What happens: stop v2rayN / sing-box, clear the system proxy → back up the client profile → set browser WebRTC (Chrome, Edge, Firefox) → protection (WFP filters that let only TUN, the proxy core, the LAN and your direct programs through and block everything else, in effect from boot; the Windows firewall is not changed) → watchdog → acceptance 1-9."), true, false, what.ContentWidth));
             var safe = new StatusLine(what.ContentWidth) { AutoHide = false };
-            safe.Set(Mark.Ok, L.T("任何一步失败都会自动回滚，网络保持可用。", "If any step fails, it rolls back by itself, and the network stays usable."));
+            safe.Set(Mark.Ok, L.T("任一步骤失败都将自动回滚，网络保持可用。", "If any step fails, it rolls back by itself, and the network stays usable."));
             what.Add(safe);
             _p5Deploy = Btn(L.T("开始部署", "Start setup"), (s, e) => Deploy(), ButtonKind.Primary, Theme.GlyphShield);
             _p5Deploy.Margin = Ui.Pad(0, 8, 0, 4);
@@ -1089,7 +1198,7 @@ namespace ClashGuard
             {
                 _busy = false;
                 _p5Deploy.Enabled = true;
-                _p5Status.Set(Mark.Warn, L.T("无法开始：另一个操作仍在运行\n请等它完成（见执行窗口）后，再次点击「开始部署」。", "Cannot start: another task is still running\nWait for it to finish (see the run window), then click Start setup again."));
+                _p5Status.Set(Mark.Warn, L.T("无法开始：另一个操作仍在运行\n请等待其完成（见执行窗口）后，再次点击「开始部署」。", "Cannot start: another task is still running\nWait for it to finish (see the run window), then click Start setup again."));
                 UpdateButtons();
             }
         }
@@ -1104,12 +1213,13 @@ namespace ClashGuard
                 _p5Status.Set(Mark.Ok, L.T("部署完成，普通验收 1-9 全部通过。", "Setup is done, and acceptance 1-9 passed."));
                 UpdateButtons();
                 Go(6);
+                OfferImportedDirectApps();
                 return;
             }
             if (code == null) _p5Status.Set(Mark.Warn, L.T("未开始：管理员确认（UAC）中未选择「是」\n请再次点击「开始部署」，弹出确认时选择「是」。", "Not started: Yes was not chosen when Windows asked for approval (UAC)\nClick Start setup again and choose Yes when asked."));
             else
             {
-                _p5Status.Set(Mark.Fail, L.T("部署未全部成功（退出码 ", "Setup did not fully succeed (exit code ") + code + L.T("）\n执行窗口中标红的即为未通过的项目。如果只是个别验收项未通过，保护可能已经开启，可在主界面确认；修正后请再次点击「开始部署」。", ")\nThe items in red in the run window failed. If only a few acceptance checks failed, protection may be on already; confirm it in the main window. After fixing, click Start setup again."));
+                _p5Status.Set(Mark.Fail, L.T("部署未全部成功（退出码 ", "Setup did not fully succeed (exit code ") + code + L.T("）\n执行窗口中标红的即为未通过的项目。如仅个别验收项未通过，保护可能已开启，可在主界面确认；修正后请再次点击「开始部署」。", ")\nThe items in red in the run window failed. If only a few acceptance checks failed, protection may be on already; confirm it in the main window. After fixing, click Start setup again."));
                 _p5Help.Visible = true;
             }
             UpdateButtons();
@@ -1121,17 +1231,17 @@ namespace ClashGuard
         {
             FlowLayoutPanel p = Page();
             var ok = new Callout(_cw);
-            ok.Set(Mark.Ok, L.T("断网保护已开启。代理断开时会自动断网，不会泄漏真实 IP。", "Protection is on. The network is cut when the proxy drops, so the real IP does not leak."));
+            ok.Set(Mark.Ok, L.T("断网保护已开启。代理断开时将自动断网，真实 IP 不会泄漏。", "Protection is on. The network is cut when the proxy drops, so the real IP does not leak."));
             p.Controls.Add(ok);
             _p6Jump = new Callout(_cw) { Visible = false };
-            _p6Jump.Set(Mark.Info, L.T("当前为直连（只经跳板），网站看到的是跳板的 IP。之后有了住宅：在主界面「管理节点」→「住宅出口」中粘贴住宅信息，点击「添加为新出口」，再点击「保存并生效」，即可变为链式代理：本机 → 跳板 → 住宅 → 网站。", "It is Direct now (through the jump only), so sites see the jump's IP. Once you have a residential: paste it under Nodes → Residential exits in the main window, click Add as new exit and then Save and apply, and it becomes Chained: PC → jump → residential → site."));
+            _p6Jump.Set(Mark.Info, L.T("当前为直连（只经过跳板），网站看到的是跳板的 IP。之后获得住宅时，在主界面「管理节点」→「住宅出口」中粘贴住宅信息，点击「添加为新出口」，再点击「保存并生效」，即可改为链式代理：本机 → 跳板 → 住宅 → 网站。", "It is Direct now (through the jump only), so sites see the jump's IP. Once you have a residential: paste it under Nodes → Residential exits in the main window, click Add as new exit and then Save and apply, and it becomes Chained: PC → jump → residential → site."));
             p.Controls.Add(_p6Jump);
 
             Section next = Card(L.T("后续事项", "What's next"));
             next.Add(Para(
-                L.T("• 右下角的盾牌显示为绿色 √ 即表示保护中；单击可打开主界面查看出口 IP。\n", "• A green ✓ shield at the bottom right means protected; click it to open the main window and see the exit IP.\n") +
-                L.T("• 桌面上新增了「ClashGuard 恢复网络」：无法上网且托盘程序无法打开时，双击它并在 UAC 中选择「是」。\n", "• The Desktop now has \"ClashGuard 恢复网络\": if you cannot get online and the tray program will not open, double-click it and choose Yes in UAC.\n") +
-                L.T("• 重新启动一次 Chrome、Edge 和 Firefox，WebRTC 防泄漏设置才会生效。\n", "• Restart Chrome, Edge and Firefox once for the WebRTC leak settings to take effect.\n") +
+                L.T("• 右下角的盾牌显示为绿色 √ 即表示保护中，单击可打开主界面查看出口 IP。\n", "• A green ✓ shield at the bottom right means protected; click it to open the main window and see the exit IP.\n") +
+                L.T("• 桌面上新增了「ClashGuard 恢复网络」：无法上网且托盘程序无法打开时，双击该快捷方式并在 UAC 中选择「是」。\n", "• The Desktop now has \"ClashGuard 恢复网络\": if you cannot get online and the tray program will not open, double-click it and choose Yes in UAC.\n") +
+                L.T("• 请重新启动 Chrome、Edge 和 Firefox，WebRTC 防泄漏设置方可生效。\n", "• Restart Chrome, Edge and Firefox once for the WebRTC leak settings to take effect.\n") +
                 L.T("• 建议将应急说明拍照保存到手机。", "• Take a photo of the emergency guide with your phone."), false, false, next.ContentWidth));
             next.Add(Btn(L.T("打开应急说明", "Open the emergency guide"), (s, e) =>
             {
@@ -1141,7 +1251,7 @@ namespace ClashGuard
             }, ButtonKind.Secondary, Theme.GlyphHelp));
             p.Controls.Add(next);
 
-            Section more = Card(L.T("可选：破坏性验收 1-3", "Optional: disruptive acceptance 1-3"), L.T("用于确认代理失效时不会泄漏真实 IP：依次模拟出口失效、停止代理服务、退出 Clash Verge 界面。期间会短暂断网，每项结束后自动恢复，约需 2-5 分钟。", "Confirms the real IP does not leak when the proxy fails: a dead exit, a stopped proxy service and a closed Clash Verge window, one after another. The network drops for short spells and comes back after each; about 2-5 minutes."));
+            Section more = Card(L.T("可选：破坏性验收 1-3", "Optional: disruptive acceptance 1-3"), L.T("用于确认代理失效时不会泄漏真实 IP：依次模拟出口失效、停止代理服务、退出 Clash Verge 界面。期间短暂断网，每项结束后自动恢复，约需 2-5 分钟。", "Confirms the real IP does not leak when the proxy fails: a dead exit, a stopped proxy service and a closed Clash Verge window, one after another. The network drops for short spells and comes back after each; about 2-5 minutes."));
             more.Add(Btn(L.T("运行破坏性验收", "Run the disruptive acceptance"), (s, e) => Run(ScriptAction.Disruptive(), null), ButtonKind.Secondary, Theme.GlyphTasks));
             p.Controls.Add(more);
             return p;

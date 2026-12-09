@@ -69,7 +69,7 @@ The `guard` profile is local, so edit it directly (no subscription update overwr
 4. Save, click the `guard` card to reload (a few seconds offline).
 5. Verify: `curl.exe --noproxy '*' -s https://ipinfo.io/ip`.
 
-`Overseas` may hold several residentials (one in use at a time): keep it `type: select` (never url-test / fallback / load-balance, which change the IP by themselves), give every residential the same `dialer-proxy` (none in direct mode) and its own route rule. The tray's 管理节点 does all of this and switches between them with "用这个".
+`Overseas` may hold several residentials (one in use at a time): keep it `type: select` (never url-test / fallback / load-balance, which change the IP by themselves), give every residential the same `dialer-proxy` (none in direct mode) and its own route rule. The tray's 管理节点 does all of this and switches between them with "使用".
 
 ### 4. Enable TUN
 
@@ -84,6 +84,8 @@ Get-NetAdapter -Name Meta | Select Status
 Get-NetTCPConnection -LocalPort 7897 -State Listen
 curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/generate_204
 ```
+
+7897 is Clash Verge's default proxy port; if you changed it in Clash Verge's settings, use yours (ClashGuard reads it by itself).
 
 Note: Clash Verge's `config.yaml`/`dns_config.yaml` override the profile. If IPv6 is still on or `strict-route` is off after TUN comes up, set `ipv6: false`, `tun.strict-route: true`, `tun.stack: mixed`, `tun.dns-mode: hijack` and `dns.ipv6: false` in those files. `scripts/deploy.ps1` fixes and verifies them automatically.
 

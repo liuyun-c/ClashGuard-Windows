@@ -139,14 +139,12 @@ namespace ClashGuard
 
         protected static int TextHeight(string text, Font font, int width)
         {
-            if (string.IsNullOrEmpty(text) || width <= 0) return 0;
-            return TextRenderer.MeasureText(text, font, new Size(width, int.MaxValue),
-                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding).Height;
+            return Wrap.Height(text, font, width);
         }
 
         protected static void DrawWrapped(Graphics g, string text, Font font, Color color, Rectangle r)
         {
-            TextRenderer.DrawText(g, text, font, r, color, TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
+            Wrap.Draw(g, text, font, color, r);
         }
     }
 
@@ -615,6 +613,8 @@ namespace ClashGuard
         public Font TailFont;
         /// <summary>Text where it would be after a mark also without one (lines of a list stay aligned).</summary>
         public bool Indent;
+        /// <summary>Never shorter than this, also when empty: a line kept free, so what is under it does not move.</summary>
+        public int MinHeight;
 
         public StatusLine(int width, Font font = null)
         {
@@ -656,8 +656,11 @@ namespace ClashGuard
             string head, tail;
             int tw = width - TextLeft;
             int th = Split(out head, out tail) ? TextHeight(head, Font, tw) + TextHeight(tail, TailFont ?? Font, tw) : TextHeight(Text, Font, tw);
-            return Math.Max(th, _mark == Mark.None || Text.Length == 0 ? th : MarkSize) + Ui.Px(2);
+            return Math.Max(MinHeight, Math.Max(th, _mark == Mark.None || Text.Length == 0 ? th : MarkSize) + Ui.Px(2));
         }
+
+        /// <summary>The height of one line of text: for <see cref="MinHeight"/>.</summary>
+        public int LineHeight { get { return Math.Max(TextRenderer.MeasureText("中", Font).Height, MarkSize) + Ui.Px(2); } }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -702,12 +705,30 @@ namespace ClashGuard
 
         public Mark Mark { get { return _mark; } }
 
+        /// <summary>At least this many lines tall (0: as tall as the text): the box keeps its height while its text changes.</summary>
+        public int MinLines;
+
         int Pad { get { return Ui.Px(12); } }
         int TextLeft { get { return Pad + (_mark == Mark.None ? 0 : Ui.Px(16) + Ui.Px(10)); } }
+        int Line { get { return TextRenderer.MeasureText("中", Font).Height; } }
+
+        /// <summary>The room for text in one line at the current width (with a mark).</summary>
+        public int TextWidth { get { return Width - Pad - (Ui.Px(16) + Ui.Px(10)) - Pad; } }
+
+        /// <summary>True when <paramref name="text"/> takes at most <paramref name="lines"/> lines here (with a mark).</summary>
+        public bool Fits(string text, int lines)
+        {
+            return TextHeight(text, Font, TextWidth) <= Line * lines;
+        }
+
+        int TextBlock(int width)
+        {
+            return Math.Max(Ui.Px(16), TextHeight(Text, Font, width - TextLeft - Pad));
+        }
 
         protected override int HeightFor(int width)
         {
-            return Math.Max(Ui.Px(16), TextHeight(Text, Font, width - TextLeft - Pad)) + Ui.Px(10) * 2;
+            return Math.Max(TextBlock(width), Line * MinLines) + Ui.Px(10) * 2;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -715,10 +736,12 @@ namespace ClashGuard
             Graphics g = e.Graphics;
             ClearBack(g);
             Theme.FillRound(g, ClientRectangle, Ui.Px(Theme.RadiusMd), Marks.Soft(_mark), Theme.Mix(Marks.Soft(_mark), Marks.Color(_mark), 0.3f));
-            int line = TextRenderer.MeasureText("中", Font).Height;
-            Marks.Draw(g, _mark, new Rectangle(Pad, Ui.Px(10) + Math.Max(0, (line - Ui.Px(16)) / 2) + Ui.Px(1), Ui.Px(16), Ui.Px(16)));
+            int line = Line;
+            // shorter than the box (MinLines): in the middle
+            int top = Ui.Px(10) + Math.Max(0, (Height - Ui.Px(10) * 2 - TextBlock(Width)) / 2);
+            Marks.Draw(g, _mark, new Rectangle(Pad, top + Math.Max(0, (line - Ui.Px(16)) / 2) + Ui.Px(1), Ui.Px(16), Ui.Px(16)));
             Color c = _mark == Mark.Warn ? Theme.WarnText : _mark == Mark.Fail ? Theme.BadText : Theme.Text;
-            DrawWrapped(g, Text, Font, c, new Rectangle(TextLeft, Ui.Px(10), Width - TextLeft - Pad, Height - Ui.Px(10)));
+            DrawWrapped(g, Text, Font, c, new Rectangle(TextLeft, top, Width - TextLeft - Pad, Height - top));
         }
     }
 
@@ -736,6 +759,31 @@ namespace ClashGuard
             MaximumSize = new Size(width, 0);
             Margin = Ui.Pad(0, 2, 0, 6);
             Padding = Padding.Empty;
+            // a row of hops tall also when it shows a note or nothing: the page under it stays put
+            MinimumSize = new Size(0, RowHeight);
+        }
+
+        static int RowHeight
+        {
+            get
+            {
+                using (var p = new Pill("中", Theme.Text, Theme.Hover, Theme.Body)) return p.Height + Ui.Px(4);
+            }
+        }
+
+        /// <summary>A line of gray text in place of the hops (the route is not known, or nothing changes).</summary>
+        public void SetNote(string text, Color color)
+        {
+            SuspendLayout();
+            foreach (Control c in Controls) c.Dispose();
+            Controls.Clear();
+            if (!string.IsNullOrEmpty(text))
+            {
+                var l = new WrapLabel { Text = text, AutoSize = true, ForeColor = color, Font = Theme.Body, UseMnemonic = false, MaximumSize = new Size(MaximumSize.Width, 0) };
+                l.Margin = new Padding(0, Math.Max(0, (RowHeight - Ui.Px(4) - l.PreferredHeight) / 2), 0, 0);
+                Controls.Add(l);
+            }
+            ResumeLayout();
         }
 
         public void Set(IList<KeyValuePair<Hop, string>> hops, bool pending = false)

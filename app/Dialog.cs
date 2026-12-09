@@ -57,7 +57,7 @@ namespace ClashGuard
 
     sealed class DialogForm : Form
     {
-        static readonly Font Heading = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold);
+        static readonly Font Heading = Ui.NewFont("Microsoft YaHei UI", 12f, FontStyle.Bold);
 
         readonly string _copy;
         readonly MessageBoxIcon _icon;
@@ -115,10 +115,9 @@ namespace ClashGuard
             int markY = y;
             if (heading != null)
             {
-                int hh = TextRenderer.MeasureText(heading, Heading, new Size(tw, int.MaxValue),
-                    TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding).Height;
-                int line = TextRenderer.MeasureText("国", Heading, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Height;
-                body.Controls.Add(new Label
+                int hh = Wrap.Height(heading, Heading, tw);
+                int line = Wrap.LineHeight(Heading);
+                body.Controls.Add(new WrapLabel
                 {
                     Text = heading, Font = Heading, ForeColor = Theme.Text, UseMnemonic = false, AutoSize = false,
                     Location = new Point(x, y), Size = new Size(tw, hh), BackColor = Color.Transparent,

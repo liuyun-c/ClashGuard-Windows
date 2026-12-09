@@ -161,6 +161,14 @@ if (Test-Path $jumpYaml) {
     if ($t -match '      - "Dead"') { throw 'could not build the no-dead-node fixture' }
     [IO.File]::WriteAllText($noDeadYaml, $t, (New-Object Text.UTF8Encoding($false)))
 }
+# A profile made before the templates had the Claude group: Claude's rules straight to the exit group.
+$noGateYaml = Join-Path $work 'chain-no-claude-group.yaml'
+if (Test-Path $chainYaml) {
+    $t = (Get-Content $chainYaml -Raw -Encoding UTF8) -replace '(?m)^(  #.*\r?\n)*  - name: "Claude"\r?\n    type: select\r?\n    proxies:\r?\n      - "Overseas"\r?\n      - REJECT\r?\n', ''
+    $t = $t -replace '(?m)^(  - DOMAIN-SUFFIX,[a-z.]+),Claude(\r?)$', '$1,Overseas$2'
+    if ($t -match 'name: "Claude"' -or $t -match ',Claude\r?$') { throw 'could not build the no-Claude-group fixture' }
+    [IO.File]::WriteAllText($noGateYaml, $t, (New-Object Text.UTF8Encoding($false)))
+}
 $legacyYaml = Join-Path $work 'chain-legacy-jump-members.yaml'
 if (Test-Path $chainYaml) {
     $t = (Get-Content $chainYaml -Raw -Encoding UTF8) -replace '(      - "ResidentialSOCKS5"\r?\n)', ('$1' + "      - `"HY2 Tokyo`"`n      - `"VLESS-R`"`n")
@@ -182,10 +190,10 @@ $edits = [ordered]@{
         @('mode=chain', 'jumps=[^,]+\(vless\),SS-new\(ss\),[^,]+\(dead\)$', 'routes=192\.x\.x\.77,198\.x\.x\.88,203\.x\.x\.60\(exit\)$'))
     # Switching modes keeps the exit and every residential route, and matches the other template's layout.
     'edit-chain-to-direct' = @($chainYaml, @('add-route=198.51.100.20', 'to-direct=1'),
-        @('mode=direct', 'jumpGroup=$', 'jumps=$', 'routes=192\.x\.x\.5\(exit\),198\.x\.x\.20$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas$'))
+        @('mode=direct', 'jumpGroup=$', 'jumps=$', 'routes=192\.x\.x\.5\(exit\),198\.x\.x\.20$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas,Claude$'))
     'edit-direct-to-chain' = @($directYaml, @('add-route=198.51.100.30', 'to-chain=hysteria2://a@hy.example.com:443#HY2 | trojan://p@tj.example.com:443#TJ'),
         @('mode=chain', 'jumpGroup=Jump$', 'jumps=HY2\(hysteria2\),TJ\(trojan\),Dead\(dead\)$', 'routes=\*\.example\.com\(exit\),198\.x\.x\.30$',
-          'proxies=HY2,TJ,ResidentialSOCKS5,Dead$', 'groups=Jump,Overseas$'))
+          'proxies=HY2,TJ,ResidentialSOCKS5,Dead$', 'groups=Jump,Overseas,Claude$'))
     'edit-cn-to-direct-and-back' = @($cnYaml, @('to-direct=1', 'to-chain=ss://YWVzLTI1Ni1nY206c2VjcmV0@198.51.100.7:8388#SS-new', 'add-jump=hysteria2://x@hy2.example.com:443#H2'),
         @('mode=chain', 'jumpGroup=\u8DF3\u677F$', 'jumps=SS-new\(ss\),H2\(hysteria2\),\u6B7B\u8282\u70B9\(dead\)$', 'routes=192\.x\.x\.77\(exit\)$', 'groups=\u8DF3\u677F,\u6D77\u5916\u51FA\u53E3$'))
     # Several residential exits in one select group (one in use at a time), all through the same jump.
@@ -201,19 +209,19 @@ $edits = [ordered]@{
     # Mode switches carry every exit: direct drops all their dialers, chain gives all of them one.
     'edit-multi-exit-direct-and-back' = @($chainYaml, @('add-exit=203.0.113.70:2080:u3:p3', 'to-direct=1', 'to-chain=hysteria2://a@hy.example.com:443#HY2'),
         @('mode=chain', 'jumps=HY2\(hysteria2\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\),203\.x\.x\.70\(exit\)$',
-          'proxies=HY2,ResidentialSOCKS5,ResidentialSOCKS5-2,Dead$', 'groups=Jump,Overseas$'))
+          'proxies=HY2,ResidentialSOCKS5,ResidentialSOCKS5-2,Dead$', 'groups=Jump,Overseas,Claude$'))
     'edit-cn-add-exit' = @($cnYaml, @('add-exit=203.0.113.80:7000:a:b'),
         @('mode=chain', 'exits=[^(,]+\(192\.x\.x\.77:8476\),[^(,]+-2\(203\.x\.x\.80:7000\)$', 'routes=192\.x\.x\.77\(exit\),203\.x\.x\.80\(exit\)$'))
     # Only the jump: the jump group itself is a member of the exit group (this machine -> jump -> site, no residential).
     'edit-jump-only' = @($chainYaml, @('jump-only=1'),
         @('mode=chain', 'exits=ResidentialSOCKS5\(192\.x\.x\.5:1080\)$', 'exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$',
-          'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\)$', 'groups=Jump,Overseas$'))
+          'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\)$', 'groups=Jump,Overseas,Claude$'))
     'edit-jump-only-then-add-exit' = @($chainYaml, @('jump-only=1', 'add-exit=203.0.113.70:2080:u3:p3'),
         @('exitMembers=ResidentialSOCKS5,ResidentialSOCKS5-2,Jump jumpOnly=yes$'))
     'edit-jump-only-add-remove-jump' = @($chainYaml, @('jump-only=1', 'add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'remove-jump=HY2 Tokyo'),
         @('exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$', 'jumps=VLESS-R\(vless\),TJ\(trojan\),Dead\(dead\)$'))
     'edit-jump-only-to-direct' = @($chainYaml, @('jump-only=1', 'to-direct=1'),
-        @('mode=direct', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$', 'groups=Overseas$'))
+        @('mode=direct', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$', 'groups=Overseas,Claude$'))
     'edit-jump-only-off' = @($chainYaml, @('jump-only=1', 'jump-only=0'), @('exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
     'edit-remove-exit-jump-group' = @($chainYaml, @('jump-only=1', 'remove-exit=Jump'), @('exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
     'edit-cn-jump-only' = @($cnYaml, @('jump-only=1'),
@@ -221,7 +229,7 @@ $edits = [ordered]@{
     # Deployed with 只用跳板: read without a residential, then a residential added (through the jump, used after the save).
     'edit-jumpdeploy-read' = @($jumpYaml, @('check'),
         @('mode=jump', 'exits=$', 'exitMembers=Jump jumpOnly=yes$', 'jumpGroup=Jump$', 'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),Dead\(dead\)$',
-          'routes=$', 'groups=Jump,Overseas$', 'udpGuard=ok$', 'changes=0$'))
+          'routes=$', 'groups=Jump,Overseas,Claude$', 'udpGuard=ok$', 'changes=0$'))
     'edit-jumpdeploy-add-exit' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw'),
         @('mode=chain', 'exitName=ResidentialSOCKS5$', 'exits=ResidentialSOCKS5\(192\.x\.x\.5:1080\)$', 'exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$',
           'routes=192\.x\.x\.5\(exit\)$', 'proxies=HY2 Tokyo,VLESS-R,ResidentialSOCKS5,Dead$'))
@@ -230,7 +238,7 @@ $edits = [ordered]@{
     'edit-jumpdeploy-add-remove-exit' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw', 'remove-exit=ResidentialSOCKS5'),
         @('mode=jump', 'exitMembers=Jump jumpOnly=yes$', 'routes=192\.x\.x\.5$', 'proxies=HY2 Tokyo,VLESS-R,Dead$'))
     'edit-jumpdeploy-add-exit-to-direct' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw', 'to-direct=1'),
-        @('mode=direct', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas$'))
+        @('mode=direct', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas,Claude$'))
     'edit-jumpdeploy-add-exit-only-off' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw', 'jump-only=0'),
         @('mode=chain', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
     'edit-jumpdeploy-jumps-routes' = @($jumpYaml, @('add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'remove-jump=HY2 Tokyo', 'add-route=203.0.113.9'),
@@ -250,6 +258,33 @@ $edits = [ordered]@{
     'edit-cn-udp-missing' = @($cnYaml, @('check'), @('udpGuard=missing$', 'changes=0$'))
     'edit-cn-udp-guard' = @($cnYaml, @('udp-guard=1'), @('udpGuard=ok$', 'changes=1$'))
     'edit-udp-guard-then-to-direct' = @($noUdpYaml, @('udp-guard=1', 'to-direct=1'), @('mode=direct', 'udpGuard=ok$', 'changes=2$'))
+    # 跳板自动切换: a fallback group of the jumps, a member of the (still select) jump group before the dead node.
+    'edit-auto-jump' = @($chainYaml, @('auto-jump=1'),
+        @('mode=chain', 'auto=JumpAuto\(fallback:HY2 Tokyo,VLESS-R\)$', 'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),JumpAuto\(fallback\),Dead\(dead\)$',
+          'groups=Jump,JumpAuto,Overseas,Claude$', 'proxies=HY2 Tokyo,VLESS-R,ResidentialSOCKS5,Dead$', 'changes=1$'))
+    'edit-auto-jump-add-jump' = @($chainYaml, @('auto-jump=1', 'add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ'),
+        @('auto=JumpAuto\(fallback:HY2 Tokyo,VLESS-R,TJ\)$', 'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),TJ\(trojan\),JumpAuto\(fallback\),Dead\(dead\)$'))
+    'edit-auto-jump-remove-jump' = @($chainYaml, @('auto-jump=1', 'remove-jump=VLESS-R'),
+        @('auto=JumpAuto\(fallback:HY2 Tokyo\)$', 'jumps=HY2 Tokyo\(hysteria2\),JumpAuto\(fallback\),Dead\(dead\)$', 'proxies=HY2 Tokyo,ResidentialSOCKS5,Dead$'))
+    'edit-auto-jump-remove-as-jump' = @($chainYaml, @('auto-jump=1', 'remove-jump=JumpAuto'), @('auto=$', 'groups=Jump,Overseas,Claude$', 'changes=0$'))
+    'edit-auto-jump-to-direct' = @($chainYaml, @('auto-jump=1', 'to-direct=1'),
+        @('mode=direct', 'auto=$', 'jumps=$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas,Claude$'))
+    'edit-auto-jump-with-jump-only' = @($chainYaml, @('jump-only=1', 'auto-jump=1'),
+        @('exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$', 'auto=JumpAuto\(fallback:HY2 Tokyo,VLESS-R\)$'))
+    'edit-cn-auto-jump' = @($cnYaml, @('auto-jump=1'), @('mode=chain', 'auto=\u81EA\u52A8\u8DF3\u677F\(fallback:[^,]+,[^,]+\)$', 'changes=1$'))
+    # \u7701\u6D41: video and download sites through the jump only (chained); off again leaves nothing; \u76F4\u8FDE takes it away.
+    'edit-saver-on' = @($chainYaml, @('saver=1'), @('mode=chain', 'saver=on$', 'changes=1$'))
+    'edit-saver-off-again' = @($chainYaml, @('saver=1', 'saver=0'), @('saver=off$', 'changes=0$'))
+    'edit-saver-to-direct' = @($chainYaml, @('saver=1', 'to-direct=1'), @('mode=direct', 'saver=off$', 'proxies=ResidentialSOCKS5$'))
+    'edit-saver-jump-only' = @($chainYaml, @('jump-only=1', 'saver=1'), @('saver=on$', 'exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$'))
+    'edit-cn-saver' = @($cnYaml, @('saver=1'), @('mode=chain', 'saver=on$', 'changes=1$'))
+    # Claude \u95F8\u95E8: the templates have its group; older profiles get it from the node manager.
+    'edit-template-has-claude-group' = @($chainYaml, @('check'), @('claudeGroup=Claude$', 'groups=Jump,Overseas,Claude$'))
+    'edit-direct-template-has-claude-group' = @($directYaml, @('check'), @('claudeGroup=Claude$', 'groups=Overseas,Claude$'))
+    'edit-claude-group-missing' = @($noGateYaml, @('check'), @('claudeGroup= missing$', 'changes=0$'))
+    'edit-claude-gate' = @($noGateYaml, @('claude-gate=1'), @('claudeGroup=Claude$', 'groups=Jump,Overseas,Claude$', 'changes=1$'))
+    'edit-claude-gate-to-direct' = @($noGateYaml, @('claude-gate=1', 'to-direct=1'), @('mode=direct', 'claudeGroup=Claude$', 'groups=Overseas,Claude$'))
+    'edit-cn-no-claude-rules' = @($cnYaml, @('check'), @('claudeGroup=$'))
 }
 $editMustFail = [ordered]@{
     'edit-last-jump' = @($chainYaml, @('remove-jump=VLESS-R', 'remove-jump=HY2 Tokyo'))
@@ -272,11 +307,19 @@ $editMustFail = [ordered]@{
     'edit-jump-only-off-none' = @($chainYaml, @('jump-only=0'))
     'edit-replace-jump-group' = @($chainYaml, @('jump-only=1', 'replace-exit=Jump | 203.0.113.71:3080:u4:p4'))
     'edit-udp-guard-twice' = @($chainYaml, @('udp-guard=1'))
+    'edit-saver-direct' = @($directYaml, @('saver=1'))
+    'edit-saver-twice' = @($chainYaml, @('saver=1', 'saver=1'))
+    'edit-saver-off-none' = @($chainYaml, @('saver=0'))
+    'edit-claude-gate-twice' = @($chainYaml, @('claude-gate=1'))
     'edit-jumpdeploy-only-off' = @($jumpYaml, @('jump-only=0'))
     'edit-jumpdeploy-to-direct' = @($jumpYaml, @('to-direct=1'))
     'edit-jumpdeploy-replace-exit' = @($jumpYaml, @('exit=192.0.2.5:1080:a:b'))
     'edit-jumpdeploy-last-jump' = @($jumpYaml, @('remove-jump=HY2 Tokyo', 'remove-jump=VLESS-R'))
     'edit-group-without-dead-node' = @($noDeadYaml, @('check'))
+    'edit-auto-jump-twice' = @($chainYaml, @('auto-jump=1', 'auto-jump=1'))
+    'edit-auto-jump-one-jump' = @($chainYaml, @('remove-jump=VLESS-R', 'auto-jump=1'))
+    'edit-auto-jump-direct' = @($directYaml, @('auto-jump=1'))
+    'edit-auto-jump-off-none' = @($chainYaml, @('auto-jump=0'))
 }
 foreach ($k in $edits.Keys) {
     $c = $edits[$k]
@@ -295,6 +338,10 @@ $r = Invoke-Edit 'edit-noop' $cnYaml @('check')
 if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($cnYaml))) {
     Write-Host 'FAIL edit-noop : output differs from input without any edit'; $fail++
 } else { Write-Host 'PASS edit-noop (byte-identical)' }
+$r = Invoke-Edit 'edit-auto-jump-undo' $cnYaml @('auto-jump=1', 'auto-jump=0')
+if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($cnYaml))) {
+    Write-Host 'FAIL edit-auto-jump-undo : adding automatic jump switching and taking it out changed the file'; $fail++
+} else { Write-Host 'PASS edit-auto-jump-undo (byte-identical)' }
 $r = Invoke-Edit 'edit-jump-only-undo' $cnYaml @('jump-only=1', 'jump-only=0')
 if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($cnYaml))) {
     Write-Host 'FAIL edit-jump-only-undo : adding only-the-jump and taking it out changed the file'; $fail++
@@ -490,6 +537,12 @@ function Invoke-Exe([string]$arguments) {
     if (-not $p.WaitForExit(60000)) { $p.Kill(); return -1 }
     return $p.ExitCode
 }
+
+# 0.9's pure pieces: expiry dates, the Connections page's classes and Claude domains.
+$logicOut = Join-Path $work 'logic-selftest.txt'
+$code = Invoke-Exe ('--logic-selftest "' + $logicOut + '"')
+$got = if (Test-Path -LiteralPath $logicOut) { (Get-Content -LiteralPath $logicOut -Raw -Encoding UTF8).Trim() } else { '(no output)' }
+if ($code -eq 0 -and $got -like 'PASS *') { Write-Host "PASS logic-selftest ($got)" } else { Write-Host "FAIL logic-selftest : $got"; $fail++ }
 
 # Release signatures: the app's own checks, then sign-release.ps1 (what the maintainer runs)
 # against the app's check, with a throwaway key.
@@ -712,6 +765,63 @@ Write-Host ('HELPERS nic=' + $nic + ' curl=' + (Wait-Curl $p1) + ',' + (Wait-Cur
 $o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $helperCase 2>&1 | Out-String)
 $got = $(if ($o -match 'HELPERS (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
 if ($same -and $got -eq 'nic=True curl=000,000') { Write-Host 'PASS deploy helpers (adapter status, background 204)' } else { Write-Host "FAIL deploy helpers same=$same : $got"; $fail++ }
+# Clash Verge's TUN by name: the same helper in every script that looks for it, and it reads
+# tun.device from the config (only under tun:, quoted or not) and finds the adapter.
+$tunScripts = 'deploy', 'quit_verge', 'killswitch_install', 'cutover', 'acceptance', 'disruptive', 'direct_apps', 'restore', 'create_clash_guard_backup', 'killswitch_watchdog'
+$tunSame = $true
+$tunRef = (Get-Fn $dep 'Read-TunDevice') + (Get-Fn $dep 'Get-TunName')
+foreach ($n in $tunScripts) {
+    $t = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) ('scripts\' + $n + '.ps1')), [Text.Encoding]::UTF8)
+    if (-not (Get-Fn $t 'Get-TunName') -or ((Get-Fn $t 'Read-TunDevice') + (Get-Fn $t 'Get-TunName')) -ne $tunRef) { $tunSame = $false; Write-Host "  TUN helper differs in $n" }
+    if ($t -match '-Name ''Meta''|NicStatus ''Meta''|InterfaceAlias ''Meta''|\$paths, ''Meta''') { $tunSame = $false; Write-Host "  hard-coded Meta left in $n" }
+}
+$tunCase = Join-Path $work 'tun-helper.ps1'
+$tunDir = Join-Path $work 'tun-cfg'
+New-Item -ItemType Directory -Force $tunDir | Out-Null
+$cfgs = [ordered]@{
+    'plain' = "mode: rule`ntun:`n  enable: true`n  stack: mixed`n  dns-hijack:`n  - any:53`n  device: Clash Tun`n  auto-route: true`ndns:`n  enable: true`n"
+    'quoted' = "tun:`r`n  enable: true`r`n  device: `"Meta2`" # renamed`r`n"
+    'none' = "tun:`n  enable: true`n  stack: mixed`nprofile:`n  device: NotTun`n"
+    'elsewhere' = "other:`n  device: Wrong`ntun:`n  enable: true`n"
+}
+foreach ($k in $cfgs.Keys) { [IO.File]::WriteAllText((Join-Path $tunDir "$k.yaml"), $cfgs[$k], (New-Object Text.UTF8Encoding($false))) }
+$body = "param([string]`$Dir)`n" + $tunRef + @'
+$r = foreach ($k in 'plain', 'quoted', 'none', 'elsewhere', 'missing') { $k + '=' + (Read-TunDevice (Join-Path $Dir "$k.yaml")) }
+$name = Get-TunName (Join-Path $Dir 'none.yaml')
+$ok = $name -eq 'Meta' -or [bool]([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.Name -eq $name })
+Write-Host ('TUN ' + ($r -join ' ') + ' found=' + $ok)
+'@
+[IO.File]::WriteAllText($tunCase, $body, (New-Object Text.UTF8Encoding($true)))
+$o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $tunCase -Dir $tunDir 2>&1 | Out-String)
+$got = $(if ($o -match 'TUN (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+if ($tunSame -and $got -eq 'plain=Clash Tun quoted=Meta2 none= elsewhere= missing= found=True') { Write-Host 'PASS TUN adapter by name (same helper everywhere, tun.device read)' } else { Write-Host "FAIL TUN helper same=$tunSame : $got"; $fail++ }
+# The black box (blocked.log): the watchdog's Format-Blocked on made-up drops, in Windows PowerShell
+# 5.1 as the SYSTEM task runs it, read back the way the Records page reads it. Per program: the
+# first drop's time and address, how many, the last drop's time; '?' when WFP gave no program.
+$wdText = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\killswitch_watchdog.ps1'))
+$blkCase = Join-Path $work 'blocked-case.ps1'
+$blkLog = Join-Path $work 'blocked.log'
+$blkOut = Join-Path $work 'blocked-parsed.txt'
+Remove-Item -LiteralPath $blkLog, $blkOut -Force -ErrorAction SilentlyContinue
+$body = "param([string]`$Src, [string]`$Out)`n" + (Get-Fn $wdText 'Format-Blocked') + @'
+$ErrorActionPreference = 'Stop'
+Add-Type -Path $Src
+function D($t, $app, $ip, $port, $proto) {
+    $d = New-Object ClashGuardWfp.Drop
+    $d.Time = [datetime]::SpecifyKind([datetime]::ParseExact($t, 'yyyy-MM-dd HH:mm:ss', $null), 'Utc')
+    $d.App = $app; $d.Remote = $ip; $d.Port = $port; $d.Protocol = $proto
+    $d
+}
+$drops = @((D '2026-12-08 14:02:05' 'chrome.exe' '142.250.72.14' 443 'TCP'), (D '2026-12-08 14:01:59' 'chrome.exe' '142.250.72.15' 443 'TCP'),
+           (D '2026-12-08 14:02:30' '' '203.0.113.9' 123 'UDP'), (D '2026-12-08 14:03:00' 'chrome.exe' '142.250.72.14' 443 'TCP'))
+[IO.File]::WriteAllLines($Out, [string[]](Format-Blocked $drops), (New-Object Text.UTF8Encoding($false)))
+'@
+Set-Content -LiteralPath $blkCase -Encoding ASCII -Value $body
+$err = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $blkCase -Src (Join-Path (Split-Path $app -Parent) 'scripts\wfp.cs') -Out $blkLog 2>&1 | Out-String).Trim()
+$code = Invoke-Exe ('--parse-blocked "' + $blkLog + '" "' + $blkOut + '"')
+$got = if (Test-Path -LiteralPath $blkOut) { (Get-Content -LiteralPath $blkOut -Encoding UTF8) -join ' | ' } else { '(no output) ' + $err }
+$want = 'chrome.exe 3 2026-12-08T14:01:59 2026-12-08T14:03:00 142.250.72.15:443/TCP | ? 1 2026-12-08T14:02:30 2026-12-08T14:02:30 203.0.113.9:123/UDP'
+if ($code -eq 0 -and $got -eq $want) { Write-Host 'PASS blocked.log (watchdog Format-Blocked, read back by Records)' } else { Write-Host "FAIL blocked.log : $got"; $fail++ }
 # The order that keeps it safe: deploy has its 204 before it changes the browsers or the filters,
 # and tells the kill switch install so; the install starts both post-block checks before it waits.
 $depOrder = $dep -match '(?s)\$egress = Start-Curl.*?0a\. The program folder.*?Wait-Curl \$egress.*?2b\. Browser WebRTC.*?& \$install -ClashVergeDir \$ClashVergeDir -EgressChecked'

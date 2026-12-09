@@ -35,18 +35,23 @@ namespace ClashGuard
         public int Port;
         // InUse: the core uses it now. Pending: picked, used after 保存并生效.
         public bool Dead, IsProxy, InUse, Pending;
+        // Auto: the fallback group of the jumps (跳板自动切换), a member of the jump group like a
+        // jump. Virtual: not in the profile yet (shown so it can be picked; 使用 adds it).
+        public bool Auto, Virtual;
+        public string AutoNow; // the jump the auto group uses now (live), or null
 
         public override string ToString()
         {
-            string s = Dead ? Name + L.T("    （验收测试 9 用的死节点，不会被选用，不能删）", "    (the dead node for acceptance check 9: never picked, cannot be deleted)")
-                     : !IsProxy ? Name + L.T("    （是一个组）", "    (a group)")
+            string s = Dead ? Name + L.T("    （验收测试 9 使用的失效节点，不会被选用，不可删除）", "    (the dead node for acceptance check 9: never picked, cannot be deleted)")
+                     : Auto ? Name + L.T("    （跳板自动切换）", "    (automatic jump switching)")
+                     : !IsProxy ? Name + L.T("    （代理组）", "    (a group)")
                      : Name + "    " + Type + " · " + Server + ":" + Port.ToString(CultureInfo.InvariantCulture);
             return Mark(InUse, Pending, s);
         }
 
         internal static string Mark(bool inUse, bool pending, string s)
         {
-            return (inUse ? "● " : pending ? "○ " : "    ") + s + (inUse ? L.T("    （正在用）", "    (in use)") : pending ? L.T("    （保存后用）", "    (used after saving)") : "");
+            return (inUse ? "● " : pending ? "○ " : "    ") + s + (inUse ? L.T("    （使用中）", "    (in use)") : pending ? L.T("    （保存后使用）", "    (used after saving)") : "");
         }
     }
 
@@ -56,7 +61,7 @@ namespace ClashGuard
         public string Host = "";
         public bool IsExit;
 
-        public override string ToString() { return Host + (IsExit ? L.T("    （住宅出口的地址，不能删）", "    (a residential exit's address: cannot be deleted)") : ""); }
+        public override string ToString() { return Host + (IsExit ? L.T("    （住宅出口的地址，不可删除）", "    (a residential exit's address: cannot be deleted)") : ""); }
     }
 
     /// <summary>
@@ -110,6 +115,14 @@ namespace ClashGuard
         // No "NETWORK,UDP,REJECT" rule: a profile made before the templates had UDP rules,
         // where UDP to overseas sites leaves DIRECT with the real IP (see AddUdpGuard).
         public bool UdpGuardMissing { get; private set; }
+        // 跳板自动切换: a fallback group of the jump nodes, itself a member of the jump group.
+        // Selected there, the residentials go through the first jump that answers; the exit
+        // (the residential) stays, so the IP sites see does not change. Never with 只用跳板,
+        // where the jump is the exit. null when the profile has none.
+        public string AutoJumpGroup { get; private set; }
+        public readonly List<string> AutoJumpMembers = new List<string>();
+        public const string AutoJumpUrl = "https://www.gstatic.com/generate_204";
+        public const int AutoJumpInterval = 60;
         public readonly List<string> LegacyJumpExits = new List<string>();
         // Every member of the exit group, in order (residentials, the jump group, legacy jumps).
         public readonly List<string> ExitMembers = new List<string>();
@@ -123,6 +136,34 @@ namespace ClashGuard
         public bool NoResidential { get { return Problem == null && Exits.Count == 0; } }
         public readonly List<JumpEntry> Jumps = new List<JumpEntry>();
         public readonly List<RouteEntry> Routes = new List<RouteEntry>();
+
+        // 省流: rules that send video and download sites through the jump group alone, not the
+        // residential (they are where residential traffic goes, and they do not need its IP).
+        // Everything else, Claude and the services its pages use (sign-in, payment, Cloudflare's
+        // checks) included, keeps going out through the residential.
+        public bool SaverOn { get; private set; }
+        public const string SaverMark = "# ClashGuard saver (省流)";
+        public static readonly string[] SaverDomains =
+        {
+            // video
+            "youtube.com", "googlevideo.com", "ytimg.com", "youtu.be", "youtube-nocookie.com", "youtubei.googleapis.com",
+            "netflix.com", "netflix.net", "nflxvideo.net", "nflximg.net", "nflxso.net", "nflxext.com",
+            "twitch.tv", "ttvnw.net", "jtvnw.net", "vimeo.com", "vimeocdn.com",
+            "disneyplus.com", "dssott.com", "bamgrid.com", "hbomax.com", "primevideo.com", "aiv-cdn.net",
+            "spotify.com", "scdn.co", "spotifycdn.com",
+            // downloads
+            "githubusercontent.com", "codeload.github.com", "ghcr.io", "docker.io", "docker.com",
+            "huggingface.co", "hf.co", "pythonhosted.org", "npmjs.org", "steamcontent.com", "steamstatic.com",
+        };
+        readonly List<int> _saverLines = new List<int>();
+
+        // Claude 闸门: the Claude rules go to a select group of [the exit group, REJECT]. Selecting
+        // REJECT there (through the core API; the profile stays) stops Claude's connections alone,
+        // until a new exit IP is confirmed. ClaudeGroup: that group, or null. ClaudeGateMissing:
+        // the Claude rules go to the exit group itself (a profile from before the group).
+        public string ClaudeGroup { get; private set; }
+        public bool ClaudeGateMissing { get; private set; }
+        public static readonly string[] ClaudeDomains = { "claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "claudemcpclient.com" };
 
         YamlItem _res;
         List<YamlItem> _exits = new List<YamlItem>();
@@ -185,7 +226,7 @@ namespace ClashGuard
                 if (!j.IsProxy || j.Dead || !string.Equals(j.Server, n.Host, StringComparison.OrdinalIgnoreCase) ||
                     j.Port != n.Port || !string.Equals(j.Type, n.Protocol, StringComparison.OrdinalIgnoreCase)) continue;
                 if (SameAccount(Proxy(j.Name), n))
-                    throw new InvalidOperationException(L.T("这个跳板已经在列表里了（「", "This jump is on the list already (\"") + j.Name + L.T("」，服务器和密码都一样）", "\", same server and password)"));
+                    throw new InvalidOperationException(L.T("该跳板已在列表中（「", "This jump is on the list already (\"") + j.Name + L.T("」，服务器和密码均相同）", "\", same server and password)"));
                 if (sameServer == null) sameServer = j.Name;
             }
             var used = new HashSet<string>(AllNames(), StringComparer.OrdinalIgnoreCase);
@@ -203,9 +244,16 @@ namespace ClashGuard
             _lines.InsertRange(JumpInsertPoint(), block);
             Analyze();
             YamlItem jg = Group(JumpGroup);
-            AddMember(jg, name, jg.Members.FindIndex(m => Jumps.Any(j => j.Dead && j.Name == m)));
+            // before the auto group and the dead node: the real jumps stay together at the top
+            AddMember(jg, name, jg.Members.FindIndex(m => Jumps.Any(j => (j.Dead || j.Auto) && j.Name == m)));
             Analyze();
-            Changes.Add(L.T("加跳板「", "Add jump \"") + name + L.T("」（", "\" (") + n.Summary + (sameServer != null ? L.T("，和「", ", on the same server as \"") + sameServer + L.T("」同一台服务器、不同账号", "\" with another account") : "") + L.T("）", ")"));
+            // a new jump joins 跳板自动切换 too (last: the order is the order of preference)
+            if (AutoJumpGroup != null)
+            {
+                AddMember(Group(AutoJumpGroup), name, -1);
+                Analyze();
+            }
+            Changes.Add(L.T("添加跳板「", "Add jump \"") + name + L.T("」（", "\" (") + n.Summary + (sameServer != null ? L.T("，与「", ", on the same server as \"") + sameServer + L.T("」为同一服务器、不同账号", "\" with another account") : "") + L.T("）", ")"));
             return sameServer;
         }
 
@@ -231,12 +279,12 @@ namespace ClashGuard
         public void AddJumpOnlyOption()
         {
             RequireJumps();
-            if (JumpOnlyOption && LegacyJumpExits.Count == 0) throw new InvalidOperationException(L.T("已经可以「直连」（只走跳板）了", "Direct (through the jump only) is available already"));
+            if (JumpOnlyOption && LegacyJumpExits.Count == 0) throw new InvalidOperationException(L.T("已支持「直连」（只经过跳板）", "Direct (through the jump only) is available already"));
             YamlItem eg = Group(ExitGroup);
             string type = eg.Get("type");
             if (!string.Equals(type, "select", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」是 ", "\" is of type ") + (type.Length > 0 ? type : L.T("未知", "unknown")) +
-                    L.T(" 类型，放几项会自己换 IP。要「直连」（只走跳板），先在 Clash Verge 里把这个组改成 select（手动选）", ", which changes IP by itself when it holds several. For Direct (through the jump only), first change this group to select (manual) in Clash Verge"));
+                    L.T(" 类型，包含多项时会自动切换 IP。如需「直连」（只经过跳板），请先在 Clash Verge 中将该组改为 select（手动选择）", ", which changes IP by itself when it holds several. For Direct (through the jump only), first change this group to select (manual) in Clash Verge"));
             var legacy = new List<string>(LegacyJumpExits);
             bool had = JumpOnlyOption;
             Mutate(() =>
@@ -245,24 +293,24 @@ namespace ClashGuard
                 {
                     RemoveExitMembers(legacy);
                     Analyze();
-                    if (Problem != null) throw new InvalidOperationException(L.T("加「直连」失败：", "Adding Direct failed: ") + Problem);
+                    if (Problem != null) throw new InvalidOperationException(L.T("添加「直连」失败：", "Adding Direct failed: ") + Problem);
                 }
                 if (!had) AddMember(Group(ExitGroup), JumpGroup, -1);
                 Analyze();
                 if (Problem != null || !JumpOnlyOption || LegacyJumpExits.Count > 0)
-                    throw new InvalidOperationException(L.T("加「直连」失败：", "Adding Direct failed: ") + (Problem ?? L.T("海外出口组没对上", "the overseas exit group does not match")));
+                    throw new InvalidOperationException(L.T("添加「直连」失败：", "Adding Direct failed: ") + (Problem ?? L.T("海外出口组不匹配", "the overseas exit group does not match")));
             });
-            if (!had) Changes.Add(L.T("加出口方式「直连」（只走跳板：海外出口组里加上「", "Add the Direct mode (through the jump only: the overseas exit group gets the \"") + JumpGroup + L.T("」组）", "\" group)"));
+            if (!had) Changes.Add(L.T("添加出口方式「直连」（只经过跳板：在海外出口组中加入「", "Add the Direct mode (through the jump only: the overseas exit group gets the \"") + JumpGroup + L.T("」组）", "\" group)"));
             if (legacy.Count > 0)
-                Changes.Add(L.T("海外出口组里单独放的跳板「", "Jumps placed on their own in the overseas exit group (\"") + string.Join(L.T("」「", "\", \""), legacy) + L.T("」去掉（旧写法，现在用「", "\") removed (the old way; now the \"") + JumpGroup + L.T("」组代替）", "\" group does it)"));
+                Changes.Add(L.T("海外出口组中单独放置的跳板「", "Jumps placed on their own in the overseas exit group (\"") + string.Join(L.T("」「", "\", \""), legacy) + L.T("」已移除（旧写法，现由「", "\") removed (the old way; now the \"") + JumpGroup + L.T("」组代替）", "\" group does it)"));
         }
 
         /// <summary>Takes 「只用跳板」 out again: the jump group (and any jump node) leaves the exit group.</summary>
         public void RemoveJumpOnlyOption()
         {
             RequireOk();
-            if (!JumpOnlyOption && LegacyJumpExits.Count == 0) throw new InvalidOperationException(L.T("现在没有「直连」", "There is no Direct now"));
-            if (_exits.Count == 0) throw new InvalidOperationException(L.T("还没有住宅出口，「直连」去不掉（先在「住宅出口」里加一个住宅）", "There is no residential exit yet, so Direct cannot go (add a residential under Residential exits first)"));
+            if (!JumpOnlyOption && LegacyJumpExits.Count == 0) throw new InvalidOperationException(L.T("当前没有「直连」", "There is no Direct now"));
+            if (_exits.Count == 0) throw new InvalidOperationException(L.T("尚未添加住宅出口，无法移除「直连」（请先在「住宅出口」中添加住宅）", "There is no residential exit yet, so Direct cannot go (add a residential under Residential exits first)"));
             var names = new List<string>(LegacyJumpExits);
             if (JumpOnlyOption) names.Add(JumpGroup);
             Mutate(() =>
@@ -270,9 +318,9 @@ namespace ClashGuard
                 RemoveExitMembers(names);
                 Analyze();
                 if (Problem != null || JumpOnlyOption || LegacyJumpExits.Count > 0)
-                    throw new InvalidOperationException(L.T("去掉「直连」失败：", "Removing Direct failed: ") + (Problem ?? L.T("还在海外出口组里", "it is still in the overseas exit group")));
+                    throw new InvalidOperationException(L.T("移除「直连」失败：", "Removing Direct failed: ") + (Problem ?? L.T("仍在海外出口组中", "it is still in the overseas exit group")));
             });
-            Changes.Add(L.T("去掉出口方式「直连」（海外出口组里只留住宅）", "Remove the Direct mode (only residentials stay in the overseas exit group)"));
+            Changes.Add(L.T("移除出口方式「直连」（海外出口组中只保留住宅）", "Remove the Direct mode (only residentials stay in the overseas exit group)"));
         }
 
         /// <summary>Removes members from the exit group (the nodes and groups themselves stay).</summary>
@@ -289,20 +337,21 @@ namespace ClashGuard
         {
             RequireJumps();
             JumpEntry e = Jumps.FirstOrDefault(j => j.Name == name);
-            if (e == null) throw new InvalidOperationException(L.T("跳板组里没有「", "The jump group has no \"") + name + L.T("」", "\""));
-            if (e.Dead) throw new InvalidOperationException(L.T("「", "\"") + name + L.T("」是验收测试 9 用的死节点，不能删", "\" is the dead node for acceptance check 9 and cannot be deleted"));
-            if (Jumps.Count(j => !j.Dead) <= 1) throw new InvalidOperationException(L.T("至少要留一个跳板", "At least one jump must stay"));
+            if (e == null) throw new InvalidOperationException(L.T("跳板组中没有「", "The jump group has no \"") + name + L.T("」", "\""));
+            if (e.Dead) throw new InvalidOperationException(L.T("「", "\"") + name + L.T("」是验收测试 9 使用的失效节点，不可删除", "\" is the dead node for acceptance check 9 and cannot be deleted"));
+            if (e.Auto) { RemoveAutoJump(); return; }
+            if (Jumps.Count(j => !j.Dead && !j.Auto) <= 1) throw new InvalidOperationException(L.T("至少需要保留一个跳板", "At least one jump must stay"));
             if (_rules.Any(r => RuleTarget(r) == name))
-                throw new InvalidOperationException(L.T("有规则直接指向「", "A rule points straight at \"") + name + L.T("」，这种配置请在 Clash Verge 里手动改", "\"; change a profile like this in Clash Verge by hand"));
+                throw new InvalidOperationException(L.T("有规则直接指向「", "A rule points straight at \"") + name + L.T("」，此类配置请在 Clash Verge 中手动修改", "\"; change a profile like this in Clash Verge by hand"));
             YamlItem p = e.IsProxy ? Proxy(name) : null;
             if (p != null && _proxies.Any(x => x != p && x.Get("dialer-proxy") == name))
-                throw new InvalidOperationException(L.T("有节点把「", "A node uses \"") + name + L.T("」当作 dialer-proxy，这种配置请在 Clash Verge 里手动改", "\" as its dialer-proxy; change a profile like this in Clash Verge by hand"));
+                throw new InvalidOperationException(L.T("有节点将「", "A node uses \"") + name + L.T("」用作 dialer-proxy，此类配置请在 Clash Verge 中手动修改", "\" as its dialer-proxy; change a profile like this in Clash Verge by hand"));
 
             var deletes = new List<int>();
             foreach (YamlItem g in _groups)
             {
                 if (!g.Members.Contains(name)) continue;
-                if (g.Members.Count == 1) throw new InvalidOperationException(L.T("组「", "The group \"") + g.Name + L.T("」里只剩「", "\" holds only \"") + name + L.T("」，删了这个组就空了", "\", so deleting it would leave the group empty"));
+                if (g.Members.Count == 1) throw new InvalidOperationException(L.T("组「", "The group \"") + g.Name + L.T("」中只剩「", "\" holds only \"") + name + L.T("」，删除后该组将为空", "\", so deleting it would leave the group empty"));
                 if (g.MembersFlowLine >= 0) RewriteFlowMembers(g.MembersFlowLine, g.Members.Where(m => m != name).ToList());
                 else for (int i = 0; i < g.Members.Count; i++) if (g.Members[i] == name) deletes.Add(g.MemberLines[i]);
             }
@@ -310,14 +359,206 @@ namespace ClashGuard
             bool wasExit = LegacyJumpExits.Contains(name);
             foreach (int i in deletes.Distinct().OrderByDescending(x => x)) _lines.RemoveAt(i);
             Analyze();
-            Changes.Add(L.T("删跳板「", "Delete jump \"") + name + L.T("」", "\"") + (wasExit ? L.T("（也从海外出口组去掉）", " (also out of the overseas exit group)") : ""));
+            Changes.Add(L.T("删除跳板「", "Delete jump \"") + name + L.T("」", "\"") + (wasExit ? L.T("（同时从海外出口组移除）", " (also out of the overseas exit group)") : ""));
+        }
+
+        /// <summary>
+        /// 跳板自动切换: adds a fallback group of the jump nodes (in the jump group's order) right
+        /// after the jump group, and puts it into the jump group before the dead node. Selecting
+        /// it there is what turns it on; the jump group stays a select group, so acceptance
+        /// check 9 can still pick the dead node. Returns the group's name.
+        /// </summary>
+        public string AddAutoJump()
+        {
+            RequireJumps();
+            if (AutoJumpGroup != null) throw new InvalidOperationException(L.T("已启用跳板自动切换", "Automatic jump switching is there already"));
+            YamlItem jg = Group(JumpGroup);
+            if (!string.Equals(jg.Get("type"), "select", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(L.T("跳板组「", "The jump group \"") + JumpGroup + L.T("」不是 select 类型，无法添加自动切换", "\" is not a select group, so automatic switching cannot be added"));
+            List<string> real = Jumps.Where(j => !j.Dead && !j.Auto && j.IsProxy).Select(j => j.Name).ToList();
+            if (real.Count < 2) throw new InvalidOperationException(L.T("至少需要两个跳板才能自动切换", "Automatic switching needs at least two jumps"));
+            if (jg.Flow) throw new InvalidOperationException(L.T("跳板组的写法无法识别，此类配置请在 Clash Verge 中手动修改", "The jump group is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+            var used = new HashSet<string>(AllNames(), StringComparer.OrdinalIgnoreCase);
+            foreach (string r in new[] { "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL" }) used.Add(r);
+            bool cn = Regex.IsMatch(JumpGroup, @"[^\x00-\x7F]");
+            string name = UniqueName(cn ? "自动跳板" : "JumpAuto", used);
+            string pad = new string(' ', jg.Indent), pad2 = new string(' ', KeyCol(jg));
+            var block = new List<string>
+            {
+                pad + "- name: " + Yaml.Q(name),
+                pad2 + "type: fallback",
+                pad2 + "url: " + Yaml.Q(AutoJumpUrl),
+                pad2 + "interval: " + AutoJumpInterval.ToString(CultureInfo.InvariantCulture),
+                pad2 + "proxies:",
+            };
+            foreach (string j in real) block.Add(pad2 + "  - " + Yaml.Q(j));
+            int at = jg.ContentEnd;
+            string before = ToText();
+            Mutate(() =>
+            {
+                _lines.InsertRange(at, block);
+                Analyze();
+                YamlItem g = Group(JumpGroup);
+                AddMember(g, name, g.Members.FindIndex(m => Jumps.Any(j => j.Dead && j.Name == m)));
+                Analyze();
+                if (Problem != null || JumpProblem != null || AutoJumpGroup != name)
+                    throw new InvalidOperationException(L.T("添加跳板自动切换失败：", "Adding automatic jump switching failed: ") + (Problem ?? JumpProblem ?? L.T("跳板组不匹配", "the jump group does not match")));
+            });
+            Changes.Add(L.T("添加跳板自动切换（「", "Add automatic jump switching (\"") + name + L.T("」：跳板失效时按顺序换用下一个，住宅出口不变）", "\": when a jump fails the next one is used in order; the residential exit stays)"));
+            _autoAdded = Tuple.Create(before, Changes[Changes.Count - 1]);
+            return name;
+        }
+
+        /// <summary>Takes 跳板自动切换 out: its group leaves the jump group and the profile (the jumps stay).</summary>
+        public void RemoveAutoJump()
+        {
+            RequireJumps();
+            string name = AutoJumpGroup;
+            if (name == null) throw new InvalidOperationException(L.T("当前没有跳板自动切换", "There is no automatic jump switching now"));
+            YamlItem auto = Group(name), jg = Group(JumpGroup);
+            if (_rules.Any(r => RuleTarget(r) == name) || _proxies.Any(p => p.Get("dialer-proxy") == name) ||
+                _groups.Any(g => g != jg && g.Members.Contains(name)) || UsedOutsideSections(name))
+                throw new InvalidOperationException(L.T("配置中其他位置也引用了「", "Another part of the profile uses \"") + name + L.T("」，此类配置请在 Clash Verge 中手动修改", "\"; change a profile like this in Clash Verge by hand"));
+            if (auto.Flow) throw new InvalidOperationException(L.T("「", "\"") + name + L.T("」的写法无法识别，此类配置请在 Clash Verge 中手动修改", "\" is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+            Mutate(() =>
+            {
+                var deletes = new List<int>();
+                for (int i = auto.Start; i < auto.ContentEnd; i++) deletes.Add(i);
+                if (jg.MembersFlowLine >= 0) RewriteFlowMembers(jg.MembersFlowLine, jg.Members.Where(m => m != name).ToList());
+                else for (int i = 0; i < jg.Members.Count; i++) if (jg.Members[i] == name) deletes.Add(jg.MemberLines[i]);
+                foreach (int i in deletes.Distinct().OrderByDescending(x => x)) _lines.RemoveAt(i);
+                Analyze();
+                if (Problem != null || JumpProblem != null || AutoJumpGroup != null)
+                    throw new InvalidOperationException(L.T("移除跳板自动切换失败：", "Removing automatic jump switching failed: ") + (Problem ?? JumpProblem ?? L.T("仍在跳板组中", "it is still in the jump group")));
+            });
+            // Added and taken out again in this session, nothing else in between: no change at all.
+            if (_autoAdded != null && ToText() == _autoAdded.Item1 && Changes.Count > 0 && Changes[Changes.Count - 1] == _autoAdded.Item2)
+            {
+                Changes.RemoveAt(Changes.Count - 1);
+                _autoAdded = null;
+                return;
+            }
+            Changes.Add(L.T("移除跳板自动切换（「", "Remove automatic jump switching (\"") + name + L.T("」）", "\")"));
+        }
+
+        // The text before AddAutoJump and the change it listed (see RemoveAutoJump).
+        Tuple<string, string> _autoAdded;
+
+        /// <summary>
+        /// 省流 on: a rule per <see cref="SaverDomains"/> entry to the jump group, right before the
+        /// geolocation-!cn rule (after the UDP rules, so overseas UDP is still refused first), or
+        /// before MATCH when there is none. Chained only: without a jump there is nothing cheaper.
+        /// </summary>
+        public void AddSaver()
+        {
+            RequireJumps();
+            if (SaverOn) throw new InvalidOperationException(L.T("已开启省流", "Saving is on already"));
+            string before = ToText();
+            Mutate(() =>
+            {
+                string prefix = Regex.Match(_lines[_ruleLines[0]], @"^\s*-\s*").Value;
+                string pad = Regex.Match(prefix, @"^\s*").Value;
+                int at = _ruleLines[_ruleLines.Count - 1];
+                for (int i = 0; i < _rules.Count; i++)
+                    if (Regex.IsMatch(_rules[i], @"^GEOSITE\s*,\s*geolocation-!cn\s*,", RegexOptions.IgnoreCase)) { at = _ruleLines[i]; break; }
+                var block = new List<string> { pad + SaverMark + ": video and download sites go through the jump only, not the residential" };
+                foreach (string d in SaverDomains)
+                {
+                    string rule = "DOMAIN-SUFFIX," + d + "," + JumpGroup;
+                    block.Add(prefix + (rule.Contains("#") || rule.Contains(": ") ? Yaml.Q(rule) : rule));
+                }
+                _lines.InsertRange(at, block);
+                Analyze();
+                if (Problem != null || !SaverOn) throw new InvalidOperationException(L.T("开启省流失败：", "Turning saving on failed: ") + (Problem ?? L.T("规则未写入", "the rules did not go in")));
+            });
+            Changes.Add(L.T("开启省流：视频和下载网站只经过跳板，不经过住宅", "Turn saving on: video and download sites go through the jump only, not the residential"));
+            _saverAdded = Tuple.Create(before, Changes[Changes.Count - 1]);
+        }
+
+        /// <summary>省流 off: its rules (and the comment above them) leave the profile.</summary>
+        public void RemoveSaver()
+        {
+            RequireOk();
+            if (!SaverOn) throw new InvalidOperationException(L.T("当前未开启省流", "Saving is not on"));
+            Mutate(() =>
+            {
+                DeleteSaverLines();
+                Analyze();
+                if (Problem != null || SaverOn) throw new InvalidOperationException(L.T("关闭省流失败：", "Turning saving off failed: ") + (Problem ?? L.T("规则仍在配置中", "the rules are still there")));
+            });
+            if (_saverAdded != null && ToText() == _saverAdded.Item1 && Changes.Count > 0 && Changes[Changes.Count - 1] == _saverAdded.Item2)
+            {
+                Changes.RemoveAt(Changes.Count - 1);
+                _saverAdded = null;
+                return;
+            }
+            Changes.Add(L.T("关闭省流：视频和下载网站恢复经过住宅", "Turn saving off: video and download sites go through the residential again"));
+        }
+
+        Tuple<string, string> _saverAdded;
+
+        void DeleteSaverLines()
+        {
+            var deletes = new HashSet<int>(_saverLines);
+            int rulesEnd = SectionEnd(_rulesKey);
+            for (int i = _rulesKey + 1; i < rulesEnd; i++)
+                if (_lines[i].TrimStart().StartsWith(SaverMark, StringComparison.Ordinal)) deletes.Add(i);
+            foreach (int i in deletes.OrderByDescending(x => x)) _lines.RemoveAt(i);
+        }
+
+        /// <summary>
+        /// Claude 闸门 for a profile from before it: a select group "Claude" of [the exit group, REJECT]
+        /// right after the exit group, and the Claude rules pointed at it. The exit group comes first,
+        /// so a core that starts without a remembered choice lets Claude through as before.
+        /// </summary>
+        public string AddClaudeGate()
+        {
+            RequireOk();
+            if (!ClaudeGateMissing) throw new InvalidOperationException(ClaudeGroup != null ? L.T("已存在 Claude 策略组", "The Claude group is there already") : L.T("Claude 的规则不指向海外出口组，此类配置请在 Clash Verge 中手动修改", "The Claude rules do not point at the overseas exit group; change a profile like this in Clash Verge by hand"));
+            YamlItem eg = Group(ExitGroup);
+            if (eg == null || eg.Flow) throw new InvalidOperationException(L.T("海外出口组的写法无法识别，此类配置请在 Clash Verge 中手动修改", "The overseas exit group is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+            var used = new HashSet<string>(AllNames(), StringComparer.OrdinalIgnoreCase);
+            foreach (string r in new[] { "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL" }) used.Add(r);
+            string name = UniqueName("Claude", used);
+            string pad = new string(' ', eg.Indent), pad2 = new string(' ', KeyCol(eg));
+            var block = new List<string>
+            {
+                pad + "- name: " + Yaml.Q(name),
+                pad2 + "type: select",
+                pad2 + "proxies:",
+                pad2 + "  - " + Yaml.Q(ExitGroup),
+                pad2 + "  - REJECT",
+            };
+            var lines = new List<int>();
+            for (int i = 0; i < _rules.Count; i++)
+                if (IsClaudeRule(_rules[i]) && RuleTarget(_rules[i]) == ExitGroup) lines.Add(_ruleLines[i]);
+            int at = eg.ContentEnd;
+            Mutate(() =>
+            {
+                // the rules first: they come after the groups, so inserting the block does not move them
+                foreach (int l in lines) RetargetRule(l, name);
+                _lines.InsertRange(at, block);
+                Analyze();
+                if (Problem != null || ClaudeGroup != name)
+                    throw new InvalidOperationException(L.T("添加 Claude 策略组失败：", "Adding the Claude group failed: ") + (Problem ?? L.T("规则未指向新组", "the rules do not point at the new group")));
+            });
+            Changes.Add(L.T("添加 Claude 策略组：出口 IP 变化后可单独暂停 Claude 的连接，确认新 IP 后恢复", "Add the Claude group: when the exit IP changes, Claude's connections alone can wait until the new IP is confirmed"));
+            return name;
+        }
+
+        static bool IsClaudeRule(string rule)
+        {
+            string[] parts = rule.Split(',');
+            if (parts.Length < 3) return false;
+            string kind = parts[0].Trim().ToUpperInvariant(), val = parts[1].Trim().ToLowerInvariant();
+            return (kind == "DOMAIN-SUFFIX" || kind == "DOMAIN") && ClaudeDomains.Contains(val);
         }
 
         /// <summary>Replaces the first (usually the only) residential exit.</summary>
         public void ReplaceExit(Residential r)
         {
             RequireOk();
-            if (_exits.Count == 0) throw new InvalidOperationException(L.T("还没有住宅出口可以更换（现在是直连，只走跳板），用「添加为新出口」", "There is no residential exit to replace (it is Direct now, through the jump only); use Add as new exit"));
+            if (_exits.Count == 0) throw new InvalidOperationException(L.T("没有可更换的住宅出口（当前为直连，只经过跳板），请使用「添加为新出口」", "There is no residential exit to replace (it is Direct now, through the jump only); use Add as new exit"));
             ReplaceExit(ExitName, r);
         }
 
@@ -330,11 +571,11 @@ namespace ClashGuard
         {
             RequireOk();
             YamlItem p = _exits.FirstOrDefault(x => x.Name == name);
-            if (p == null) throw new InvalidOperationException(L.T("住宅出口里没有「", "Residential exits have no \"") + name + L.T("」", "\""));
+            if (p == null) throw new InvalidOperationException(L.T("住宅出口中没有「", "Residential exits have no \"") + name + L.T("」", "\""));
             if (SameServer(p, r) && r.Password == p.Get("password"))
-                throw new InvalidOperationException(L.T("和「", "It is set up exactly like \"") + name + L.T("」现在的设置一模一样", "\" already"));
+                throw new InvalidOperationException(L.T("与「", "It is set up exactly like \"") + name + L.T("」当前的设置完全相同", "\" already"));
             YamlItem dup = _exits.FirstOrDefault(x => x != p && SameServer(x, r));
-            if (dup != null) throw new InvalidOperationException(L.T("这个住宅已经是住宅出口「", "This residential is already the residential exit \"") + dup.Name + L.T("」了", "\""));
+            if (dup != null) throw new InvalidOperationException(L.T("该住宅已是住宅出口「", "This residential is already the residential exit \"") + dup.Name + L.T("」", "\""));
             List<string> block = ExitBlock(p, p.Name, r);
             Mutate(() =>
             {
@@ -346,10 +587,10 @@ namespace ClashGuard
                     InsertRoute(r.Host);
                     Analyze();
                 }
-                if (Problem != null) throw new InvalidOperationException(L.T("换住宅出口失败：", "Replacing the residential exit failed: ") + Problem);
+                if (Problem != null) throw new InvalidOperationException(L.T("更换住宅出口失败：", "Replacing the residential exit failed: ") + Problem);
             });
             string hp = r.Host + ":" + r.Port.ToString(CultureInfo.InvariantCulture);
-            Changes.Add(Exits.Count > 1 ? L.T("住宅出口「", "Residential exit \"") + name + L.T("」换成 ", "\" becomes ") + hp : L.T("住宅出口换成 ", "Residential exit becomes ") + hp);
+            Changes.Add(Exits.Count > 1 ? L.T("住宅出口「", "Residential exit \"") + name + L.T("」更换为 ", "\" becomes ") + hp : L.T("住宅出口更换为 ", "Residential exit becomes ") + hp);
         }
 
         /// <summary>
@@ -366,9 +607,9 @@ namespace ClashGuard
             string type = eg.Get("type");
             if (!string.Equals(type, "select", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」是 ", "\" is of type ") + (type.Length > 0 ? type : L.T("未知", "unknown")) +
-                    L.T(" 类型，放几个住宅会自己换 IP。要加住宅出口，先在 Clash Verge 里把这个组改成 select（手动选）", ", which changes IP by itself when it holds several residentials. To add a residential exit, first change this group to select (manual) in Clash Verge"));
+                    L.T(" 类型，包含多个住宅时会自动切换 IP。如需添加住宅出口，请先在 Clash Verge 中将该组改为 select（手动选择）", ", which changes IP by itself when it holds several residentials. To add a residential exit, first change this group to select (manual) in Clash Verge"));
             YamlItem dup = _exits.FirstOrDefault(x => SameServer(x, r));
-            if (dup != null) throw new InvalidOperationException(L.T("这个住宅已经是住宅出口「", "This residential is already the residential exit \"") + dup.Name + L.T("」了", "\""));
+            if (dup != null) throw new InvalidOperationException(L.T("该住宅已是住宅出口「", "This residential is already the residential exit \"") + dup.Name + L.T("」", "\""));
 
             var used = new HashSet<string>(AllNames(), StringComparer.OrdinalIgnoreCase);
             foreach (string s in new[] { "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL" }) used.Add(s);
@@ -407,9 +648,9 @@ namespace ClashGuard
                     Analyze();
                 }
                 if (Problem != null || !Exits.Any(x => x.Name == name))
-                    throw new InvalidOperationException(L.T("加住宅出口失败：", "Adding the residential exit failed: ") + (Problem ?? L.T("海外出口组没对上", "the overseas exit group does not match")));
+                    throw new InvalidOperationException(L.T("添加住宅出口失败：", "Adding the residential exit failed: ") + (Problem ?? L.T("海外出口组不匹配", "the overseas exit group does not match")));
             });
-            Changes.Add(L.T("加住宅出口「", "Add residential exit \"") + name + L.T("」（", "\" (") + r.Host + ":" + r.Port.ToString(CultureInfo.InvariantCulture) + L.T("）", ")"));
+            Changes.Add(L.T("添加住宅出口「", "Add residential exit \"") + name + L.T("」（", "\" (") + r.Host + ":" + r.Port.ToString(CultureInfo.InvariantCulture) + L.T("）", ")"));
             return name;
         }
 
@@ -423,12 +664,12 @@ namespace ClashGuard
             RequireOk();
             if (name == JumpGroup || LegacyJumpExits.Contains(name)) { RemoveJumpOnlyOption(); return; }
             YamlItem p = _exits.FirstOrDefault(x => x.Name == name);
-            if (p == null) throw new InvalidOperationException(L.T("住宅出口里没有「", "Residential exits have no \"") + name + L.T("」", "\""));
+            if (p == null) throw new InvalidOperationException(L.T("住宅出口中没有「", "Residential exits have no \"") + name + L.T("」", "\""));
             if (_exits.Count <= 1 && !JumpOnlyOption)
-                throw new InvalidOperationException(L.T("至少要留一个住宅出口（想换成别的住宅，用「更换选中的」）", "At least one residential exit must stay (to switch to another residential, use Replace selected)"));
+                throw new InvalidOperationException(L.T("至少需要保留一个住宅出口（如需更换为其他住宅，请使用「更换选中的」）", "At least one residential exit must stay (to switch to another residential, use Replace selected)"));
             YamlItem eg = Group(ExitGroup);
             if (UsedElsewhere(name, eg))
-                throw new InvalidOperationException(L.T("「", "\"") + name + L.T("」在别的地方也用到了（别的组、规则或 DNS），这种配置请在 Clash Verge 里手动改", "\" is used elsewhere too (other groups, rules or DNS); change a profile like this in Clash Verge by hand"));
+                throw new InvalidOperationException(L.T("「", "\"") + name + L.T("」在其他位置也被引用（其他组、规则或 DNS），此类配置请在 Clash Verge 中手动修改", "\" is used elsewhere too (other groups, rules or DNS); change a profile like this in Clash Verge by hand"));
             string hp = p.Get("server") + ":" + p.Port.ToString(CultureInfo.InvariantCulture);
             Mutate(() =>
             {
@@ -439,19 +680,19 @@ namespace ClashGuard
                 foreach (int i in deletes.Distinct().OrderByDescending(x => x)) _lines.RemoveAt(i);
                 Analyze();
                 if (Problem != null || Exits.Any(x => x.Name == name))
-                    throw new InvalidOperationException(L.T("删住宅出口失败：", "Deleting the residential exit failed: ") + (Problem ?? L.T("还在海外出口组里", "it is still in the overseas exit group")));
+                    throw new InvalidOperationException(L.T("删除住宅出口失败：", "Deleting the residential exit failed: ") + (Problem ?? L.T("仍在海外出口组中", "it is still in the overseas exit group")));
             });
-            Changes.Add(L.T("删住宅出口「", "Delete residential exit \"") + name + L.T("」（", "\" (") + hp + L.T("）", ")"));
+            Changes.Add(L.T("删除住宅出口「", "Delete residential exit \"") + name + L.T("」（", "\" (") + hp + L.T("）", ")"));
         }
 
         public string AddRoute(string input)
         {
             RequireOk();
             string host = RouteHost(input);
-            if (Routes.Any(x => SameHost(x.Host, host))) throw new InvalidOperationException(host + L.T(" 已经在列表里了", " is on the list already"));
+            if (Routes.Any(x => SameHost(x.Host, host))) throw new InvalidOperationException(host + L.T(" 已在列表中", " is on the list already"));
             InsertRoute(host);
             Analyze();
-            Changes.Add(L.T("加住宅地址 ", "Add residential address ") + host);
+            Changes.Add(L.T("添加住宅地址 ", "Add residential address ") + host);
             return host;
         }
 
@@ -475,7 +716,7 @@ namespace ClashGuard
         public void AddUdpGuard()
         {
             RequireOk();
-            if (!UdpGuardMissing) throw new InvalidOperationException(L.T("已经有 UDP 防漏规则了", "The UDP leak rules are there already"));
+            if (!UdpGuardMissing) throw new InvalidOperationException(L.T("已存在 UDP 防泄漏规则", "The UDP leak rules are there already"));
             Mutate(() =>
             {
                 string prefix = Regex.Match(_lines[_ruleLines[0]], @"^\s*-\s*").Value;
@@ -492,24 +733,24 @@ namespace ClashGuard
                 else _lines.Insert(match, prefix + UdpNtpRule);
                 Analyze();
                 if (Problem != null || UdpGuardMissing)
-                    throw new InvalidOperationException(L.T("补 UDP 规则失败：", "Adding the UDP rules failed: ") + (Problem ?? L.T("规则没写进去", "the rules did not go in")));
+                    throw new InvalidOperationException(L.T("添加 UDP 规则失败：", "Adding the UDP rules failed: ") + (Problem ?? L.T("规则未写入", "the rules did not go in")));
             });
-            Changes.Add(L.T("补上 UDP 防漏规则：去海外的 UDP（QUIC、WebRTC 等）改成拒绝，不再绕过住宅、不经代理漏出真实 IP；对时（NTP）照常不走代理", "Add the UDP leak rules: overseas UDP (QUIC, WebRTC and so on) is rejected, so it no longer goes around the residential or leaks the real IP outside the proxy; time sync (NTP) still goes direct"));
+            Changes.Add(L.T("添加 UDP 防泄漏规则：拒绝发往海外的 UDP（QUIC、WebRTC 等），防止其绕过住宅或在代理之外泄漏真实 IP；时间同步（NTP）仍为直连", "Add the UDP leak rules: overseas UDP (QUIC, WebRTC and so on) is rejected, so it no longer goes around the residential or leaks the real IP outside the proxy; time sync (NTP) still goes direct"));
         }
 
         public void RemoveRoute(string host)
         {
             RequireOk();
             RouteEntry r = Routes.FirstOrDefault(x => SameHost(x.Host, host));
-            if (r == null) throw new InvalidOperationException(L.T("列表里没有 ", "The list has no ") + host);
+            if (r == null) throw new InvalidOperationException(L.T("列表中没有 ", "The list has no ") + host);
             if (r.IsExit)
             {
                 ExitEntry x = Exits.First(e => SameHost(e.Host, r.Host));
-                throw new InvalidOperationException(L.T("这是住宅出口「", "This is the address of residential exit \"") + x.Name + L.T("」的地址，不能删（把那个住宅出口换掉或删掉以后，就可以删了）", "\" and cannot be deleted (replace or delete that residential exit first)"));
+                throw new InvalidOperationException(L.T("这是住宅出口「", "This is the address of residential exit \"") + x.Name + L.T("」的地址，不可删除（更换或删除该住宅出口后方可删除）", "\" and cannot be deleted (replace or delete that residential exit first)"));
             }
             _lines.RemoveAt(r.Line);
             Analyze();
-            Changes.Add(L.T("删住宅地址 ", "Delete residential address ") + host);
+            Changes.Add(L.T("删除住宅地址 ", "Delete residential address ") + host);
         }
 
         /// <summary>
@@ -522,19 +763,31 @@ namespace ClashGuard
         public void SwitchToDirect()
         {
             RequireJumps();
-            if (_exits.Count == 0) throw new InvalidOperationException(L.T("还没有住宅出口，改不了只用住宅（只用住宅是本机直接连住宅）。先在「住宅出口」里加一个住宅", "There is no residential exit yet, so Residential only is not possible (it means this PC connects to the residential directly). Add a residential under Residential exits first"));
-            if (!JumpOnlyOption && LegacyJumpExits.Count == 0) { SwitchToDirectNow(); return; }
-            // 「只用跳板」 goes with the jumps.
-            var names = new List<string>(LegacyJumpExits);
-            if (JumpOnlyOption) names.Add(JumpGroup);
+            if (_exits.Count == 0) throw new InvalidOperationException(L.T("尚未添加住宅出口，无法改为只用住宅（即本机直接连接住宅）。请先在「住宅出口」中添加住宅", "There is no residential exit yet, so Residential only is not possible (it means this PC connects to the residential directly). Add a residential under Residential exits first"));
+            // 省流 sends sites to the jump group, which goes: its rules go first.
+            bool saver = SaverOn;
+            bool jumpOnly = JumpOnlyOption || LegacyJumpExits.Count > 0;
             Mutate(() =>
             {
-                RemoveExitMembers(names);
-                Analyze();
-                if (Problem != null) throw new InvalidOperationException(L.T("改成只用住宅失败：", "Switching to Residential only failed: ") + Problem);
+                if (saver)
+                {
+                    DeleteSaverLines();
+                    Analyze();
+                    if (Problem != null || SaverOn) throw new InvalidOperationException(L.T("改为只用住宅失败：", "Switching to Residential only failed: ") + (Problem ?? L.T("省流规则未能移除", "the saving rules could not be removed")));
+                }
+                if (jumpOnly)
+                {
+                    // 「只用跳板」 goes with the jumps.
+                    var names = new List<string>(LegacyJumpExits);
+                    if (JumpOnlyOption) names.Add(JumpGroup);
+                    RemoveExitMembers(names);
+                    Analyze();
+                    if (Problem != null) throw new InvalidOperationException(L.T("改为只用住宅失败：", "Switching to Residential only failed: ") + Problem);
+                }
                 SwitchToDirectNow();
             });
-            Changes[Changes.Count - 1] += L.T("，出口方式「直连」也去掉", ", and the Direct mode goes too");
+            if (jumpOnly) Changes[Changes.Count - 1] += L.T("，同时移除出口方式「直连」", ", and the Direct mode goes too");
+            if (saver) Changes[Changes.Count - 1] += L.T("，同时关闭省流", ", and saving goes off");
         }
 
         void SwitchToDirectNow()
@@ -542,20 +795,25 @@ namespace ClashGuard
             RequireJumps();
             string g = JumpGroup;
             YamlItem jg = Group(g);
+            // 跳板自动切换 goes with the jump group (its members are the jumps that go too).
+            YamlItem auto = AutoJumpGroup != null ? Group(AutoJumpGroup) : null;
+            if (auto != null && (_rules.Any(r => RuleTarget(r) == auto.Name) || _proxies.Any(p => p.Get("dialer-proxy") == auto.Name) ||
+                                 _groups.Any(x => x != jg && x.Members.Contains(auto.Name)) || UsedOutsideSections(auto.Name)))
+                throw new InvalidOperationException(L.T("配置中其他位置也引用了「", "Another part of the profile uses \"") + auto.Name + L.T("」，此类配置请在 Clash Verge 中手动修改", "\"; change a profile like this in Clash Verge by hand"));
             var routeLines = new HashSet<int>(Routes.Select(r => r.Line));
             for (int i = 0; i < _rules.Count; i++)
                 if (RuleTarget(_rules[i]) == g && !routeLines.Contains(_ruleLines[i]))
-                    throw new InvalidOperationException(L.T("规则「", "The rule \"") + _rules[i] + L.T("」指向跳板组「", "\" points at the jump group \"") + g + L.T("」，这种配置请在 Clash Verge 里手动改", "\"; change a profile like this in Clash Verge by hand"));
+                    throw new InvalidOperationException(L.T("规则「", "The rule \"") + _rules[i] + L.T("」指向跳板组「", "\" points at the jump group \"") + g + L.T("」，此类配置请在 Clash Verge 中手动修改", "\"; change a profile like this in Clash Verge by hand"));
             YamlItem other = _groups.FirstOrDefault(x => x != jg && x.Members.Contains(g));
-            if (other != null) throw new InvalidOperationException(L.T("组「", "The group \"") + other.Name + L.T("」里用到了跳板组「", "\" uses the jump group \"") + g + L.T("」，这种配置请在 Clash Verge 里手动改", "\"; change a profile like this in Clash Verge by hand"));
+            if (other != null) throw new InvalidOperationException(L.T("组「", "The group \"") + other.Name + L.T("」中引用了跳板组「", "\" uses the jump group \"") + g + L.T("」，此类配置请在 Clash Verge 中手动修改", "\"; change a profile like this in Clash Verge by hand"));
             YamlItem dialing = _proxies.FirstOrDefault(p => !_exits.Contains(p) && p.Get("dialer-proxy") == g);
-            if (dialing != null) throw new InvalidOperationException(L.T("节点「", "The node \"") + dialing.Name + L.T("」也经过跳板组「", "\" also goes through the jump group \"") + g + L.T("」，这种配置请在 Clash Verge 里手动改", "\"; change a profile like this in Clash Verge by hand"));
-            if (UsedOutsideSections(g)) throw new InvalidOperationException(L.T("DNS 或规则集里用到了跳板组「", "DNS or a rule set uses the jump group \"") + g + L.T("」，这种配置请在 Clash Verge 里手动改", "\"; change a profile like this in Clash Verge by hand"));
+            if (dialing != null) throw new InvalidOperationException(L.T("节点「", "The node \"") + dialing.Name + L.T("」同样经过跳板组「", "\" also goes through the jump group \"") + g + L.T("」，此类配置请在 Clash Verge 中手动修改", "\"; change a profile like this in Clash Verge by hand"));
+            if (UsedOutsideSections(g)) throw new InvalidOperationException(L.T("DNS 或规则集中引用了跳板组「", "DNS or a rule set uses the jump group \"") + g + L.T("」，此类配置请在 Clash Verge 中手动修改", "\"; change a profile like this in Clash Verge by hand"));
             var dialerLines = new List<int>();
             foreach (YamlItem x in _exits)
             {
                 int dl = KeyLineIndex(x, "dialer-proxy");
-                if (x.Flow || dl <= x.Start) throw new InvalidOperationException(L.T("住宅节点「", "The residential node \"") + x.Name + L.T("」的写法认不出来，这种配置请在 Clash Verge 里手动改", "\" is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+                if (x.Flow || dl <= x.Start) throw new InvalidOperationException(L.T("住宅节点「", "The residential node \"") + x.Name + L.T("」的写法无法识别，此类配置请在 Clash Verge 中手动修改", "\" is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
                 dialerLines.Add(dl);
             }
 
@@ -564,19 +822,20 @@ namespace ClashGuard
             {
                 var deletes = new List<int>(dialerLines);
                 for (int i = jg.Start; i < jg.ContentEnd; i++) deletes.Add(i);
+                if (auto != null) for (int i = auto.Start; i < auto.ContentEnd; i++) deletes.Add(i);
                 foreach (string m in jg.Members.Distinct())
                 {
                     YamlItem p = Proxy(m);
-                    if (p == null || _exits.Contains(p) || UsedElsewhere(m, jg)) continue;
+                    if (p == null || _exits.Contains(p) || UsedElsewhere(m, jg, auto)) continue;
                     for (int i = p.Start; i < p.ContentEnd; i++) deletes.Add(i);
                     if (!Jumps.Any(j => j.Name == m && j.Dead)) removed.Add(m);
                 }
                 foreach (RouteEntry r in Routes) RetargetRule(r.Line, "DIRECT");
                 foreach (int i in deletes.Distinct().OrderByDescending(x => x)) _lines.RemoveAt(i);
                 Analyze();
-                if (Problem != null || Chain) throw new InvalidOperationException(L.T("改成只用住宅失败：", "Switching to Residential only failed: ") + (Problem ?? L.T("住宅还在经过跳板", "the residential still goes through the jump")));
+                if (Problem != null || Chain) throw new InvalidOperationException(L.T("改为只用住宅失败：", "Switching to Residential only failed: ") + (Problem ?? L.T("住宅仍经过跳板", "the residential still goes through the jump")));
             });
-            Changes.Add(L.T("改成只用住宅（本机直接连住宅，不经过跳板）", "Switch to Residential only (this PC connects to the residential directly, not through a jump)") + (removed.Count > 0 ? L.T("，删掉跳板「", ", deleting jumps \"") + string.Join(L.T("」「", "\", \""), removed) + L.T("」", "\"") : ""));
+            Changes.Add(L.T("改为只用住宅（本机直接连接住宅，不经过跳板）", "Switch to Residential only (this PC connects to the residential directly, not through a jump)") + (removed.Count > 0 ? L.T("，删除跳板「", ", deleting jumps \"") + string.Join(L.T("」「", "\", \""), removed) + L.T("」", "\"") : ""));
         }
 
         /// <summary>
@@ -588,12 +847,12 @@ namespace ClashGuard
         public void SwitchToChain(IList<JumpNode> nodes)
         {
             RequireOk();
-            if (Chain) throw new InvalidOperationException(L.T("已经是链式代理了", "It is Chained already"));
-            if (nodes == null || nodes.Count == 0) throw new InvalidOperationException(L.T("至少要一个跳板节点", "At least one jump node is needed"));
+            if (Chain) throw new InvalidOperationException(L.T("当前已是链式代理", "It is Chained already"));
+            if (nodes == null || nodes.Count == 0) throw new InvalidOperationException(L.T("至少需要一个跳板节点", "At least one jump node is needed"));
             foreach (YamlItem x in _exits)
                 if (x.Flow || KeyLineIndex(x, "dialer-proxy") == x.Start)
-                    throw new InvalidOperationException(L.T("住宅节点「", "The residential node \"") + x.Name + L.T("」的写法认不出来，这种配置请在 Clash Verge 里手动改", "\" is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
-            if (_groups.Count == 0) throw new InvalidOperationException(L.T("配置里没有 proxy-groups", "The profile has no proxy-groups"));
+                    throw new InvalidOperationException(L.T("住宅节点「", "The residential node \"") + x.Name + L.T("」的写法无法识别，此类配置请在 Clash Verge 中手动修改", "\" is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+            if (_groups.Count == 0) throw new InvalidOperationException(L.T("配置中没有 proxy-groups", "The profile has no proxy-groups"));
 
             // Chinese names when the deploy used them (跳板 / 死节点), template names otherwise.
             bool cn = Regex.IsMatch(ExitGroup + ExitName, @"[^\x00-\x7F]");
@@ -655,9 +914,9 @@ namespace ClashGuard
                 foreach (var ins in inserts.Reverse()) _lines.InsertRange(ins.Key, ins.Value);
                 Analyze();
                 if (Problem != null || !Chain || JumpGroup != group || JumpProblem != null)
-                    throw new InvalidOperationException(L.T("改成链式代理失败：", "Switching to Chained failed: ") + (Problem ?? JumpProblem ?? L.T("跳板组没对上", "the jump group does not match")));
+                    throw new InvalidOperationException(L.T("改为链式代理失败：", "Switching to Chained failed: ") + (Problem ?? JumpProblem ?? L.T("跳板组不匹配", "the jump group does not match")));
             });
-            Changes.Add(L.T("改成链式代理（本机 → 跳板 → 住宅），跳板「", "Switch to Chained (PC → jump → residential), jumps \"") + string.Join(L.T("」「", "\", \""), nodes.Select(n => n.Name)) + L.T("」（", "\" (") +
+            Changes.Add(L.T("改为链式代理（本机 → 跳板 → 住宅），跳板「", "Switch to Chained (PC → jump → residential), jumps \"") + string.Join(L.T("」「", "\", \""), nodes.Select(n => n.Name)) + L.T("」（", "\" (") +
                         string.Join(L.T("；", "; "), nodes.Select(n => n.Summary)) + L.T("）", ")"));
         }
 
@@ -681,7 +940,7 @@ namespace ClashGuard
         void RequireJumps()
         {
             RequireOk();
-            if (!Chain) throw new InvalidOperationException(L.T("当前是只用住宅（本机直接连住宅），没有跳板", "It is Residential only now (this PC connects to the residential directly), with no jump"));
+            if (!Chain) throw new InvalidOperationException(L.T("当前为只用住宅（本机直接连接住宅），没有跳板", "It is Residential only now (this PC connects to the residential directly), with no jump"));
             if (JumpProblem != null) throw new InvalidOperationException(JumpProblem);
         }
 
@@ -778,10 +1037,10 @@ namespace ClashGuard
             return -1;
         }
 
-        /// <summary>True when a name is used anywhere but as a member of <paramref name="except"/>.</summary>
-        bool UsedElsewhere(string name, YamlItem except)
+        /// <summary>True when a name is used anywhere but as a member of <paramref name="except"/> (or of <paramref name="also"/>).</summary>
+        bool UsedElsewhere(string name, YamlItem except, YamlItem also = null)
         {
-            if (_groups.Any(g => g != except && (g.Name == name || g.Members.Contains(name)))) return true;
+            if (_groups.Any(g => g != except && g != also && (g.Name == name || g.Members.Contains(name)))) return true;
             if (_proxies.Any(p => p.Get("dialer-proxy") == name)) return true;
             if (_rules.Any(r => RuleTarget(r) == name)) return true;
             return UsedOutsideSections(name);
@@ -816,7 +1075,7 @@ namespace ClashGuard
             string l = _lines[line];
             string prefix = Regex.Match(l, @"^\s*-\s*").Value;
             string[] parts = Scalar(l.Substring(prefix.Length)).Split(',');
-            if (parts.Length < 3) throw new InvalidOperationException(L.T("规则格式认不出来：", "Unknown rule format: ") + l.Trim());
+            if (parts.Length < 3) throw new InvalidOperationException(L.T("无法识别规则格式：", "Unknown rule format: ") + l.Trim());
             parts[2] = target;
             string rule = string.Join(",", parts);
             if (rule.Contains("#") || rule.Contains(": ")) rule = Yaml.Q(rule);
@@ -855,10 +1114,10 @@ namespace ClashGuard
         {
             string l = _lines[line];
             Match m = Regex.Match(l, @"(^|[\s{,])proxies\s*:\s*\[");
-            if (!m.Success) throw new InvalidOperationException(L.T("节点列表格式认不出来", "Unknown node list format"));
+            if (!m.Success) throw new InvalidOperationException(L.T("无法识别节点列表格式", "Unknown node list format"));
             int open = m.Index + m.Length - 1;
             int close = MatchingBracket(l, open);
-            if (close < 0) throw new InvalidOperationException(L.T("节点列表格式认不出来", "Unknown node list format"));
+            if (close < 0) throw new InvalidOperationException(L.T("无法识别节点列表格式", "Unknown node list format"));
             _lines[line] = l.Substring(0, open) + "[" + string.Join(", ", members.Select(Yaml.Q)) + "]" + l.Substring(close + 1);
         }
 
@@ -894,7 +1153,7 @@ namespace ClashGuard
         public static string RouteHost(string input)
         {
             string s = (input ?? "").Trim();
-            if (s.Length == 0) throw new InvalidOperationException(L.T("是空的", "It is empty"));
+            if (s.Length == 0) throw new InvalidOperationException(L.T("为空", "It is empty"));
             string host;
             if (s.Contains(":") || s.Contains("@"))
             {
@@ -913,7 +1172,7 @@ namespace ClashGuard
                 return host;
             }
             if (!Regex.IsMatch(host, @"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"))
-                throw new InvalidOperationException(L.T("地址不对：要 IPv4 地址或域名", "Wrong address: it needs an IPv4 address or a domain name"));
+                throw new InvalidOperationException(L.T("地址无效：需要 IPv4 地址或域名", "Wrong address: it needs an IPv4 address or a domain name"));
             return host;
         }
 
@@ -922,9 +1181,10 @@ namespace ClashGuard
         void Analyze()
         {
             Problem = null; JumpProblem = null; Chain = false; JumpOnlyOption = false; UdpGuardMissing = false;
-            ExitGroup = JumpGroup = RouteTarget = ExitName = ExitHost = ExitUser = null;
+            SaverOn = false; ClaudeGateMissing = false; _saverLines.Clear();
+            ExitGroup = JumpGroup = RouteTarget = ExitName = ExitHost = ExitUser = AutoJumpGroup = ClaudeGroup = null;
             ExitPort = 0;
-            Jumps.Clear(); Routes.Clear(); Exits.Clear(); _ruleLines.Clear(); _rules.Clear();
+            Jumps.Clear(); Routes.Clear(); Exits.Clear(); _ruleLines.Clear(); _rules.Clear(); AutoJumpMembers.Clear();
             LegacyJumpExits.Clear(); ExitMembers.Clear();
             _res = null;
             _exits = new List<YamlItem>();
@@ -934,7 +1194,7 @@ namespace ClashGuard
             _rulesKey = FindTop("rules");
             if (pk < 0 || gk < 0 || _rulesKey < 0)
             {
-                Problem = L.T("配置里找不到 proxies / proxy-groups / rules 这三段（或者写成了单行格式）", "The profile lacks the proxies / proxy-groups / rules sections (or they are written on one line)");
+                Problem = L.T("配置中找不到 proxies / proxy-groups / rules 三段（或使用了单行格式）", "The profile lacks the proxies / proxy-groups / rules sections (or they are written on one line)");
                 return;
             }
             _proxies = Items(pk, SectionEnd(pk), false);
@@ -943,7 +1203,7 @@ namespace ClashGuard
             {
                 _proxies = _proxies ?? new List<YamlItem>();
                 _groups = _groups ?? new List<YamlItem>();
-                Problem = L.T("proxies / proxy-groups 的缩进格式认不出来", "Unknown indentation in proxies / proxy-groups");
+                Problem = L.T("无法识别 proxies / proxy-groups 的缩进格式", "Unknown indentation in proxies / proxy-groups");
                 return;
             }
             int re = SectionEnd(_rulesKey);
@@ -952,25 +1212,25 @@ namespace ClashGuard
                 string l = _lines[i];
                 if (Blank(l)) continue;
                 int ind = IndentOf(l);
-                if (!IsDash(l, ind)) { Problem = L.T("rules 段的格式认不出来", "Unknown format in the rules section"); return; }
+                if (!IsDash(l, ind)) { Problem = L.T("无法识别 rules 段的格式", "Unknown format in the rules section"); return; }
                 _ruleLines.Add(i);
                 _rules.Add(Scalar(l.Substring(ind + 1)));
             }
-            if (_rules.Count == 0) { Problem = L.T("rules 段是空的", "The rules section is empty"); return; }
+            if (_rules.Count == 0) { Problem = L.T("rules 段为空", "The rules section is empty"); return; }
             UdpGuardMissing = !_rules.Any(IsUdpReject);
 
             Match mm = Regex.Match(_rules[_rules.Count - 1], @"^MATCH\s*,\s*(.+?)\s*$");
-            if (!mm.Success) { Problem = L.T("最后一条规则不是 MATCH，不是 ClashGuard 的配置结构", "The last rule is not MATCH, so this is not ClashGuard's profile layout"); return; }
+            if (!mm.Success) { Problem = L.T("最后一条规则不是 MATCH，不符合 ClashGuard 的配置结构", "The last rule is not MATCH, so this is not ClashGuard's profile layout"); return; }
             ExitGroup = mm.Groups[1].Value;
             YamlItem eg = Group(ExitGroup);
             if (eg == null || eg.Members.Count == 0)
             {
-                Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」里没有住宅节点，不是 ClashGuard 的配置结构", "\" has no residential node, so this is not ClashGuard's profile layout");
+                Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」中没有住宅节点，不符合 ClashGuard 的配置结构", "\" has no residential node, so this is not ClashGuard's profile layout");
                 return;
             }
             if (eg.Members.Distinct().Count() != eg.Members.Count)
             {
-                Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」里有重复的节点", "\" has a duplicate node");
+                Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」中有重复的节点", "\" has a duplicate node");
                 return;
             }
             // Members: residential SOCKS5 nodes, and optionally the group the residentials dial
@@ -1012,7 +1272,7 @@ namespace ClashGuard
                 }
                 if (p == null || !string.Equals(p.Get("type"), "socks5", StringComparison.OrdinalIgnoreCase))
                 {
-                    Problem = L.T("海外出口组里的「", "The overseas exit group's \"") + m + L.T("」不是 SOCKS5 住宅节点，也不是跳板组（海外出口组只能放住宅和跳板组，不能放 DIRECT、别的组或其他节点）", "\" is neither a SOCKS5 residential node nor the jump group (the overseas exit group may hold only residentials and the jump group, not DIRECT, other groups or other nodes)");
+                    Problem = L.T("海外出口组中的「", "The overseas exit group's \"") + m + L.T("」既不是 SOCKS5 住宅节点，也不是跳板组（海外出口组只能包含住宅和跳板组，不能包含 DIRECT、其他组或其他节点）", "\" is neither a SOCKS5 residential node nor the jump group (the overseas exit group may hold only residentials and the jump group, not DIRECT, other groups or other nodes)");
                     return;
                 }
                 exits.Add(p);
@@ -1020,20 +1280,20 @@ namespace ClashGuard
             // No residential is fine only with 「只用跳板」 (本机 → 跳板 → 网站).
             if (exits.Count == 0 && !JumpOnlyOption)
             {
-                Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」里没有住宅节点，不是 ClashGuard 的配置结构", "\" has no residential node, so this is not ClashGuard's profile layout");
+                Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」中没有住宅节点，不符合 ClashGuard 的配置结构", "\" has no residential node, so this is not ClashGuard's profile layout");
                 return;
             }
             // Several exits: only a select group, so the IP never changes by itself.
             if (eg.Members.Count > 1 && !string.Equals(eg.Get("type"), "select", StringComparison.OrdinalIgnoreCase))
             {
-                Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」是 ", "\" is of type ") + eg.Get("type") + L.T(" 类型，会自己在几个住宅之间换 IP；请在 Clash Verge 里改成 select（手动选）", ", which switches IP among its residentials by itself; change it to select (manual) in Clash Verge");
+                Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」是 ", "\" is of type ") + eg.Get("type") + L.T(" 类型，会在多个住宅之间自动切换 IP，请在 Clash Verge 中改为 select（手动选择）", ", which switches IP among its residentials by itself; change it to select (manual) in Clash Verge");
                 return;
             }
             List<string> dialers = exits.Count > 0 ? exits.Select(DialerOf).Distinct().ToList() : new List<string> { jumpGroupName };
             if (dialers.Count > 1)
             {
-                Problem = L.T("几个住宅出口的连法不一样（", "The residential exits connect in different ways (") + string.Join(L.T("、", ", "), dialers.Select(d => d.Length == 0 ? L.T("不经过跳板", "not through a jump") : L.T("经过「", "through \"") + d + L.T("」", "\""))) +
-                          L.T("），这种配置请在 Clash Verge 里手动改", "); change a profile like this in Clash Verge by hand");
+                Problem = L.T("各住宅出口的连接方式不一致（", "The residential exits connect in different ways (") + string.Join(L.T("、", ", "), dialers.Select(d => d.Length == 0 ? L.T("不经过跳板", "not through a jump") : L.T("经过「", "through \"") + d + L.T("」", "\""))) +
+                          L.T("），此类配置请在 Clash Verge 中手动修改", "); change a profile like this in Clash Verge by hand");
                 return;
             }
             _exits = exits;
@@ -1054,7 +1314,7 @@ namespace ClashGuard
             if (Chain)
             {
                 YamlItem jg = Group(dialer);
-                if (jg == null) JumpProblem = L.T("住宅的 dialer-proxy 指向单个节点「", "The residential's dialer-proxy points at the single node \"") + dialer + L.T("」而不是一个组，这里没法加减跳板", "\" rather than a group, so jumps cannot be added or removed here");
+                if (jg == null) JumpProblem = L.T("住宅的 dialer-proxy 指向单个节点「", "The residential's dialer-proxy points at the single node \"") + dialer + L.T("」而非代理组，无法在此添加或删除跳板", "\" rather than a group, so jumps cannot be added or removed here");
                 else
                 {
                     JumpGroup = dialer;
@@ -1065,6 +1325,21 @@ namespace ClashGuard
                         if (p != null) { e.Type = p.Get("type"); e.Server = p.Get("server"); e.Port = p.Port; }
                         e.Dead = (p != null && IsDeadNode(p)) || m == "Dead" || m == "死节点";
                         Jumps.Add(e);
+                    }
+                    // 跳板自动切换: a member group that picks among the jump group's own jump nodes
+                    // by itself (fallback, or url-test / load-balance written by hand). The first one.
+                    foreach (JumpEntry e in Jumps)
+                    {
+                        YamlItem g = e.IsProxy ? null : Group(e.Name);
+                        if (g == null || g == jg || g.Members.Count == 0) continue;
+                        string t = g.Get("type").ToLowerInvariant();
+                        if (t != "fallback" && t != "url-test" && t != "load-balance") continue;
+                        if (!g.Members.All(x => Jumps.Any(j => j.Name == x && j.IsProxy && !j.Dead))) continue;
+                        e.Auto = true;
+                        e.Type = t;
+                        AutoJumpGroup = e.Name;
+                        AutoJumpMembers.AddRange(g.Members);
+                        break;
                     }
                 }
             }
@@ -1079,6 +1354,28 @@ namespace ClashGuard
                 else if (kind == "DOMAIN") host = val;
                 if (host == null) continue;
                 Routes.Add(new RouteEntry { Line = _ruleLines[i], Host = host, IsExit = Exits.Any(x => SameHost(host, x.Host)) });
+            }
+
+            // 省流: our DOMAIN-SUFFIX rules to the jump group.
+            if (JumpGroup != null)
+                for (int i = 0; i < _rules.Count; i++)
+                {
+                    string[] parts = _rules[i].Split(',');
+                    if (parts.Length >= 3 && parts[0].Trim().ToUpperInvariant() == "DOMAIN-SUFFIX" && parts[2].Trim() == JumpGroup &&
+                        SaverDomains.Contains(parts[1].Trim().ToLowerInvariant())) _saverLines.Add(_ruleLines[i]);
+                }
+            SaverOn = _saverLines.Count > 0;
+
+            // Claude 闸门: where the Claude rules go. All to the exit group: the group is missing.
+            // All to one select group of exactly [the exit group, REJECT]: that is it.
+            List<string> claudeTargets = _rules.Where(IsClaudeRule).Select(RuleTarget).Distinct().ToList();
+            if (claudeTargets.Count == 1)
+            {
+                string t = claudeTargets[0];
+                YamlItem cg = t == ExitGroup ? null : Group(t);
+                if (t == ExitGroup) ClaudeGateMissing = true;
+                else if (cg != null && string.Equals(cg.Get("type"), "select", StringComparison.OrdinalIgnoreCase) && cg.Members.Count == 2 &&
+                         cg.Members.Contains(ExitGroup) && cg.Members.Contains("REJECT")) ClaudeGroup = t;
             }
         }
 
@@ -1345,7 +1642,7 @@ namespace ClashGuard
         {
             error = null;
             string py = Path.Combine(Paths.VergeDataDir, "profiles.yaml");
-            if (!File.Exists(py)) { error = L.T("没找到 Clash Verge 的配置列表（profiles.yaml）。先用部署向导装好配置。", "Clash Verge's profile list (profiles.yaml) was not found. Install the profile with the setup wizard first."); return null; }
+            if (!File.Exists(py)) { error = L.T("未找到 Clash Verge 的配置列表（profiles.yaml），请先通过部署向导安装配置。", "Clash Verge's profile list (profiles.yaml) was not found. Install the profile with the setup wizard first."); return null; }
             string current = null, uid = null, file = null, type = null, foundFile = null, foundType = null;
             bool found = false;
             var keys = new HashSet<string>();
@@ -1357,7 +1654,7 @@ namespace ClashGuard
                 if ((m = Regex.Match(raw, @"^([^\s#-][^:]*):")).Success && !keys.Add(m.Groups[1].Value))
                 {
                     error = L.T("Clash Verge 的配置列表（profiles.yaml）已损坏：「", "Clash Verge's profile list (profiles.yaml) is broken: \"") + m.Groups[1].Value +
-                            L.T("」出现了两次，Clash Verge 读不出它，所以没有加载任何配置。请在部署向导中重新写入配置。", "\" appears twice, so Clash Verge cannot read it and runs with no profile. Write the profile again in the setup wizard.");
+                            L.T("」出现了两次，Clash Verge 无法读取，因此未加载任何配置。请在部署向导中重新写入配置。", "\" appears twice, so Clash Verge cannot read it and runs with no profile. Write the profile again in the setup wizard.");
                     return null;
                 }
                 if ((m = Regex.Match(raw, @"^current:\s*(.*)$")).Success) { current = Scalar(m.Groups[1].Value); continue; }
@@ -1370,15 +1667,15 @@ namespace ClashGuard
                 if ((m = Regex.Match(raw, @"^\s+file:\s*(.*)$")).Success) file = Scalar(m.Groups[1].Value);
                 else if ((m = Regex.Match(raw, @"^\s+type:\s*(.*)$")).Success) type = Scalar(m.Groups[1].Value);
             }
-            if (string.IsNullOrEmpty(current)) { error = L.T("Clash Verge 里没有选中的配置。先用部署向导装好配置。", "No profile is selected in Clash Verge. Install the profile with the setup wizard first."); return null; }
-            if (!found || string.IsNullOrEmpty(foundFile)) { error = L.T("在 profiles.yaml 里找不到当前配置「", "The current profile \"") + current + L.T("」。", "\" is not in profiles.yaml."); return null; }
+            if (string.IsNullOrEmpty(current)) { error = L.T("Clash Verge 中没有选中的配置，请先通过部署向导安装配置。", "No profile is selected in Clash Verge. Install the profile with the setup wizard first."); return null; }
+            if (!found || string.IsNullOrEmpty(foundFile)) { error = L.T("在 profiles.yaml 中找不到当前配置「", "The current profile \"") + current + L.T("」。", "\" is not in profiles.yaml."); return null; }
             if (foundType != "local")
             {
-                error = L.T("Clash Verge 当前用的是订阅配置「", "Clash Verge uses the subscription profile \"") + current + L.T("」，更新订阅时会把改动覆盖掉。这里只改本地配置（部署向导装的那个）。", "\" now, and a subscription update would overwrite changes. Only the local profile (the one the setup wizard installed) can be changed here.");
+                error = L.T("Clash Verge 当前使用的是订阅配置「", "Clash Verge uses the subscription profile \"") + current + L.T("」，更新订阅时改动会被覆盖。此处仅修改本地配置（即部署向导安装的配置）。", "\" now, and a subscription update would overwrite changes. Only the local profile (the one the setup wizard installed) can be changed here.");
                 return null;
             }
             string path = Path.Combine(Paths.VergeDataDir, "profiles", foundFile);
-            if (!File.Exists(path)) { error = L.T("配置文件不见了：", "The profile file is gone: ") + foundFile; return null; }
+            if (!File.Exists(path)) { error = L.T("配置文件不存在：", "The profile file is gone: ") + foundFile; return null; }
             return path;
         }
     }

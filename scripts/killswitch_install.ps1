@@ -11,11 +11,40 @@
 param(
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
     # deploy.ps1 has just had a 204 through the TUN: the same check is left out here.
-    [switch]$EgressChecked
+    [switch]$EgressChecked,
+    # Clash Verge's proxy port (deploy.ps1 reads it from Clash Verge's settings).
+    [int]$MixedPort = 7897
 )
 $ErrorActionPreference = 'Stop'
 $log = 'C:\Program Files\ClashGuard\killswitch-install.log'
 New-Item -ItemType Directory -Path (Split-Path $log) -Force | Out-Null
+# Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
+# config); its wintun description says Meta or Mihomo either way. Read-TunDevice gives the
+# configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
+# there is none, so checks and messages read as before).
+function Read-TunDevice([string]$Config) {
+    if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
+    try {
+        $t = [IO.File]::ReadAllText($Config)
+        $m = [regex]::Match($t, '(?m)^tun:[ \t]*\r?\n(?:[ \t]+.*\r?\n|[ \t]*\r?\n)*?[ \t]+device:[ \t]*["'']?([^"''\r\n#]*?)["'']?[ \t]*(?:#.*)?\r?$')
+        if ($m.Success) { return $m.Groups[1].Value.Trim() }
+    } catch { }
+    return ''
+}
+function Get-TunName([string]$Config) {
+    $want = Read-TunDevice $Config
+    $seen = ''
+    foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        $d = [string]$n.Description
+        if (-not (($want -and $n.Name -eq $want) -or $n.Name -eq 'Meta' -or $d -like 'Meta Tunnel*' -or $d -like 'Mihomo*')) { continue }
+        if ([string]$n.OperationalStatus -eq 'Up') { return $n.Name }
+        if (-not $seen) { $seen = $n.Name }
+    }
+    if ($seen) { return $seen }
+    if ($want) { return $want }
+    return 'Meta'
+}
+$tunCfg = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml'
 function Log($m) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     "$ts $m" | Out-File $log -Append -Encoding utf8
@@ -53,18 +82,18 @@ function Wait-Curl($P) {
 Log 'killswitch install start'
 $guard = 'C:\Program Files\ClashGuard'
 $core = 'C:\ProgramData\clash-verge-service\cores\verge-mihomo.exe'
-if ((Get-NicStatus 'Meta') -ne 'Up') { Fail 'Meta TUN not Up' }
+if ((Get-NicStatus (Get-TunName $tunCfg)) -ne 'Up') { Fail 'Meta TUN not Up' }
 # The 204 through the TUN runs while the checks below and the compile go on.
 $egress = $null
 if (-not $EgressChecked) { $egress = Start-Curl '--noproxy "*"' 20 }
 # -InterfaceAlias filters in the query: Where-Object over every default route is far slower.
-$route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceAlias 'Meta' -ErrorAction SilentlyContinue
+$route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceAlias (Get-TunName $tunCfg) -ErrorAction SilentlyContinue
 if (-not $route) { Fail 'default route not via Meta' }
 $svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
 if (-not $svc -or $svc.Status -ne 'Running') { Fail 'clash_verge_service not Running' }
 if (-not (Test-Path -LiteralPath $core)) { Fail 'service core missing' }
-$listen = Get-NetTCPConnection -LocalPort 7897 -State Listen -ErrorAction SilentlyContinue
-if (-not $listen) { Fail '7897 not listening' }
+$listen = Get-NetTCPConnection -LocalPort $MixedPort -State Listen -ErrorAction SilentlyContinue
+if (-not $listen) { Fail ('proxy port ' + $MixedPort + ' not listening') }
 $src = Join-Path $PSScriptRoot 'wfp.cs'
 if (-not (Test-Path -LiteralPath $src)) { Fail ('wfp.cs missing: ' + $src) }
 try { if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path $src } } catch { Fail ('cannot compile wfp.cs: ' + $_) }
@@ -97,7 +126,7 @@ $allowFile = Join-Path $guard 'firewall-allow-original.json'
 
 $applied = $false
 try {
-    $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, 'Meta', [string[]]$direct)
+    $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, (Get-TunName $tunCfg), [string[]]$direct)
     if ($plan.CorePaths.Count -eq 0) { throw 'no Clash core program found to permit' }
     Log ('plan: ' + $plan)
     foreach ($p in $plan.CorePaths) { Log ('  permit ' + $p) }
@@ -111,10 +140,10 @@ try {
     if ($diff) { throw ('filters not as planned: ' + $diff) }
     Log ('WFP filters in place: ' + [ClashGuardWfp.Guard]::Read())
 
-    # The proxy still works, through the TUN and through 7897 (both at once), and a connection
+    # The proxy still works, through the TUN and through the proxy port (both at once), and a connection
     # that gets around the TUN is refused by a filter.
     $p1 = Start-Curl '--noproxy "*"' 25
-    $p2 = Start-Curl '-x http://127.0.0.1:7897' 25
+    $p2 = Start-Curl ('-x http://127.0.0.1:' + $MixedPort) 25
     $b = [ClashGuardWfp.Guard]::ProbeBypass(5000)
     # Meanwhile: is the old Windows Firewall kill switch (0.4 and earlier) here? Listing the
     # firewall rules takes about a second. It is replaced further down.
@@ -124,7 +153,7 @@ try {
     $c1 = Wait-Curl $p1
     $c2 = Wait-Curl $p2
     if ($c1 -notmatch '^(204|200)$') { throw "post-block TUN egress failed $c1" }
-    if ($c2 -notmatch '^(204|200)$') { throw "post-block 7897 egress failed $c2" }
+    if ($c2 -notmatch '^(204|200)$') { throw "post-block proxy port $MixedPort egress failed $c2" }
     Log ('bypass probe: ' + $b)
     if (-not $b.StartsWith('blocked')) { throw ('a connection around the TUN was not blocked: ' + $b) }
     Log 'post-block egress OK'

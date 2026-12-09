@@ -103,7 +103,7 @@ namespace ClashGuard
                     break;
                 }
             }
-            if (r.Version == null) throw new InvalidDataException(L.T("GitHub 返回的版本号看不懂：", "GitHub returned a version number that cannot be read: ") + r.Tag);
+            if (r.Version == null) throw new InvalidDataException(L.T("无法识别 GitHub 返回的版本号：", "GitHub returned a version number that cannot be read: ") + r.Tag);
             if (!r.Page.StartsWith(Paths.RepoUrl, StringComparison.OrdinalIgnoreCase)) r.Page = ReleasesPage;
             Save(r);
             return r;
@@ -193,11 +193,11 @@ namespace ClashGuard
         /// </summary>
         public static string Download(Release r, Action<long, long> progress, Func<bool> cancel)
         {
-            if (r.ZipUrl.Length == 0) throw new InvalidDataException(L.T("这个版本没有附带 ClashGuard 的 zip", "This release has no ClashGuard zip"));
+            if (r.ZipUrl.Length == 0) throw new InvalidDataException(L.T("该版本未附带 ClashGuard 的 zip", "This release has no ClashGuard zip"));
             // The signature covers the file name, and the name carries the version.
             string expected = "ClashGuard-" + r.Tag + ".zip";
             if (!string.Equals(r.ZipName, expected, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException(L.T("发布页上的文件名（", "The file name on the release page (") + r.ZipName + L.T("）和版本号 ", ") does not match the version ") + r.Tag + L.T(" 对不上，已停止更新", "; the update was stopped"));
+                throw new InvalidDataException(L.T("发布页上的文件名（", "The file name on the release page (") + r.ZipName + L.T("）和版本号 ", ") does not match the version ") + r.Tag + L.T(" 不一致，已停止更新", "; the update was stopped"));
             Directory.CreateDirectory(WorkDir);
             string zip = Path.Combine(WorkDir, expected);
             var req = (HttpWebRequest)WebRequest.Create(r.ZipUrl);
@@ -223,19 +223,19 @@ namespace ClashGuard
 
             long len = new FileInfo(zip).Length;
             if (r.ZipSize > 0 && len != r.ZipSize)
-                throw new InvalidDataException(L.T("下载不完整（", "The download is incomplete (") + len + L.T(" / ", " / ") + r.ZipSize + L.T(" 字节），再试一次", " bytes). Try again"));
+                throw new InvalidDataException(L.T("下载不完整（", "The download is incomplete (") + len + L.T(" / ", " / ") + r.ZipSize + L.T(" 字节），请重试", " bytes). Try again"));
             string hash = ReleaseSignature.Sha256File(zip);
             if (r.Sha256 != null && hash != r.Sha256)
             {
                 File.Delete(zip);
-                throw new InvalidDataException(L.T("下载的文件和发布页登记的校验值不一样，已丢弃", "The downloaded file does not match the checksum on the release page and was discarded"));
+                throw new InvalidDataException(L.T("下载的文件与发布页登记的校验值不一致，已丢弃", "The downloaded file does not match the checksum on the release page and was discarded"));
             }
             string sig = DownloadSignature(r);
             if (!ReleaseSignature.Verify(expected, hash, sig))
             {
                 File.Delete(zip);
                 App.Log("update: signature check failed for " + expected + " sha256=" + hash);
-                throw new InvalidDataException(L.T("签名校验没有通过：下载的文件不是 ClashGuard 发布者签名的版本，可能被替换过，已丢弃", "The signature check failed: the download was not signed by ClashGuard's publisher and may have been replaced. It was discarded"));
+                throw new InvalidDataException(L.T("签名校验未通过：下载的文件不是 ClashGuard 发布者签名的版本，可能已被替换，已丢弃", "The signature check failed: the download was not signed by ClashGuard's publisher and may have been replaced. It was discarded"));
             }
 
             string dir = Path.Combine(WorkDir, r.Tag);
@@ -243,12 +243,12 @@ namespace ClashGuard
             ZipFile.ExtractToDirectory(zip, dir); // refuses entries that point outside dir
             File.Delete(zip);
             string[] exes = Directory.GetFiles(dir, "ClashGuard.exe", SearchOption.AllDirectories);
-            if (exes.Length != 1) throw new InvalidDataException(L.T("压缩包里没有找到 ClashGuard.exe", "ClashGuard.exe was not found in the zip"));
+            if (exes.Length != 1) throw new InvalidDataException(L.T("压缩包中未找到 ClashGuard.exe", "ClashGuard.exe was not found in the zip"));
             Version v = ParseVersion(FileVersionInfo.GetVersionInfo(exes[0]).ProductVersion);
             if (v == null || v != r.Version)
-                throw new InvalidDataException(L.T("压缩包里的程序版本（", "The program version in the zip (") + v + L.T("）和发布的版本（", ") does not match the release (") + r.Tag + L.T("）对不上", ")"));
+                throw new InvalidDataException(L.T("压缩包中的程序版本（", "The program version in the zip (") + v + L.T("）与发布的版本（", ") does not match the release (") + r.Tag + L.T("）不一致", ")"));
             string src = Path.GetDirectoryName(exes[0]);
-            if (!File.Exists(Path.Combine(src, "scripts", "deploy.ps1"))) throw new InvalidDataException(L.T("压缩包里缺少 scripts 文件夹", "The zip has no scripts folder"));
+            if (!File.Exists(Path.Combine(src, "scripts", "deploy.ps1"))) throw new InvalidDataException(L.T("压缩包中缺少 scripts 文件夹", "The zip has no scripts folder"));
             return src;
         }
 
@@ -273,7 +273,7 @@ namespace ClashGuard
                         var buf = new byte[8192];
                         int got = 0, n;
                         while (got < buf.Length && (n = s.Read(buf, got, buf.Length - got)) > 0) got += n;
-                        if (got == buf.Length) throw new InvalidDataException(L.T("签名文件格式不对，已停止更新", "The signature file is malformed; the update was stopped"));
+                        if (got == buf.Length) throw new InvalidDataException(L.T("签名文件格式有误，已停止更新", "The signature file is malformed; the update was stopped"));
                         return Encoding.ASCII.GetString(buf, 0, got);
                     }
                 }
@@ -281,7 +281,7 @@ namespace ClashGuard
                 {
                     var resp = e.Response as HttpWebResponse;
                     if (resp != null && (int)resp.StatusCode == 404)
-                        throw new InvalidDataException(L.T("这个版本没有附带签名文件，无法确认它出自 ClashGuard 的发布者，已停止自动更新。需要的话，可以到发布页手动下载", "This release has no signature file, so it cannot be confirmed to come from ClashGuard's publisher. The automatic update was stopped. You can download it from the release page yourself"));
+                        throw new InvalidDataException(L.T("该版本未附带签名文件，无法确认其出自 ClashGuard 的发布者，已停止自动更新。如有需要，可到发布页手动下载", "This release has no signature file, so it cannot be confirmed to come from ClashGuard's publisher. The automatic update was stopped. You can download it from the release page yourself"));
                     if (attempt >= 2 || e.Status == WebExceptionStatus.ProtocolError) throw;
                     App.Log("update: signature download, try again: " + e.Message);
                 }
@@ -293,7 +293,7 @@ namespace ClashGuard
         {
             string dir = Paths.ExeDir;
             if (Paths.ScriptsDir == null || !string.Equals(Path.GetDirectoryName(Paths.ScriptsDir), dir, StringComparison.OrdinalIgnoreCase))
-                return L.T("这不是发布包解压出来的文件夹（开发版本），请手动更新。", "This folder is not an unpacked release (a development build). Update it by hand.");
+                return L.T("当前不是发布包解压出的文件夹（开发版本），请手动更新。", "This folder is not an unpacked release (a development build). Update it by hand.");
             try
             {
                 string probe = Path.Combine(dir, ".update-write-test");
@@ -304,7 +304,7 @@ namespace ClashGuard
             catch (Exception e)
             {
                 App.Log("update: folder not writable: " + e.Message);
-                return L.T("程序所在的文件夹（", "The program's folder (") + dir + L.T("）没有写入权限。把整个 ClashGuard 文件夹移到 D:\\ClashGuard 这类位置，或者手动下载新版解压覆盖。", ") cannot be written to. Move the whole ClashGuard folder somewhere like D:\\ClashGuard, or download the new version and unpack it over the old one yourself.");
+                return L.T("程序所在的文件夹（", "The program's folder (") + dir + L.T("）没有写入权限。请将整个 ClashGuard 文件夹移到 D:\\ClashGuard 等位置，或手动下载新版本解压覆盖。", ") cannot be written to. Move the whole ClashGuard folder somewhere like D:\\ClashGuard, or download the new version and unpack it over the old one yourself.");
             }
         }
 
@@ -384,14 +384,14 @@ namespace ClashGuard
             if (we != null)
             {
                 var resp = we.Response as HttpWebResponse;
-                if (resp != null && (int)resp.StatusCode == 404) return L.T("GitHub 上还没有发布版本", "There is no release on GitHub yet");
-                if (resp != null && (int)resp.StatusCode == 403) return L.T("GitHub 暂时拒绝了请求（访问太频繁），过一会儿再试", "GitHub turned the request down for now (too many requests). Try again later");
+                if (resp != null && (int)resp.StatusCode == 404) return L.T("GitHub 上尚无发布版本", "There is no release on GitHub yet");
+                if (resp != null && (int)resp.StatusCode == 403) return L.T("GitHub 暂时拒绝了请求（访问过于频繁），请稍后重试", "GitHub turned the request down for now (too many requests). Try again later");
                 switch (we.Status)
                 {
                     case WebExceptionStatus.Timeout: return L.T("连接 GitHub 超时", "Connecting to GitHub timed out");
-                    case WebExceptionStatus.NameResolutionFailure: return L.T("解析不了 GitHub 的域名", "Cannot resolve GitHub's domain name");
-                    case WebExceptionStatus.ConnectFailure: return L.T("连不上 GitHub", "Cannot connect to GitHub");
-                    case WebExceptionStatus.TrustFailure: return L.T("GitHub 的证书验证没通过", "GitHub's certificate did not verify");
+                    case WebExceptionStatus.NameResolutionFailure: return L.T("无法解析 GitHub 的域名", "Cannot resolve GitHub's domain name");
+                    case WebExceptionStatus.ConnectFailure: return L.T("无法连接 GitHub", "Cannot connect to GitHub");
+                    case WebExceptionStatus.TrustFailure: return L.T("GitHub 的证书验证未通过", "GitHub's certificate did not verify");
                 }
                 return L.T("网络错误：", "Network error: ") + we.Message;
             }
@@ -421,7 +421,7 @@ namespace ClashGuard
             int pad = Ui.Px(24), w = Ui.Px(420);
             var title = new Label
             {
-                Text = L.T("正在下载 ClashGuard ", "Downloading ClashGuard ") + r.Tag, Font = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold), AutoSize = true,
+                Text = L.T("正在下载 ClashGuard ", "Downloading ClashGuard ") + r.Tag, Font = Ui.NewFont("Microsoft YaHei UI", 12f, FontStyle.Bold), AutoSize = true,
                 Location = new Point(pad, pad), ForeColor = Theme.Text, BackColor = Color.Transparent,
             };
             _bar = new ProgressStrip { Location = new Point(pad, title.Bottom + Ui.Px(40)), Size = new Size(w - pad * 2, Ui.Px(6)) };

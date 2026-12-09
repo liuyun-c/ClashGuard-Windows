@@ -703,7 +703,10 @@ namespace ClashGuard
             Width = width;
             Margin = Padding.Empty;
             _labelW = labelWidth;
-            _what = new Label { Text = what, AutoSize = true, ForeColor = Theme.Text, Location = new Point(0, Ui.Px(10)), BackColor = Color.Transparent };
+            // Fonts set here: a label measured in the inherited default font (SimSun, or Microsoft Sans Serif on a
+            // Windows in another language) gets taller once the row is added, and _source has to follow it.
+            Font = Theme.Body;
+            _what = new Label { Text = what, AutoSize = true, ForeColor = Theme.Text, Font = Theme.Body, Location = new Point(0, Ui.Px(10)), BackColor = Color.Transparent };
             _source = new Label { Text = source, AutoSize = true, ForeColor = Theme.Faint, Font = Theme.Small, BackColor = Color.Transparent, UseMnemonic = false };
             Value = new StatusLine(width - _labelW) { AutoHide = false, QuietTail = true, Margin = Padding.Empty, Location = new Point(_labelW, Ui.Px(10)) };
             Value.Set(Mark.Wait, L.T("检查中…", "Checking…"));
@@ -711,6 +714,7 @@ namespace ClashGuard
             Controls.Add(_source);
             Controls.Add(Value);
             Value.SizeChanged += (s, e) => Relayout();
+            _what.SizeChanged += (s, e) => Relayout();
             Relayout();
         }
 

@@ -63,28 +63,28 @@ namespace ClashGuard
 
         // fonts
         public static readonly Font Body = Ui.Font;
-        public static readonly Font Strong = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
-        public static readonly Font Small = new Font("Microsoft YaHei UI", 8.25f);
-        public static readonly Font H2 = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold);
-        public static readonly Font Title = new Font("Microsoft YaHei UI", 16f, FontStyle.Bold);
-        public static readonly Font Display = new Font("Microsoft YaHei UI", 20f, FontStyle.Bold);   // the overview's verdict
-        public static readonly Font Stat = new Font("Microsoft YaHei UI", 16f, FontStyle.Bold);
+        public static readonly Font Strong = Ui.NewFont("Microsoft YaHei UI", 9f, FontStyle.Bold);
+        public static readonly Font Small = Ui.NewFont("Microsoft YaHei UI", 8.25f);
+        public static readonly Font H2 = Ui.NewFont("Microsoft YaHei UI", 10.5f, FontStyle.Bold);
+        public static readonly Font Title = Ui.NewFont("Microsoft YaHei UI", 16f, FontStyle.Bold);
+        public static readonly Font Display = Ui.NewFont("Microsoft YaHei UI", 20f, FontStyle.Bold);   // the overview's verdict
+        public static readonly Font Stat = Ui.NewFont("Microsoft YaHei UI", 16f, FontStyle.Bold);
         // Figures (scores, IPs) in a narrow technical face: Bahnschrift (Windows 10+), else Segoe UI Semibold.
         // Latin only (no CJK fallback is promised): use Stat for anything else.
         public static readonly Font Numeral = FirstFont(25f, FontStyle.Regular, "Bahnschrift SemiBold", "Segoe UI Semibold");
         public static readonly Font NumeralSmall = FirstFont(11f, FontStyle.Regular, "Bahnschrift", "Segoe UI");
-        public static readonly Font Mono = new Font("Consolas", 9.5f);
+        public static readonly Font Mono = Ui.NewFont("Consolas", 9.5f);
 
         /// <summary>The first installed family of <paramref name="families"/> (GDI+ quietly substitutes a missing one).</summary>
         static Font FirstFont(float size, FontStyle style, params string[] families)
         {
             foreach (string name in families)
             {
-                var f = new Font(name, size, style);
+                var f = Ui.NewFont(name, size, style);
                 if (string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) return f;
                 f.Dispose();
             }
-            return new Font("Microsoft YaHei UI", size, style | FontStyle.Bold);
+            return Ui.NewFont("Microsoft YaHei UI", size, style | FontStyle.Bold);
         }
 
         /// <summary>True when every character is plain ASCII (safe for <see cref="Numeral"/>).</summary>
@@ -120,7 +120,9 @@ namespace ClashGuard
             GlyphHistory = '', GlyphPin = '', GlyphGlobe = '', GlyphServer = '', GlyphSpeed = '',
             GlyphView = '', GlyphHide = '',
             GlyphChat = '', GlyphDashboard = '', GlyphDiagnostic = '\uE9D9', GlyphPc = '\uE7F8', GlyphLock = '\uE72E', GlyphPin2 = '\uE707',
-            GlyphDownload = '\uE896', GlyphPause = '\uE769';
+            GlyphDownload = '\uE896', GlyphPause = '\uE769',
+            GlyphConnections = '\uEC27', GlyphCalendar = '\uE787', GlyphChart = '\uE9D2', GlyphPaste = '\uE77F',
+            GlyphClock = '\uE823', GlyphUpload = '\uE898';
 
         static Font _iconFont;
         static bool _iconFontChecked;
@@ -129,7 +131,7 @@ namespace ClashGuard
         public static Font IconFont(float size)
         {
             string family = IconFamily;
-            return family == null ? null : new Font(family, size);
+            return family == null ? null : Ui.NewFont(family, size);
         }
 
         static string _iconFamily;
@@ -156,7 +158,7 @@ namespace ClashGuard
         /// <summary>Shared small icon font (10.5pt); null without an icon font.</summary>
         public static Font Icon
         {
-            get { if (_iconFont == null && IconFamily != null) _iconFont = new Font(IconFamily, 10.5f); return _iconFont; }
+            get { if (_iconFont == null && IconFamily != null) _iconFont = Ui.NewFont(IconFamily, 10.5f); return _iconFont; }
         }
 
         static readonly Dictionary<string, Bitmap> GlyphCache = new Dictionary<string, Bitmap>();
@@ -290,18 +292,24 @@ namespace ClashGuard
             t.OwnerDraw = true;
             t.BackColor = Pressed;
             t.ForeColor = Text;
+            bool sized = false; // the tip being shown was sized here (not by ToolTip.Show)
             t.Draw += (s, e) =>
             {
                 using (var b = new SolidBrush(Pressed)) e.Graphics.FillRectangle(b, e.Bounds);
                 using (var pen = new Pen(BorderStrong)) e.Graphics.DrawRectangle(pen, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
-                TextRenderer.DrawText(e.Graphics, e.ToolTipText, Small, e.Bounds, Text,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
+                if (sized)
+                    Wrap.Draw(e.Graphics, e.ToolTipText, Small, Text, new Rectangle(Ui.Px(8), Ui.Px(5), e.Bounds.Width - Ui.Px(16), e.Bounds.Height - Ui.Px(10)));
+                else
+                    TextRenderer.DrawText(e.Graphics, e.ToolTipText, Small, e.Bounds, Text,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
             };
             t.Popup += (s, e) =>
             {
                 string tip = e.AssociatedControl != null ? t.GetToolTip(e.AssociatedControl) : null;
-                if (string.IsNullOrEmpty(tip)) return; // shown with ToolTip.Show: keep the system's size
-                Size sz = TextRenderer.MeasureText(tip, Small, new Size(Ui.Px(360), int.MaxValue), TextFormatFlags.WordBreak);
+                sized = !string.IsNullOrEmpty(tip);
+                if (!sized) return; // shown with ToolTip.Show: keep the system's size
+                // wrapped by the same rules as the page text, left aligned
+                Size sz = Wrap.Measure(tip, Small, Ui.Px(360));
                 e.ToolTipSize = new Size(sz.Width + Ui.Px(16), sz.Height + Ui.Px(10));
             };
         }

@@ -167,7 +167,7 @@ namespace ClashGuard
                 sb.AppendLine("防火墙: " + l.FirewallDetail + "   全部阻断: " + l.FirewallBlock + "   旧版防火墙方案: " + l.LegacyFirewall);
                 sb.AppendLine("ClashGuard 规则数: " + l.GuardRules + "   其他启用的出站放行规则(持久存储): " + l.OtherOutboundAllow +
                               "   读取来源: " + l.FirewallSource + (l.FirewallError != null ? "   错误: " + l.FirewallError : ""));
-                sb.AppendLine("TUN(Meta) Up: " + l.TunUp + "   服务已装: " + l.ServiceInstalled + "   服务运行: " + l.ServiceRunning + "   客户端运行: " + l.ClientRunning);
+                sb.AppendLine("TUN(" + l.TunName + ") Up: " + l.TunUp + "   服务已装: " + l.ServiceInstalled + "   服务运行: " + l.ServiceRunning + "   客户端运行: " + l.ClientRunning);
                 sb.AppendLine(Safe(StartupLine) + "（详见 04-startup.txt）");
                 sb.AppendLine("系统里的自愈任务脚本: " + (l.HelpersOutdated ? "旧版本（概览里有「更新自愈任务」）" : "与本版本一致"));
                 sb.AppendLine("watchdog 最近: " + (l.WatchdogLast.HasValue ? l.WatchdogLast.Value.ToString("yyyy-MM-dd HH:mm:ss") : "无") + "   " + l.WatchdogLastLine);

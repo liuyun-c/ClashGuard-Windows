@@ -46,6 +46,7 @@ It consists of a tray app and a set of PowerShell scripts that handle deployment
 - Programs that must connect directly, such as ToDesk or Steam, can be set as "direct programs": they are permitted by path and connect around the proxy with the real IP, while everything else stays protected.
 - Turning it on or off is atomic, and no Windows Firewall setting is changed.
 - Protection can be paused for 5 minutes to 2 hours. The SYSTEM tasks turn it back on when the time is up, even if the tray app has quit or the PC has restarted; Resume now ends the pause early.
+- Blocked connections: every minute the watchdog sums up the connections the kill switch stopped (program, count, address), and the Records page lists the last 30 days per program, which shows the programs that try to go around the proxy.
 
 **Leak protection**
 
@@ -58,15 +59,27 @@ It consists of a tray app and a set of PowerShell scripts that handle deployment
 - Shows the IP that overseas sites, Claude and domestic sites each see, with a route map of "this PC → TUN → proxy exit → overseas sites".
 - Collects the IPSuper safety score, the IPPure purity score and ip.net.coffee's Claude trust score, and tells residential from data-center and native from announced IPs.
 - Alerts when the overseas exit IP changes; the Records page keeps the last 30 days and shows, one day at a time, when the machine was protected, offline or leaking, and what happened that day.
+- Exit quality: while protection is on, an overseas site is opened through the jump and the residential once a minute; the Records page shows each day's median latency and failed checks over the last 30 days.
+- The Connections page lists the Clash core's open connections per program, with the rule each matched and the nodes it passes, and flags a Claude connection that does not pass the residential exit. Check an address opens one connection to an address through the proxy port and shows where it really goes.
+- Pause Claude when the exit IP changes: when the overseas exit shows an IP not confirmed before (the residential provider changed it, or you switched residentials), only Claude's connections are refused and other sites carry on; check the IP's type and scores, then click Use this IP on the overview. A confirmed IP is not paused again. Settings can switch this off.
+- Time zone: pages can read Windows' time zone through the browser. Taipei time is the same clock as Beijing (UTC+8) but reads as Asia/Taipei, so it counts as fine; with Beijing time (Asia/Shanghai) the overview offers Use Taipei time, and the clock stays the same. A zone matching the exit's place counts as fine too.
+- Residential traffic: while ClashGuard runs it counts the traffic through the residential exits (an estimate); Records shows each day's use.
 
 **Node management**
 
 - Add jump nodes by pasting share links (Hysteria2, VLESS + REALITY, Trojan, Shadowsocks, VMess); change the residential exit by pasting `host:port:user:password`.
 - Several residential exits, latency tests for jumps and residentials, and switching between the three connection modes. Every change is validated with the Mihomo core before it is saved, without turning the kill switch off.
+- Automatic jump switching: with two or more jumps, the next one takes over when the jump in use fails; the residential exit, and so the IP sites see, stays the same (not available in the direct mode).
+- Residential expiry: record when a residential's service runs out, and the tray reminds you once a day from 3 days before.
+- Residential quota: record a residential's traffic quota (say 50 GB), and the tray reminds you at 80% and 100% of it.
+- Save traffic (chained only): video and download sites (YouTube, Netflix, Steam and GitHub downloads and the like) go through the jump only, not the residential; they see the jump's IP, and Claude and other sites are not affected.
+- A node link copied while Nodes is open goes into the matching box by itself; click Add to take it.
 
 **Acceptance and maintenance**
 
 - Automated acceptance tests in two groups: the regular tests 1-9 never go offline and take about a minute; the disruptive tests 1-3 deliberately cause failures to prove that a dead exit or a stopped service does not leak.
+- Weekly acceptance: once the last run is more than 7 days old, the regular tests run in the background while protection is fine; you hear about it only when a test fails.
+- Move to another PC: Settings exports the nodes, residentials, direct programs, expiry dates and quotas to one file encrypted with a password; the setup wizard on the new PC imports it at the Nodes step.
 - After Clash Verge updates itself, the tray waits for it to settle, runs the regular tests 1-9 in the background and reports the result (an update sometimes turns TUN or service mode off). Settings can switch this off.
 - One-click off/on, restore to the pre-deployment state, a desktop "restore network" shortcut, a redacted diagnostics zip, and in-app updates (the publisher's signature is checked first; an unsigned or wrongly signed release is not installed).
 - The UI is in English or Chinese: it follows the Windows display language by default, and Settings → Language switches it.
@@ -166,12 +179,13 @@ Click the icon to open the main window; the side bar switches pages:
 |---|---|
 | Overview | State and what to do, route map, the three scores, what each site sees, the kill switch card (switch, Pause…, TUN, Clash Verge service, self-healing tasks, DNS and per-browser WebRTC leak checks), direct programs |
 | Acceptance | Run the regular tests 1-9 or the disruptive tests 1-3; the latest result of each test, and the full log |
-| Records | The protection record of the last 30 days, the events of the day picked, and the raw logs |
+| Records | The protection record of the last 30 days, the events of the day picked, the connections the kill switch stopped, exit quality, residential traffic, and the raw logs |
 | IP checks | The IPSuper, IPPure and ip.net.coffee check pages inside the app |
-| Nodes | Add or remove jumps, change the residential exit, latency tests, connection mode |
+| Nodes | Add or remove jumps, automatic jump switching, change the residential exit, residential expiry dates and quotas, save traffic, latency tests, connection mode |
+| Connections | Each program's open connections, the rule each matched and the nodes it passes, and where an address goes |
 | Clash Verge | Opens Clash Verge's own window |
 | Help | Step-by-step help when offline, and the diagnostics zip |
-| Settings | Autostart, IP change alerts, update checks, acceptance after Clash Verge updates, language, the restore-network shortcut, deploy wizard, program folder permissions, restore to pre-deployment state, about |
+| Settings | Autostart, IP change alerts, pausing Claude when the exit IP changes, update checks, acceptance after Clash Verge updates, weekly acceptance, language, the restore-network shortcut, deploy wizard, moving to another PC, program folder permissions, restore to pre-deployment state, about |
 
 <p align="center">
   <img src="docs/images/ui-accept.png" alt="Acceptance" width="760">
@@ -179,7 +193,7 @@ Click the icon to open the main window; the side bar switches pages:
 
 **Direct programs**: the kill switch blocks every connection around the proxy, so programs that need to connect directly, such as ToDesk or Steam, may stop working. In the Direct programs card of the overview, click Add program… and pick the program's `.exe` to permit it on its own: it then connects around the proxy with the real IP, and every other program stays protected. Programs are matched by path; programs that come with Windows (svchost.exe, powershell.exe and the like) connect for many others and cannot be added. Adding and removing ask for UAC, and the list survives turning protection off and on, restarts and self-healing.
 
-**Records**: the last 30 days, one cell per day; click a day for its timeline from 00:00 to 24:00, the running time and the number of cut-offs, IP leaks and exit IP changes, and that day's events: cut-offs and recoveries, pauses, exit IP changes, Clash Verge and ClashGuard updates, the results of acceptance runs and other tasks (each with its log), and the watchdog's repairs. The events come from the logs ClashGuard keeps anyway; nothing more is recorded.
+**Records**: the last 30 days, one cell per day; click a day for its timeline from 00:00 to 24:00, the running time and the number of cut-offs, IP leaks and exit IP changes, and that day's events: cut-offs and recoveries, pauses, exit IP changes, Clash Verge and ClashGuard updates, the results of acceptance runs and other tasks (each with its log), the watchdog's repairs, and the connections the kill switch stopped. Below them, the connections stopped over the last 30 days per program, and exit quality (each day's median latency and failed checks). The watchdog writes the blocked connections to `C:\Program Files\ClashGuard\blocked.log`, exit quality goes to `%APPDATA%\ClashGuard\exit-quality.log`, residential traffic to `%APPDATA%\ClashGuard\residential-traffic.txt`, and the other events come from the logs ClashGuard keeps anyway.
 
 **Side bar status**: the bottom of the side bar always shows the protection state and the overseas exit, on every page; click it for the overview.
 
@@ -206,7 +220,8 @@ The watchdog and emergency scripts are copied to `C:\Program Files\ClashGuard\`,
 - Every check goes out through the proxy, so the services see only the exit IP, the same address every website sees.
 - ip.net.coffee's check page reports the IPs it finds (the domestic one included) back to its site; inside ClashGuard that request is blocked.
 - WebRTC in the embedded pages may connect only through relays (TURN), the same effect as the browser settings made at deployment.
-- Logs, run records and the last-24-hours record stay on this machine. The diagnostics zip contains no node configuration; passwords, node addresses and user names are replaced and public IPs keep only their first two octets.
+- Exit quality uses the overseas exit check made every minute anyway; no request is added. Residential traffic reads only the local Clash core's list of connections, and the time zone check uses the exit's zone from the ip-api.com lookup made anyway. The Connections page reads only the local Clash core's list of connections; Check an address opens one connection to that address through the proxy (the proxy handshake only, no request is sent).
+- Logs, run records and the last-24-hours record stay on this machine. A migration file holds the nodes' and residentials' credentials, encrypted with the password set when exporting it (PBKDF2-SHA256 + AES-256, with an integrity check); ClashGuard does not keep that password. The diagnostics zip contains no node configuration; passwords, node addresses and user names are replaced and public IPs keep only their first two octets.
 
 ## Acceptance tests
 
@@ -255,7 +270,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard
 | Location | Contents |
 |---|---|
 | `C:\Program Files\ClashGuard\` | The scripts for self-healing, turning off and restoring (`watchdog.ps1`, `off.ps1`, `restore.ps1`, `acceptance.ps1`, `wfp.cs`), `backup-path.txt` pointing to the first backup, the direct program list `direct-apps.txt`, and logs |
-| Windows Filtering Platform | The ClashGuard sublayer with 22 persistent filters, plus 22 boot-time copies; with direct programs set, 4 more permits and their boot-time copies |
+| Windows Filtering Platform | The ClashGuard sublayer with 22 persistent filters, plus 22 boot-time copies; with direct programs set, 4 more permits and their boot-time copies. For the blocked connections, the watchdog turns network event collection (`FWPM_ENGINE_COLLECT_NET_EVENTS`, on by default in Windows) on if it was off, and restoring turns it off again |
 | Scheduled tasks | `ClashGuard` (every minute) and `ClashGuardRepair` (every 5 minutes and at startup), running as SYSTEM |
 | Clash Verge | Profile `guard` made current; TUN, service mode and autostart on; DNS override and IPv6 off |
 | Registry | Chrome policy `WebRtcIPHandling`, Edge policy `WebRtcLocalhostIpHandling`; autostart entries for Clash Verge and ClashGuard |
@@ -263,7 +278,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard
 | Desktop | The "ClashGuard 恢复网络" (restore network) shortcut |
 | The program folder (such as `D:\ClashGuard`) | Administrators and SYSTEM full control, the current user modify, other accounts read only (nothing inherited from the parent folder); only a folder whose name starts with ClashGuard and that holds just the release |
 | `%USERPROFILE%\clash-guard-backup\` | A full backup of the pre-deployment state, with a `restore.ps1` for that backup |
-| `%APPDATA%\ClashGuard\` | Tray logs, acceptance and action records, the protection record (last 31 days) |
+| `%APPDATA%\ClashGuard\` | Tray logs, acceptance and action records, the protection record and exit quality (last 31 days), residential expiry dates and quotas, residential traffic, confirmed exit IPs |
 
 ClashGuard does not modify Windows Firewall. Versions 0.4 and earlier built the kill switch on Windows Firewall; in 0.5, turning protection off and on again restores the firewall settings the old version changed and moves to the WFP kill switch.
 

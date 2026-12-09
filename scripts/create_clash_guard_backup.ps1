@@ -54,6 +54,33 @@ $restore = @'
 #Requires -RunAsAdministrator
 $ErrorActionPreference = 'Continue'
 $log = Join-Path $PSScriptRoot 'restore.log'
+# Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
+# config); its wintun description says Meta or Mihomo either way. Read-TunDevice gives the
+# configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
+# there is none, so checks and messages read as before).
+function Read-TunDevice([string]$Config) {
+    if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
+    try {
+        $t = [IO.File]::ReadAllText($Config)
+        $m = [regex]::Match($t, '(?m)^tun:[ \t]*\r?\n(?:[ \t]+.*\r?\n|[ \t]*\r?\n)*?[ \t]+device:[ \t]*["'']?([^"''\r\n#]*?)["'']?[ \t]*(?:#.*)?\r?$')
+        if ($m.Success) { return $m.Groups[1].Value.Trim() }
+    } catch { }
+    return ''
+}
+function Get-TunName([string]$Config) {
+    $want = Read-TunDevice $Config
+    $seen = ''
+    foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        $d = [string]$n.Description
+        if (-not (($want -and $n.Name -eq $want) -or $n.Name -eq 'Meta' -or $d -like 'Meta Tunnel*' -or $d -like 'Mihomo*')) { continue }
+        if ([string]$n.OperationalStatus -eq 'Up') { return $n.Name }
+        if (-not $seen) { $seen = $n.Name }
+    }
+    if ($seen) { return $seen }
+    if ($want) { return $want }
+    return 'Meta'
+}
+$tunCfg = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml'
 function Log($m) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     "$ts $m" | Out-File $log -Append -Encoding utf8
@@ -224,7 +251,7 @@ if (-not $hasV2) {
     $ok = $false
     for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 2
-        $meta = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
+        $meta = Get-NetAdapter -Name (Get-TunName $tunCfg) -ErrorAction SilentlyContinue
         if (-not $meta -or $meta.Status -ne 'Up') { continue }
         $code = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.google.com/generate_204
         if ($code -match '^(204|200)$') { $ok = $true; break }

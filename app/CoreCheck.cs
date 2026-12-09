@@ -33,7 +33,7 @@ namespace ClashGuard
         public static string Validate(string profilePath)
         {
             string core = FindCore();
-            if (core == null) throw new InvalidOperationException(L.T("没找到 verge-mihomo.exe", "verge-mihomo.exe not found"));
+            if (core == null) throw new InvalidOperationException(L.T("未找到 verge-mihomo.exe", "verge-mihomo.exe not found"));
             // Private home dir with the geo databases, so the test never touches
             // Clash Verge's own data dir and does not need to download anything.
             string home = Path.Combine(Paths.DataDir, "core-test");
@@ -81,7 +81,7 @@ namespace ClashGuard
             public bool All { get { return Service && Tun && Port && Loaded && Rules && Egress; } }
         }
 
-        /// <summary>What deploy.ps1's preflight needs: the service, the TUN, port 7897, rule mode and a working egress.</summary>
+        /// <summary>What deploy.ps1's preflight needs: the service, the TUN, Clash Verge's port, rule mode and a working egress.</summary>
         public static Readiness Ready()
         {
             var r = new Readiness();
@@ -93,13 +93,14 @@ namespace ClashGuard
             catch { }
             try
             {
-                r.Tun = NetworkInterface.GetAllNetworkInterfaces()
-                    .Any(n => string.Equals(n.Name, "Meta", StringComparison.OrdinalIgnoreCase) && n.OperationalStatus == OperationalStatus.Up);
+                NetworkInterface tun = Verge.FindTun();
+                r.Tun = tun != null && tun.OperationalStatus == OperationalStatus.Up;
             }
             catch { }
             try
             {
-                r.Port = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(e => e.Port == 7897);
+                int port = Verge.MixedPort;
+                r.Port = IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(e => e.Port == port);
             }
             catch { }
             try
@@ -216,8 +217,9 @@ namespace ClashGuard
                     object en = k.GetValue("ProxyEnable");
                     string server = k.GetValue("ProxyServer") as string ?? "";
                     string pac = k.GetValue("AutoConfigURL") as string ?? "";
-                    if (en is int && (int)en != 0 && server.Length > 0 && !server.Contains(":7897")) return server;
-                    if (pac.Length > 0 && !pac.Contains(":7897")) return pac;
+                    string own = ":" + Verge.MixedPort;
+                    if (en is int && (int)en != 0 && server.Length > 0 && !server.Contains(own)) return server;
+                    if (pac.Length > 0 && !pac.Contains(own)) return pac;
                 }
             }
             catch { }
@@ -294,6 +296,48 @@ namespace ClashGuard
                 return false;
             }
         }
+
+        /// <summary>
+        /// True when this Windows account is not an administrator. Its UAC prompt then takes another
+        /// account's password, and the elevated scripts would set up that account (its Clash Verge
+        /// folder, system proxy and backup) instead of this one.
+        /// </summary>
+        public static bool StandardAccount()
+        {
+            try
+            {
+                using (var me = System.Security.Principal.WindowsIdentity.GetCurrent())
+                {
+                    // Under UAC an administrator has a split token: TokenElevationType 2 (full) or 3 (limited).
+                    // 1 (default) is a standard account, or an administrator with UAC off, who then has the role.
+                    int type, n;
+                    if (!GetTokenInformation(me.Token, 18 /* TokenElevationType */, out type, 4, out n) || type != 1) return false;
+                    return !new System.Security.Principal.WindowsPrincipal(me).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch { return false; }
+        }
+
+        [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool GetTokenInformation(IntPtr token, int infoClass, out int info, int length, out int returned);
+
+        /// <summary>True on an ARM64 PC, where Clash Verge's arm64 installer is the one to take.</summary>
+        public static bool Arm64
+        {
+            get
+            {
+                try
+                {
+                    ushort process, native;
+                    using (Process me = Process.GetCurrentProcess())
+                        return IsWow64Process2(me.Handle, out process, out native) && native == 0xAA64; // IMAGE_FILE_MACHINE_ARM64
+                }
+                catch { return false; } // before Windows 10 1709, which no ARM64 PC runs
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
 
         [System.Runtime.InteropServices.DllImport("wininet.dll", SetLastError = true)]
         static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);

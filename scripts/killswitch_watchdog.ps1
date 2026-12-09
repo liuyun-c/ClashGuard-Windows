@@ -28,6 +28,34 @@ if (-not (Test-Path -LiteralPath (Join-Path $ClashVergeDir 'clash-verge.exe'))) 
 $guard = 'C:\Program Files\ClashGuard'
 $flag = Join-Path $guard 'off.flag'
 $log = Join-Path $guard 'watchdog.log'
+# Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
+# config); its wintun description says Meta or Mihomo either way. Read-TunDevice gives the
+# configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
+# there is none, so checks and messages read as before).
+function Read-TunDevice([string]$Config) {
+    if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
+    try {
+        $t = [IO.File]::ReadAllText($Config)
+        $m = [regex]::Match($t, '(?m)^tun:[ \t]*\r?\n(?:[ \t]+.*\r?\n|[ \t]*\r?\n)*?[ \t]+device:[ \t]*["'']?([^"''\r\n#]*?)["'']?[ \t]*(?:#.*)?\r?$')
+        if ($m.Success) { return $m.Groups[1].Value.Trim() }
+    } catch { }
+    return ''
+}
+function Get-TunName([string]$Config) {
+    $want = Read-TunDevice $Config
+    $seen = ''
+    foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        $d = [string]$n.Description
+        if (-not (($want -and $n.Name -eq $want) -or $n.Name -eq 'Meta' -or $d -like 'Meta Tunnel*' -or $d -like 'Mihomo*')) { continue }
+        if ([string]$n.OperationalStatus -eq 'Up') { return $n.Name }
+        if (-not $seen) { $seen = $n.Name }
+    }
+    if ($seen) { return $seen }
+    if ($want) { return $want }
+    return 'Meta'
+}
+# (SYSTEM has no user config to read: the adapter's name and description decide)
+$tunCfg = ''
 function Log($m) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     $line = "$ts $m"
@@ -118,6 +146,19 @@ function Get-VergeStep([bool]$Strict, $Gui, $Core, $GoneSince, $LogonAt, [dateti
     if (($Now - $GoneSince).TotalSeconds -lt 50) { return 'wait' }
     return 'open'
 }
+# blocked.log lines for the drops of one run (oldest first): per program, tab-separated: the first
+# drop's UTC time, the program ('?' when WFP had none), how many, one address it wanted, the last
+# drop's UTC time.
+function Format-Blocked([object[]]$Drops) {
+    $f = 'yyyy-MM-dd"T"HH:mm:ss"Z"'
+    $sorted = @($Drops | Sort-Object Time)
+    foreach ($g in ($sorted | Group-Object { if ($_.App) { $_.App } else { '?' } })) {
+        $first = $g.Group[0]
+        $last = $g.Group[$g.Count - 1]
+        $first.Time.ToString($f, [Globalization.CultureInfo]::InvariantCulture) + "`t" + $g.Name + "`t" + $g.Count + "`t" +
+            $first.Remote + ':' + $first.Port + '/' + $first.Protocol + "`t" + $last.Time.ToString($f, [Globalization.CultureInfo]::InvariantCulture)
+    }
+}
 function Read-UtcFile([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
     try {
@@ -145,7 +186,7 @@ try {
     try {
         $gui = [bool](Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue)
         $core = [bool](Get-Process -Name 'verge-mihomo', 'verge-mihomo-alpha' -ErrorAction SilentlyContinue)
-        if (-not $core) { $core = [bool](Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -eq 'Up' }) }
+        if (-not $core) { $core = [bool](Get-NetAdapter -Name (Get-TunName $tunCfg) -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -eq 'Up' }) }
     } catch { $gui = $null; $core = $null }
     try {
         # Signed in since: the oldest Explorer (none at the sign-in screen).
@@ -183,7 +224,7 @@ try {
     if (Test-Path -LiteralPath $directFile) {
         $direct = @(Get-Content -LiteralPath $directFile -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     }
-    $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, 'Meta', [string[]]$direct)
+    $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, (Get-TunName $tunCfg), [string[]]$direct)
     if ($vergeOpen) {
         $s = [ClashGuardWfp.Guard]::Read()
         if ($s.SubLayer -or $s.Filters -gt 0 -or $s.BootFilters -gt 0) {
@@ -277,6 +318,45 @@ try {
             Register-ScheduledTask -TaskName $t.Name -Action $action -Trigger $t.Triggers -Principal $principal -Settings $settings -Description 'ClashGuard watchdog' -Force | Out-Null
             Log ('task registered/repaired: ' + $t.Name)
         }
+    }
+    # 4. What the filters stopped, for the app's 记录 page: the connections ClashGuard's own block
+    #    filters dropped since the last run, one line per program (UTC time, program, count, one
+    #    address it wanted, the last time). Last and on its own: it never holds up the steps above,
+    #    and a failure here is only logged. The engine keeps drop events only while its net event
+    #    collection is on; when it was off, turn it on and note that (restore turns it off again).
+    $mtx = $null
+    try {
+        $mtx = New-Object System.Threading.Mutex($false, 'Global\ClashGuardBlockedLog')
+        if ($mtx.WaitOne(0)) {
+            $blockedLog = Join-Path $guard 'blocked.log'
+            $blockedMark = Join-Path $guard 'blocked-since.txt'
+            $ne = [ClashGuardWfp.Guard]::NetEventsOn()
+            if ($ne -eq $false) {
+                [ClashGuardWfp.Guard]::SetNetEvents($true)
+                [System.IO.File]::WriteAllText((Join-Path $guard 'netevents-on.txt'), [datetime]::UtcNow.ToString('o'))
+                Log 'WFP drop events: collection turned on (it was off)'
+            }
+            $until = [datetime]::UtcNow
+            $from = Read-UtcFile $blockedMark
+            if (-not $from -or $from -gt $until -or ($until - $from).TotalHours -gt 24) { $from = $until.AddMinutes(-2) }
+            $drops = @([ClashGuardWfp.Guard]::BlockedSince($from, 20000))
+            if ($drops.Count -gt 0) {
+                $lines = @(Format-Blocked $drops)
+                [System.IO.File]::AppendAllText($blockedLog, (($lines -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+                # Kept to about the last 30 days of lines (the app shows 30 days).
+                if ((Get-Item -LiteralPath $blockedLog).Length -gt 2MB) {
+                    $keep = @(Get-Content -LiteralPath $blockedLog -Encoding UTF8 | Select-Object -Last 15000)
+                    [System.IO.File]::WriteAllLines($blockedLog, [string[]]$keep, (New-Object System.Text.UTF8Encoding($false)))
+                }
+                # the newest event read, so the next run starts after it
+                $until = ($drops | Sort-Object Time | Select-Object -Last 1).Time.AddTicks(1)
+            }
+            [System.IO.File]::WriteAllText($blockedMark, $until.ToString('o'))
+        }
+    } catch {
+        Log ('WFP drop events not read: ' + $_.Exception.Message)
+    } finally {
+        if ($mtx) { try { $mtx.ReleaseMutex() } catch { }; $mtx.Dispose() }
     }
     Log 'watchdog OK'
 } catch {

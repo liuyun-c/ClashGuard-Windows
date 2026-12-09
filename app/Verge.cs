@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -24,6 +25,67 @@ namespace ClashGuard
         public static string RuntimePath { get { return Path.Combine(Paths.VergeDataDir, "clash-verge.yaml"); } }
 
         /// <summary>
+        /// The TUN adapter's name set in Clash Verge (tun.device in its runtime config), or "" when
+        /// none is set (Mihomo then names it Meta). The scripts read it the same way (Read-TunDevice).
+        /// </summary>
+        public static string TunDevice()
+        {
+            try
+            {
+                string t = File.ReadAllText(RuntimePath, Encoding.UTF8);
+                Match m = Regex.Match(t, @"(?m)^tun:[ \t]*\r?\n(?:[ \t]+.*\r?\n|[ \t]*\r?\n)*?[ \t]+device:[ \t]*[""']?([^""'\r\n#]*?)[""']?[ \t]*(?:#.*)?\r?$");
+                return m.Success ? m.Groups[1].Value.Trim() : "";
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>Clash Verge's TUN: named as set (or Meta), or described as Mihomo's wintun adapter.</summary>
+        public static bool IsTun(NetworkInterface n, string device)
+        {
+            string d = n.Description ?? "";
+            return (device.Length > 0 && string.Equals(n.Name, device, StringComparison.OrdinalIgnoreCase)) ||
+                   string.Equals(n.Name, "Meta", StringComparison.OrdinalIgnoreCase) ||
+                   d.StartsWith("Meta Tunnel", StringComparison.OrdinalIgnoreCase) || d.StartsWith("Mihomo", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>The TUN adapter, one that is up first; null when there is none.</summary>
+        public static NetworkInterface FindTun()
+        {
+            string device = TunDevice();
+            NetworkInterface seen = null;
+            foreach (NetworkInterface n in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (!IsTun(n, device)) continue;
+                if (n.OperationalStatus == OperationalStatus.Up) return n;
+                if (seen == null) seen = n;
+            }
+            return seen;
+        }
+
+        /// <summary>
+        /// Clash Verge's proxy port: mixed-port in the config it runs, else verge_mixed_port in its settings, else
+        /// 7897, its default. Someone who used Clash Verge before may have set another one (7890 is common).
+        /// </summary>
+        public static int MixedPort
+        {
+            get
+            {
+                string[,] where = { { RuntimePath, "mixed-port" }, { Path.Combine(Paths.VergeDataDir, "verge.yaml"), "verge_mixed_port" } };
+                for (int i = 0; i < where.GetLength(0); i++)
+                {
+                    try
+                    {
+                        Match m = Regex.Match(File.ReadAllText(where[i, 0], Encoding.UTF8), "(?m)^" + where[i, 1] + @":\s*(\d+)\s*$");
+                        int port;
+                        if (m.Success && int.TryParse(m.Groups[1].Value, out port) && port > 0 && port < 65536) return port;
+                    }
+                    catch { }
+                }
+                return 7897;
+            }
+        }
+
+        /// <summary>
         /// Kills clash-verge.exe and starts it again. <paramref name="whileStopped"/> runs
         /// in between (for edits to Clash Verge's own files, which it would otherwise
         /// overwrite from memory). Returns an error message, or null.
@@ -40,7 +102,7 @@ namespace ClashGuard
         public static string Restart(Action whileStopped = null, Action<string> progress = null)
         {
             string exe = Paths.FindClashVergeExe();
-            if (exe == null) return L.T("没找到 Clash Verge", "Clash Verge not found");
+            if (exe == null) return L.T("未找到 Clash Verge", "Clash Verge not found");
             List<int> before = CorePids();
             DateTime started = DateTime.Now;
             string err = StopAndStart(exe, whileStopped);
@@ -51,7 +113,7 @@ namespace ClashGuard
             if (stuck > 0)
             {
                 App.Log("verge: old core pid " + stuck + " still running, Clash Verge cannot start a new one; ending it");
-                if (progress != null) progress(L.T("旧的 Clash 内核卡住了，新内核起不来。正在结束旧内核（Windows 会弹出管理员授权，请点「是」）…", "The old Clash core is stuck and the new one cannot start. Ending the old core (Windows asks for administrator approval: click Yes)…"));
+                if (progress != null) progress(L.T("旧的 Clash 内核无响应，新内核无法启动。正在结束旧内核（Windows 将弹出管理员授权，请选择「是」）…", "The old Clash core is stuck and the new one cannot start. Ending the old core (Windows asks for administrator approval: click Yes)…"));
                 err = EndCore(stuck);
                 if (err != null) return err;
             }
@@ -63,7 +125,7 @@ namespace ClashGuard
             stuck = WaitForCore(started, before);
             if (stuck == 0) return null;
             App.Log("verge: the core still does not start after the retry (pid " + stuck + ")");
-            return StuckText(stuck, L.T("结束后新内核还是起不来", "the new core still cannot start after ending it"));
+            return StuckText(stuck, L.T("结束旧内核后，新内核仍无法启动", "the new core still cannot start after ending it"));
         }
 
         /// <summary>The Clash cores running now (verge-mihomo, verge-mihomo-alpha), any user.</summary>
@@ -198,7 +260,7 @@ namespace ClashGuard
             catch (Win32Exception e) when (e.NativeErrorCode == 1223) // ERROR_CANCELLED: 否 in the UAC prompt
             {
                 App.Log("verge: ending core " + pid + ": admin rights declined");
-                return StuckText(pid, L.T("要管理员权限才能结束它，刚才的授权没有通过", "ending it needs administrator rights, and that approval was not given"));
+                return StuckText(pid, L.T("需要管理员权限才能结束该进程，授权未通过", "ending it needs administrator rights, and that approval was not given"));
             }
             catch (Exception e) { App.Log("verge: taskkill " + pid + ": " + e.Message); }
             var sw = Stopwatch.StartNew();
@@ -207,14 +269,14 @@ namespace ClashGuard
                 if (!IsCore(pid)) { App.Log("verge: old core " + pid + " ended"); return null; }
                 Thread.Sleep(300);
             }
-            return StuckText(pid, L.T("结束不掉", "it cannot be ended"));
+            return StuckText(pid, L.T("无法结束", "it cannot be ended"));
         }
 
         static string StuckText(int pid, string what)
         {
-            return L.T("旧的 Clash 内核（verge-mihomo.exe", "The old Clash core (verge-mihomo.exe") + (pid > 0 ? L.T("，进程 ", ", process ") + pid : "") + L.T("）卡住了，", ") is stuck: ") + what + L.T("。", ". ") +
-                   L.T("断网保护一直开着，不会漏出真实 IP。\n可以打开任务管理器 →「详细信息」，右键 verge-mihomo.exe →「结束任务」，", "Protection stays on, so your real IP does not leak.\nOpen Task Manager → Details, right-click verge-mihomo.exe → End task, ") +
-                   L.T("再从开始菜单打开 Clash Verge；还不行就重启电脑。", "then open Clash Verge from the Start menu. If that does not help, restart the PC.");
+            return L.T("旧的 Clash 内核（verge-mihomo.exe", "The old Clash core (verge-mihomo.exe") + (pid > 0 ? L.T("，进程 ", ", process ") + pid : "") + L.T("）无响应，", ") is stuck: ") + what + L.T("。", ". ") +
+                   L.T("断网保护始终开启，真实 IP 不会泄漏。\n可打开任务管理器 →「详细信息」，右键 verge-mihomo.exe →「结束任务」，", "Protection stays on, so your real IP does not leak.\nOpen Task Manager → Details, right-click verge-mihomo.exe → End task, ") +
+                   L.T("再从开始菜单打开 Clash Verge；如仍无效，请重启电脑。", "then open Clash Verge from the Start menu. If that does not help, restart the PC.");
         }
 
         static string StopAndStart(string exe, Action whileStopped)
@@ -230,7 +292,7 @@ namespace ClashGuard
             bool stuck = left.Length > 0;
             foreach (Process p in left) p.Dispose();
             if (stuck)
-                return L.T("Clash Verge 关不掉（可能是以管理员身份运行的）。请右键它的托盘图标选「退出」，再从开始菜单打开它，新配置就会生效。", "Clash Verge cannot be closed (it may be running as administrator). Right-click its tray icon, choose Quit, then open it from the Start menu, and the new profile takes effect.");
+                return L.T("无法关闭 Clash Verge（可能以管理员身份运行）。请右键其托盘图标选择「退出」，再从开始菜单打开，新配置即可生效。", "Clash Verge cannot be closed (it may be running as administrator). Right-click its tray icon, choose Quit, then open it from the Start menu, and the new profile takes effect.");
             if (whileStopped != null)
             {
                 try { whileStopped(); }
@@ -240,7 +302,7 @@ namespace ClashGuard
             {
                 Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
             }
-            catch (Exception e) { return L.T("Clash Verge 没能重新打开：", "Clash Verge did not open again: ") + e.Message + L.T("。请从开始菜单打开它，新配置就会生效。", ". Open it from the Start menu, and the new profile takes effect."); }
+            catch (Exception e) { return L.T("Clash Verge 未能重新打开：", "Clash Verge did not open again: ") + e.Message + L.T("。请从开始菜单打开 Clash Verge，新配置即可生效。", ". Open it from the Start menu, and the new profile takes effect."); }
             return null;
         }
 
@@ -355,7 +417,7 @@ namespace ClashGuard
             string body = Call("PUT", "/proxies/" + Uri.EscapeDataString(group), json, 8000, out status);
             if (status == 204 || status == 200) return null;
             if (body == null && status == 0) return L.T("无法连接 Clash 内核", "Cannot reach the Clash core");
-            return L.T("Clash 内核拒绝了（HTTP ", "The Clash core refused (HTTP ") + status + (string.IsNullOrEmpty(body) ? "" : L.T("：", ": ") + body.Trim()) + L.T("）", ")");
+            return L.T("Clash 内核拒绝了请求（HTTP ", "The Clash core refused (HTTP ") + status + (string.IsNullOrEmpty(body) ? "" : L.T("：", ": ") + body.Trim()) + L.T("）", ")");
         }
 
         /// <summary>A rule provider as the running core reports it.</summary>
@@ -404,7 +466,7 @@ namespace ClashGuard
                 string body = Call("PUT", "/providers/rules/" + Uri.EscapeDataString(r.Name), null, 60000, out status);
                 App.Log("rule provider " + r.Name + " refetch: HTTP " + status + (string.IsNullOrEmpty(body) ? "" : " " + body.Trim()));
                 if (status == 204 || status == 200) continue;
-                string why = status == 0 ? L.T("内核没有回应", "the core did not answer") : "HTTP " + status;
+                string why = status == 0 ? L.T("内核无响应", "the core did not answer") : "HTTP " + status;
                 try
                 {
                     var j = new JavaScriptSerializer().DeserializeObject(body ?? "") as Dictionary<string, object>;
@@ -505,7 +567,7 @@ namespace ClashGuard
             if (SelectedEntry(check, group, out key, out count, out now, out again) != null || again)
             {
                 File.Copy(backup, path, true);
-                throw new InvalidOperationException(L.T("profiles.yaml 改完对不上，已恢复原样", "profiles.yaml did not read back as written, so it was put back as it was"));
+                throw new InvalidOperationException(L.T("profiles.yaml 修改后校验不一致，已恢复原样", "profiles.yaml did not read back as written, so it was put back as it was"));
             }
             if (!test) App.Log("profiles.yaml: dropped a group's recorded selection (backup " + Path.GetFileName(backup) + ")");
             return true;
@@ -626,6 +688,16 @@ namespace ClashGuard
                 return found;
             }
             return null;
+        }
+
+        /// <summary>The core's open connections (GET /connections) as it gives them, or null when the API is unreachable.</summary>
+        public static object[] Connections()
+        {
+            int status;
+            Dictionary<string, object> j = Get("/connections", 5000, out status);
+            if (j == null) return null;
+            object conns;
+            return j.TryGetValue("connections", out conns) ? (conns as object[]) ?? new object[0] : new object[0];
         }
 
         /// <summary>Members of a proxy group as the running core sees them, or null when the API is unreachable.</summary>

@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using Microsoft.Win32;
 
 namespace ClashGuard
 {
@@ -158,6 +159,8 @@ namespace ClashGuard
                 }
             }
             catch { }
+            string installed = VergeInstallDir();
+            if (installed != null && File.Exists(Path.Combine(installed, "clash-verge.exe"))) return Path.Combine(installed, "clash-verge.exe");
             string[] candidates =
             {
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Clash Verge\clash-verge.exe"),
@@ -167,6 +170,27 @@ namespace ClashGuard
             foreach (string c in candidates)
             {
                 if (File.Exists(c)) return c;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The folder Clash Verge's installer recorded (it can be any folder, D:\Program Files\Clash Verge for
+        /// one), or null.
+        /// </summary>
+        public static string VergeInstallDir()
+        {
+            foreach (RegistryKey root in new[] { Registry.LocalMachine, Registry.CurrentUser })
+            {
+                try
+                {
+                    using (RegistryKey k = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Clash Verge"))
+                    {
+                        string dir = ((k == null ? null : k.GetValue("InstallLocation") as string) ?? "").Trim().Trim('"');
+                        if (dir.Length > 0 && Directory.Exists(dir)) return dir;
+                    }
+                }
+                catch { }
             }
             return null;
         }

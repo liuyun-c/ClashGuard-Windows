@@ -36,6 +36,8 @@ namespace ClashGuard
     {
         /// <summary>Previews: these besides the preview history, instead of this machine's run and watchdog logs.</summary>
         public static List<RecordEvent> PreviewExtra;
+        /// <summary>Previews: these lines instead of this machine's blocked.log.</summary>
+        public static List<BlockedLine> PreviewBlocked;
 
         /// <summary>The events of <paramref name="day"/>, newest first.</summary>
         public static List<RecordEvent> Day(DateTime day)
@@ -52,6 +54,8 @@ namespace ClashGuard
                 try { list.AddRange(WatchdogEvents().Where(e => e.Time >= from && e.Time < to)); }
                 catch (Exception e) { App.Log("records watchdog: " + e.Message); }
             }
+            try { list.AddRange(BlockedEvents(from, to)); }
+            catch (Exception e) { App.Log("records blocked: " + e.Message); }
             Merge(list);
             // newest first; at one second, the order they were added in
             return list.Select((e, i) => new { e, i }).OrderByDescending(x => x.e.Time).ThenByDescending(x => x.i).Select(x => x.e).ToList();
@@ -135,8 +139,24 @@ namespace ClashGuard
                             ? new RecordEvent { Time = e.Time, Mark = Mark.Info, Text = L.T("在「管理节点」中切换了出口", "The exit was switched in Nodes") }
                             : new RecordEvent
                             {
-                                Time = e.Time, Mark = Mark.Info, Text = L.T("海外出口 IP 变了", "The overseas exit IP changed"),
-                                Detail = L.T("不是在「管理节点」中切换的：可能是住宅服务商换了 IP，或在 Clash Verge 里选了别的节点", "Not switched in Nodes: the residential provider may have changed the IP, or another node was picked in Clash Verge"),
+                                Time = e.Time, Mark = Mark.Info, Text = L.T("海外出口 IP 已变化", "The overseas exit IP changed"),
+                                Detail = L.T("非「管理节点」中的切换：可能是住宅服务商更换了 IP，或在 Clash Verge 中选择了其他节点", "Not switched in Nodes: the residential provider may have changed the IP, or another node was picked in Clash Verge"),
+                            });
+                }
+                else if (e.Kind == "gate" || e.Kind == "gate-ok" || e.Kind == "gate-back")
+                {
+                    if (today)
+                        list.Add(e.Kind == "gate"
+                            ? new RecordEvent
+                            {
+                                Time = e.Time, Mark = Mark.Warn, Kind = e.Kind, Text = L.T("出口 IP 变化，Claude 的连接已暂停", "The exit IP changed: Claude's connections wait"),
+                                Detail = L.T("新 IP 确认之前 Claude 的连接被拒绝，其他网站不受影响", "Until the new IP is confirmed, Claude's connections are refused; other sites carry on"),
+                            }
+                            : new RecordEvent
+                            {
+                                Time = e.Time, Mark = Mark.Ok, Kind = e.Kind,
+                                Text = e.Kind == "gate-ok" ? L.T("已确认新的出口 IP，Claude 恢复连接", "The new exit IP was confirmed: Claude connects again")
+                                                           : L.T("出口恢复为已确认的 IP，Claude 恢复连接", "The exit is back on a confirmed IP: Claude connects again"),
                             });
                 }
                 else if (e.Kind == "verge")
@@ -145,7 +165,7 @@ namespace ClashGuard
                         list.Add(new RecordEvent
                         {
                             Time = e.Time, Mark = Mark.Info, Text = L.T("Clash Verge 更新到 " + e.Arg, "Clash Verge updated to " + e.Arg),
-                            Detail = L.T("开启了自动验收时，保护恢复后会在后台跑一次普通验收", "With automatic acceptance on, the quiet tests run in the background once protection is back"),
+                            Detail = L.T("已开启自动验收时，保护恢复后将在后台运行一次普通验收", "With automatic acceptance on, the quiet tests run in the background once protection is back"),
                         });
                 }
                 else if (History.IsState(e.Kind))
@@ -195,7 +215,7 @@ namespace ClashGuard
                 case History.Cut:
                     r.Mark = Mark.Warn;
                     r.Text = L.T("代理不可用，已断网", "The proxy failed, cut off");
-                    r.Detail = L.T("保护生效，没有泄漏 IP · ", "Protection worked, the IP did not leak · ") + lasted;
+                    r.Detail = L.T("保护生效，未泄漏 IP · ", "Protection worked, the IP did not leak · ") + lasted;
                     break;
                 case History.Leak:
                     r.Mark = Mark.Fail;
@@ -205,13 +225,13 @@ namespace ClashGuard
                 case History.Warn:
                     r.Mark = Mark.Warn;
                     r.Text = L.T("保护不完整", "Protection incomplete");
-                    r.Detail = L.T("例如过滤规则缺失、自愈任务停止，详情见当时的概览 · ", "Filters missing or the watchdog stopped, for example · ") + lasted;
+                    r.Detail = L.T("例如过滤规则缺失、自愈任务停止 · ", "Filters missing or the watchdog stopped, for example · ") + lasted;
                     break;
                 default: // off
                     r.Mark = Mark.Warn;
                     r.Text = e.Arg == "paused" ? L.T("断网保护已暂停", "Protection paused") : e.Arg == "verge" ? L.T("Clash Verge 已退出，放行直连", "Clash Verge quit, direct access") : L.T("断网保护已关闭", "Protection is off");
-                    r.Detail = (e.Arg == "verge" ? L.T("这段时间所有程序都直接使用真实 IP 联网 · ", "Every program used the real IP meanwhile · ")
-                                                 : L.T("这段时间代理断开时，程序会直接使用真实 IP 联网 · ", "Programs used the real IP whenever the proxy dropped · ")) + lasted;
+                    r.Detail = (e.Arg == "verge" ? L.T("期间所有程序均直接使用真实 IP 联网 · ", "Every program used the real IP meanwhile · ")
+                                                 : L.T("期间代理断开时，程序会直接使用真实 IP 联网 · ", "Programs used the real IP whenever the proxy dropped · ")) + lasted;
                     break;
             }
             return r;
@@ -277,7 +297,7 @@ namespace ClashGuard
             {
                 bool running = (DateTime.Now - f.LastWriteTime).TotalMinutes < 15;
                 e.Mark = running ? Mark.Wait : Mark.Warn;
-                e.Detail = running ? L.T("正在运行", "Running") : L.T("没有运行完（窗口被关闭，或电脑关机）", "Did not finish (the window was closed, or the PC shut down)");
+                e.Detail = running ? L.T("正在运行", "Running") : L.T("未运行完成（窗口被关闭或电脑关机）", "Did not finish (the window was closed, or the PC shut down)");
                 return e;
             }
             int code;
@@ -379,7 +399,7 @@ namespace ClashGuard
                         {
                             last.Mark = Mark.Warn;
                             last.Text = L.T("Clash Verge 已退出，自愈任务放行直连", "Clash Verge was quit; the watchdog let traffic through directly");
-                            last.Detail = L.T("之后所有程序直接使用真实 IP 联网，直到 Clash Verge 重新运行", "From then on every program used the real IP, until Clash Verge ran again");
+                            last.Detail = L.T("此后所有程序直接使用真实 IP 联网，直到 Clash Verge 重新运行", "From then on every program used the real IP, until Clash Verge ran again");
                         }
                         else if (vback)
                         {
@@ -411,5 +431,133 @@ namespace ClashGuard
             }
             return events;
         }
+
+        // ------------------------------------------------------------ what the filters stopped
+
+        public static string BlockedLog { get { return Path.Combine(Paths.GuardDir, "blocked.log"); } }
+
+        static string _blKey;
+        static List<BlockedLine> _bl;
+
+        /// <summary>
+        /// blocked.log, which the watchdog writes once a minute: per program, how many connections
+        /// ClashGuard's block filters stopped since its last run (local times here). Oldest first.
+        /// </summary>
+        public static List<BlockedLine> BlockedLines()
+        {
+            if (PreviewBlocked != null) return PreviewBlocked;
+            var fi = new FileInfo(BlockedLog);
+            if (!fi.Exists) return new List<BlockedLine>();
+            string key = fi.Length + ":" + fi.LastWriteTimeUtc.Ticks;
+            lock (RunCache) if (key == _blKey && _bl != null) return _bl;
+            List<BlockedLine> list;
+            using (var r = new StreamReader(new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), Encoding.UTF8))
+                list = ParseBlocked(r);
+            lock (RunCache)
+            {
+                _blKey = key;
+                _bl = list;
+            }
+            return list;
+        }
+
+        /// <summary>blocked.log's lines (see killswitch_watchdog.ps1's Format-Blocked), oldest first, in local time.</summary>
+        public static List<BlockedLine> ParseBlocked(TextReader r)
+        {
+            var list = new List<BlockedLine>();
+            string line;
+            while ((line = r.ReadLine()) != null)
+            {
+                string[] f = line.Split('\t');
+                if (f.Length < 5) continue;
+                DateTime a, b;
+                int n;
+                if (!DateTime.TryParse(f[0], CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out a) ||
+                    !DateTime.TryParse(f[4], CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out b) ||
+                    !int.TryParse(f[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out n) || n <= 0) continue;
+                list.Add(new BlockedLine { From = a.ToLocalTime(), To = b.ToLocalTime(), App = f[1].Trim(), Count = n, Sample = f[3].Trim() });
+            }
+            return list.OrderBy(x => x.From).ToList();
+        }
+
+        /// <summary>
+        /// The blocked connections of one day as events: lines less than 10 minutes apart are one
+        /// spell (a program that keeps trying, or the minutes Clash Verge was down), with the programs
+        /// that tried most.
+        /// </summary>
+        static List<RecordEvent> BlockedEvents(DateTime from, DateTime to)
+        {
+            var events = new List<RecordEvent>();
+            List<BlockedLine> day = BlockedLines().Where(x => x.From >= from && x.From < to).ToList();
+            int i = 0;
+            while (i < day.Count)
+            {
+                var spell = new List<BlockedLine> { day[i] };
+                DateTime end = day[i].To;
+                for (i++; i < day.Count && (day[i].From - end).TotalMinutes <= 10; i++)
+                {
+                    spell.Add(day[i]);
+                    if (day[i].To > end) end = day[i].To;
+                }
+                events.Add(BlockedEvent(spell, end));
+            }
+            return events;
+        }
+
+        static RecordEvent BlockedEvent(List<BlockedLine> spell, DateTime end)
+        {
+            var apps = spell.GroupBy(x => x.App).Select(g => new { App = g.Key, Count = g.Sum(x => x.Count) }).OrderByDescending(x => x.Count).ToList();
+            int total = apps.Sum(x => x.Count);
+            DateTime start = spell[0].From;
+            string who = string.Join(L.T("、", ", "), apps.Take(3).Select(x => AppLabel(x.App) + " " + x.Count + L.T(" 次", "")));
+            if (apps.Count > 3) who += L.T(" 等 " + apps.Count + " 个程序", " and " + (apps.Count - 3) + " more");
+            string span = (end - start).TotalMinutes >= 1 ? L.T("，", "; ") + start.ToString("HH:mm") + "–" + end.ToString("HH:mm") : "";
+            return new RecordEvent
+            {
+                Time = start,
+                Kind = "wd:blocked",
+                Mark = Mark.Info,
+                Text = L.T("断网保护拦截了 " + total + " 次连接", "Protection stopped " + total + (total == 1 ? " connection" : " connections")),
+                Detail = who + span,
+            };
+        }
+
+        /// <summary>A program for people: the file name, or 系统服务 when WFP had none.</summary>
+        public static string AppLabel(string app)
+        {
+            return string.IsNullOrEmpty(app) || app == "?" ? L.T("系统服务", "a system service") : app;
+        }
+
+        /// <summary>Per program over the last <paramref name="days"/> days: how often, when last, one address it wanted. Most first.</summary>
+        public static List<BlockedApp> BlockedTop(int days)
+        {
+            DateTime since = DateTime.Today.AddDays(1 - days);
+            return BlockedLines().Where(x => x.From >= since).GroupBy(x => x.App)
+                .Select(g => new BlockedApp
+                {
+                    App = g.Key,
+                    Count = g.Sum(x => x.Count),
+                    Last = g.Max(x => x.To),
+                    Sample = g.OrderByDescending(x => x.To).First().Sample,
+                    Days = g.Select(x => x.From.Date).Distinct().Count(),
+                })
+                .OrderByDescending(x => x.Count).ToList();
+        }
+    }
+
+    /// <summary>One line of blocked.log: a program's blocked connections in one watchdog run.</summary>
+    sealed class BlockedLine
+    {
+        public DateTime From, To; // local
+        public string App = "", Sample = "";
+        public int Count;
+    }
+
+    /// <summary>A program's blocked connections over some days (记录's 拦截 card).</summary>
+    sealed class BlockedApp
+    {
+        public string App = "", Sample = "";
+        public int Count, Days;
+        public DateTime Last;
     }
 }

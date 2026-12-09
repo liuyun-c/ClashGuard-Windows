@@ -79,6 +79,17 @@ namespace ClashGuard
                 }
                 Clipped(c, found);
             }
+            // Text over text: two shown siblings with text that overlap.
+            var texts = new List<Control>();
+            foreach (Control c in parent.Controls)
+                if (c.Visible && c.Width > 0 && c.Height > 0 && !string.IsNullOrEmpty(c.Text)) texts.Add(c);
+            for (int i = 0; i < texts.Count; i++)
+                for (int j = i + 1; j < texts.Count; j++)
+                {
+                    Rectangle r = Rectangle.Intersect(texts[i].Bounds, texts[j].Bounds);
+                    if (r.Width > 0 && r.Height > 0)
+                        found.Add("overlap " + Name(texts[i]) + " / " + Name(texts[j]) + " in " + Name(parent) + ": " + r.Width + "x" + r.Height + " px");
+                }
         }
 
         static string Name(Control c)
@@ -91,6 +102,22 @@ namespace ClashGuard
 
         [DllImport("user32.dll")]
         static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+
+        [DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        /// <summary>
+        /// Gives <paramref name="f"/> the client size <paramref name="client"/> also when that is larger than this
+        /// screen (a layout at another scaling): setting Size keeps a form within the screen, SetWindowPos only
+        /// within MaximumSize. Creates the window.
+        /// </summary>
+        static void Grow(Form f, Size client)
+        {
+            IntPtr hwnd = f.Handle;
+            if (f.ClientSize == client) return;
+            Size outer = f.Size - f.ClientSize + client;
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, outer.Width, outer.Height, 0x0002 | 0x0004 | 0x0010); // NOMOVE NOZORDER NOACTIVATE
+        }
 
         /// <summary>
         /// Like <see cref="Shot"/> for a window showing a web page: it stays open for
@@ -153,7 +180,7 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|udpunsure|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|vergestrict|vergeold|vergequit|helpers]
+        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|udpunsure|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|vergestrict|vergeold|vergequit|helpers|gate|gatemissing|tzbeijing|tzdiff|tzmatch]
         /// [WxH] [page] [arg]: the window at that client size in 96-DPI pixels (default 1140x800; narrower than 940
         /// shrinks the side bar to icons, and a narrow overview stacks in one column), showing page:
         /// overview (default), ipsuper|ippure|netcoffee (loads the real site; arg = milliseconds to wait,
@@ -209,6 +236,15 @@ namespace ClashGuard
                                           : new RouteInfo { Jump = "HY2-Tokyo", JumpType = "hysteria2", Residential = "US-Residential-NJ" };
             History.PreviewEvents = SampleHistory(state);
             Records.PreviewExtra = SampleRecords();
+            Records.PreviewBlocked = state == "new" || state == "helpers" ? new System.Collections.Generic.List<BlockedLine>() : SampleBlocked();
+            Quality.Preview = SampleQuality(state);
+            Traffic.Preview = SampleTraffic(state);
+            // 时区: Taipei by default (fine whatever the exit); tzbeijing / tzdiff offer Taipei; tzmatch is the exit's own
+            x.Type.TimeZone = "America/New_York";
+            x.Type.Offset = (int)TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time").GetUtcOffset(DateTime.UtcNow).TotalSeconds;
+            TimeZoneCheck.PreviewId = state == "tzbeijing" ? TimeZoneCheck.Beijing : state == "tzdiff" ? "Tokyo Standard Time" : state == "tzmatch" ? "Eastern Standard Time" : TimeZoneCheck.Taipei;
+            TimeZoneCheck.PreviewAuto = false;
+            string gatePending = null;
             int streak = 0;
             switch (state)
             {
@@ -261,7 +297,16 @@ namespace ClashGuard
                     x.Claude = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "CN", Country = "CN" };
                     break;
             }
-            Verdict v = Probe.Evaluate(l, x, streak);
+            if (state == "gate")
+            {
+                // Claude 闸门 closed: the residential changed its IP, Claude waits for it to be confirmed
+                gatePending = "203.0.113.88";
+                x.Overseas = new ExitInfo { Ok = true, Ip = gatePending, Where = "US", Country = "US" };
+                x.Claude = new ExitInfo { Ok = false, Error = "REJECT" };
+                x.Type.Ip = x.Pure.Ip = x.Pure.ForIp = x.Trust.ForIp = gatePending;
+                x.Route.ClaudeGroup = "Claude"; x.Route.ExitGroup = "Overseas"; x.Route.ClaudeNow = "REJECT";
+            }
+            Verdict v = Probe.Evaluate(l, x, streak, gatePending, state == "gatemissing");
             var run = new LastRun { LogPath = "run-acceptance.log", Time = DateTime.Now.AddMinutes(-42), Finished = true, Tests = new System.Collections.Generic.List<TestResult>() };
             foreach (int n in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 12 })
                 run.Tests.Add(new TestResult { Number = n, State = state == "failrun" && n == 4 ? "FAIL" : "PASS", Detail = state == "failrun" && n == 4 ? "ipify=timeout ipinfo=203.0.113.45 httpbin=203.0.113.45" : "" });
@@ -285,7 +330,11 @@ namespace ClashGuard
                 string[] p = size.Split('x');
                 if (p.Length == 2) { int.TryParse(p[0], out w); int.TryParse(p[1], out h); }
             }
+            // At another scaling (CLASHGUARD_SCALE) the window can be larger than this screen, which Windows
+            // allows only up to MaximumSize.
+            f.MaximumSize = new Size(20000, 20000);
             f.ClientSize = Ui.Size(w, h);
+            Grow(f, Ui.Size(w, h));
             f.PreviewHideIps(state == "hideip");
             if (state == "update") f.PreviewUpdate(new Release { Tag = "v0.4.2", Version = new Version(0, 4, 2) });
             string notice = state == "ipchange"
@@ -296,7 +345,7 @@ namespace ClashGuard
             switch (page ?? "")
             {
                 case "ipsuper": case "ippure": case "netcoffee": open = () => f.OpenSite(page); break;
-                case "nodes": open = () => f.OpenNodes(NodesForm.Preview(arg)); break;
+                case "nodes": open = () => f.OpenNodes(NodesForm.Preview(arg, f.PageColumn)); break;
                 case "run": open = () => f.OpenRunner(RunnerForm.Preview("pass")); break;
                 case "wizard": open = () => f.OpenWizard(WizardForm.Preview(0)); break;
                 case "diag": open = () => f.OpenDiagnostics(false); break;
@@ -304,6 +353,7 @@ namespace ClashGuard
                 case "settings": open = () => f.OpenSettings(); break;
                 case "accept": open = () => f.OpenAcceptancePage(); break;
                 case "records": open = () => f.OpenRecords(arg == "yesterday" ? DateTime.Today.AddDays(-1) : (DateTime?)null); break;
+                case "conns": Conns.Preview = SampleConns(state, arg); open = () => { f.OpenConnections(); if (arg == "trace" || arg == "leak") f.PreviewTrace("claude.ai"); }; break;
                 case "end": open = f.PreviewScrollToEnd; break;
             }
             if (web)
@@ -330,6 +380,98 @@ namespace ClashGuard
                 new RecordEvent { Time = n.AddHours(-3.95), Mark = Mark.Ok, Text = L.T("暂停结束，自愈任务恢复了断网保护", "The pause ended; the watchdog turned protection back on"), Kind = "wd:back" },
                 new RecordEvent { Time = n.AddHours(-0.7), Mark = Mark.Warn, Text = L.T("自愈任务补回了断网保护的过滤规则", "The watchdog put the protection filters back"), Detail = L.T("发现过滤规则缺失或不完整", "It found them missing or incomplete"), Kind = "wd:repaired" },
             };
+        }
+
+        /// <summary>连接: a browser, Claude's desktop app, a chat program and a system service; arg "leak" sends one Claude connection direct, "down" has no core.</summary>
+        static ConnSnapshot SampleConns(string state, string arg)
+        {
+            var s = new ConnSnapshot { Time = DateTime.Now, ExitGroup = "Overseas" };
+            if (arg == "down")
+            {
+                s.Error = L.T("无法读取连接：Clash Verge 未运行，或其内核未启动。", "Cannot read the connections: Clash Verge is not running, or its core has not started.");
+                return s;
+            }
+            int id = 0;
+            Action<string, string, int, string, string, string, long, long> add = (proc, host, port, rule, payload, chain, up, down) =>
+                s.List.Add(new Conn
+                {
+                    Id = (++id).ToString(), Process = proc, Host = host.Contains(".") && !char.IsDigit(host[0]) ? host : "", DestIp = char.IsDigit(host[0]) ? host : "198.18.0." + id,
+                    Port = port, Network = port == 443 && rule == "AND" ? "udp" : "tcp", Rule = rule, RulePayload = payload,
+                    Chains = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Reverse(chain.Split('>'))), Up = up, Down = down,
+                });
+            string res = "Overseas>US-Residential-NJ";
+            add("chrome.exe", "claude.ai", 443, "DomainSuffix", "claude.ai", res, 182000, 4310000);
+            add("chrome.exe", "claude.ai", 443, "DomainSuffix", "claude.ai", res, 9100, 88000);
+            add("chrome.exe", "api.anthropic.com", 443, "DomainSuffix", "anthropic.com", res, 51000, 1220000);
+            add("chrome.exe", "www.google.com", 443, "GeoSite", "geolocation-!cn", res, 12000, 340000);
+            add("chrome.exe", "www.bilibili.com", 443, "DomainSuffix", "bilibili.com", "DIRECT", 8000, 2600000);
+            add("chrome.exe", "www.youtube.com", 443, "AND", "(NETWORK,UDP),(GEOSITE,geolocation-!cn)", "REJECT", 1200, 0);
+            add("Claude.exe", "claude.ai", 443, "DomainSuffix", "claude.ai", arg == "leak" ? "DIRECT" : res, 64000, 905000);
+            add("Claude.exe", "statsig.anthropic.com", 443, "DomainSuffix", "anthropic.com", res, 3000, 9000);
+            add("WeChat.exe", "weixin.qq.com", 443, "DomainSuffix", "weixin.qq.com", "DIRECT", 22000, 160000);
+            add("WeChat.exe", "203.119.205.56", 8080, "GeoIP", "CN", "DIRECT", 1400, 5100);
+            add("", "time.windows.com", 123, "AND", "(NETWORK,UDP),(DST-PORT,123)", "DIRECT", 90, 90);
+            return s;
+        }
+
+        /// <summary>记录's 出口质量: 30 days as SampleHistory's go (the days off without checks, a bad afternoon).</summary>
+        /// <summary>记录's 住宅流量: a few GB most days, a heavy one now and then, nothing on the days off.</summary>
+        static TrafficDay[] SampleTraffic(string state)
+        {
+            var list = new TrafficDay[HistoryView.Days];
+            DateTime today = DateTime.Today;
+            const long Mb = 1024L * 1024;
+            for (int i = 0; i < list.Length; i++)
+            {
+                int k = list.Length - 1 - i; // days back
+                var d = new TrafficDay { Day = today.AddDays(-k) };
+                if (state != "new" && k != 23 && k != 16 && k != 9)
+                {
+                    d.Down = (900 + (k * 263) % 1700 + (k == 5 ? 6200 : 0) + (k == 19 ? 3900 : 0)) * Mb;
+                    d.Up = d.Down / (8 + k % 5);
+                    if (k == 0) { d.Down = d.Down * Math.Max(1, (int)DateTime.Now.TimeOfDay.TotalHours) / 24; d.Up = d.Down / 9; }
+                }
+                list[i] = d;
+            }
+            return list;
+        }
+
+        static QualityDay[] SampleQuality(string state)
+        {
+            var list = new QualityDay[HistoryView.Days];
+            DateTime today = DateTime.Today;
+            for (int i = 0; i < list.Length; i++)
+            {
+                int k = list.Length - 1 - i; // days back
+                var d = new QualityDay { Day = today.AddDays(-k) };
+                if (state != "new" && k != 23 && k != 16 && k != 9)
+                {
+                    d.Checks = k == 0 ? Math.Max(1, (int)DateTime.Now.TimeOfDay.TotalMinutes) : 900 + (k * 37) % 300;
+                    d.Fails = k % 5 == 2 ? 4 + k % 3 : k == 12 ? 19 : (k * 7) % 11 == 0 ? 1 : 0;
+                    d.Median = 380 + (k * 53) % 140 + (k == 12 ? 310 : 0);
+                    d.P90 = d.Median + 260 + (k * 31) % 200;
+                }
+                list[i] = d;
+            }
+            return list;
+        }
+
+        /// <summary>记录's 拦截 card and events: a few programs the block filters stopped (blocked.log).</summary>
+        static System.Collections.Generic.List<BlockedLine> SampleBlocked()
+        {
+            DateTime n = DateTime.Now;
+            Func<double, double, string, int, string, BlockedLine> b = (ago, len, app, c, to) =>
+                new BlockedLine { From = n.AddHours(-ago), To = n.AddHours(-ago + len), App = app, Count = c, Sample = to };
+            var list = new System.Collections.Generic.List<BlockedLine>
+            {
+                b(2.05, 0.06, "chrome.exe", 41, "142.250.72.14:443/TCP"),
+                b(2.05, 0.05, "Telegram.exe", 12, "149.154.167.51:443/TCP"),
+                b(2.04, 0.02, "?", 6, "203.0.113.9:123/UDP"),
+                b(26.4, 0.01, "WeChat.exe", 3, "198.51.100.80:80/TCP"),
+                b(98.2, 0.2, "chrome.exe", 17, "142.250.72.14:443/TCP"),
+            };
+            list.Sort((x, y) => x.From.CompareTo(y.From));
+            return list;
         }
 
         static System.Collections.Generic.List<HistoryEvent> SampleHistory(string state)
@@ -446,7 +588,8 @@ namespace ClashGuard
                 Theme.GlyphDown, Theme.GlyphRight, Theme.GlyphPower, Theme.GlyphRepair, Theme.GlyphSwitch, Theme.GlyphWarning,
                 Theme.GlyphInfo, Theme.GlyphPackage, Theme.GlyphTasks, Theme.GlyphHome, Theme.GlyphUndo, Theme.GlyphSave,
                 Theme.GlyphRocket, Theme.GlyphLink, Theme.GlyphLog, Theme.GlyphPlay, Theme.GlyphHistory, Theme.GlyphPin,
-                Theme.GlyphGlobe, Theme.GlyphServer, Theme.GlyphSpeed,
+                Theme.GlyphGlobe, Theme.GlyphServer, Theme.GlyphSpeed, Theme.GlyphConnections, Theme.GlyphCalendar, Theme.GlyphChart,
+                Theme.GlyphPaste,
             };
             int cell = 64;
             using (var bmp = new Bitmap(cell * 8, cell * ((glyphs.Length + 7) / 8)))
