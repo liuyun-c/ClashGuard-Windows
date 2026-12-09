@@ -19,6 +19,8 @@ $results = New-Object System.Collections.ArrayList
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
+    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
         $t = [IO.File]::ReadAllText($Config)
@@ -76,6 +78,35 @@ function HttpBody($url, [switch]$Retry) {
     $r = Invoke-Curl @('--noproxy', '*', '-s', '--max-time', '25') $url $Retry.IsPresent
     return [pscustomobject]@{ Code = ''; Body = [string](@($r.Out) -join ' '); Exit = $r.Exit }
 }
+# Requests side by side: Start-Request starts curl.exe in its own process and returns at once;
+# Wait-Request collects it as HttpGet (the code) or HttpBody (-Body: the body) would, and with
+# -Retry tries a failed one once more after 2 s, noted in $retried, as Invoke-Curl does.
+function Start-Request([string]$Url, [switch]$Body, [int]$MaxTime = 25, [string]$Header = '') {
+    $a = '--noproxy "*" -s --max-time ' + $MaxTime
+    if ($Header) { $a += ' -H "' + $Header + '"' }
+    if (-not $Body) { $a += ' -o NUL -w "%{http_code}"' }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo ((Join-Path $env:SystemRoot 'System32\curl.exe'), ($a + ' "' + $Url + '"'))
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $p = [System.Diagnostics.Process]::Start($psi)
+    return [pscustomobject]@{ Url = $Url; Body = $Body.IsPresent; MaxTime = $MaxTime; Header = $Header; P = $p; Out = $p.StandardOutput.ReadToEndAsync() }
+}
+function Wait-Request($R, [switch]$Retry) {
+    $R.P.WaitForExit()
+    $out = [string]$R.Out.Result
+    $exit = $R.P.ExitCode
+    $R.P.Dispose()
+    if ($exit -ne 0 -and $Retry) {
+        [void]$retried.Add(([uri]$R.Url).Host + ':' + $exit)
+        Start-Sleep -Seconds 2
+        return Wait-Request (Start-Request $R.Url -Body:$R.Body -MaxTime $R.MaxTime -Header $R.Header)
+    }
+    $text = (($out -split "`r?`n") | Where-Object { $_ -ne '' }) -join ' '
+    if ($R.Body) { return [pscustomobject]@{ Code = ''; Body = $text; Exit = $exit } }
+    return [pscustomobject]@{ Code = $text.Trim(); Body = ''; Exit = $exit }
+}
 # The HTTP code, with curl's exit code when the request failed: "000/35".
 function CodeText($r) { if ($r.Exit -ne 0) { return $r.Code + '/' + $r.Exit } return $r.Code }
 # " retried=host:curlExit,..." for the retries since the last call; '' when none.
@@ -85,23 +116,52 @@ function RetryNote {
     $retried.Clear()
     return $note
 }
+# A top-level block of a config: its lines after the key, up to the next top-level key (Clash
+# Verge writes rules last; the built-in core's config keeps the profile's order, dns and tun after them).
+function Get-TopBlock([string]$Text, [string]$Key) {
+    $m = [regex]::Match([string]$Text, '(?ms)^' + [regex]::Escape($Key) + ':[^\n]*\n(.*?)(?=^[A-Za-z][A-Za-z0-9_-]*:|\z)')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return ''
+}
+# The API secret, quoted or not (the built-in core's is in single quotes).
+function Get-Secret([string]$Text) {
+    return [regex]::Match([string]$Text, '(?m)^secret:[ \t]*["'']?([^"''\r\n]*?)["'']?[ \t]*\r?$').Groups[1].Value.Trim()
+}
+# ClashGuard's own core or another client's (core-host.txt, read by corehost.ps1 next to this
+# script); $null: Clash Verge.
+$coreHost = $null
+$hostScript = Join-Path $PSScriptRoot 'corehost.ps1'
+if (Test-Path -LiteralPath $hostScript) { . $hostScript; $coreHost = Read-CoreHost }
+# Where the core's API listens: pipe:<name> or http:<host:port> ('' when unknown).
 function Get-ClashPipeName {
+    if ($coreHost) { return [string](Get-HostController $coreHost).Endpoint }
     try {
         $pipes = @([System.IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -match 'verge-mihomo-' })
-        if ($pipes.Count -gt 0) { return ($pipes[0] -replace '^\\\\\.\\pipe\\', '') }
+        if ($pipes.Count -gt 0) { return ('pipe:' + ($pipes[0] -replace '^\\\\\.\\pipe\\', '')) }
     } catch { }
     return ''
 }
-function Start-ClashLogStream([string]$pipeName, [string]$secret) {
-    $c = New-Object System.IO.Pipes.NamedPipeClientStream('.', $pipeName, [System.IO.Pipes.PipeDirection]::InOut)
+function Open-ClashApi([string]$endpoint) {
+    if (Get-Command Open-ClashStream -ErrorAction SilentlyContinue) {
+        $c = Open-ClashStream $endpoint
+        if (-not $c) { throw ('core API not reachable: ' + $endpoint) }
+        return $c
+    }
+    $c = New-Object System.IO.Pipes.NamedPipeClientStream('.', ($endpoint -replace '^pipe:', ''), [System.IO.Pipes.PipeDirection]::InOut)
     $c.Connect(3000)
+    return $c
+}
+function Start-ClashLogStream([string]$pipeName, [string]$secret) {
+    $c = Open-ClashApi $pipeName
     $req = "GET /logs?level=info HTTP/1.1`r`nHost: localhost`r`nAuthorization: Bearer $secret`r`nConnection: close`r`n`r`n"
     $b = [Text.Encoding]::ASCII.GetBytes($req)
     $c.Write($b, 0, $b.Length)
     $c.Flush()
     return $c
 }
-function Read-ClashLogStream($c, [int]$seconds) {
+# Up to $seconds of the stream; with -Until hosts, it stops as soon as a connection to each of them
+# is in it (the core writes "-->" as > in its JSON).
+function Read-ClashLogStream($c, [int]$seconds, [string[]]$Until = @()) {
     $buf = New-Object byte[] 65536
     $sb = New-Object System.Text.StringBuilder
     $deadline = (Get-Date).AddSeconds($seconds)
@@ -111,6 +171,10 @@ function Read-ClashLogStream($c, [int]$seconds) {
             try { $n = $c.EndRead($pending) } catch { break }
             if ($n -le 0) { break }
             [void]$sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $n))
+            if ($Until.Count -gt 0) {
+                $seen = $sb.ToString()
+                if (@($Until | Where-Object { -not [regex]::IsMatch($seen, '--(>|\\u003e)\s*' + [regex]::Escape($_) + ':') }).Count -eq 0) { break }
+            }
             try { $pending = $c.BeginRead($buf, 0, $buf.Length, $null, $null) } catch { break }
         }
     }
@@ -133,8 +197,7 @@ function Get-ConnEvidence([string]$text, [string]$hostPattern) {
 # The member a select group is using now ("now" of GET /proxies/<group>); '' when unknown.
 function Get-ClashNow([string]$pipeName, [string]$secret, [string]$group) {
     try {
-        $c = New-Object System.IO.Pipes.NamedPipeClientStream('.', $pipeName, [System.IO.Pipes.PipeDirection]::InOut)
-        $c.Connect(3000)
+        $c = Open-ClashApi $pipeName
         $req = "GET /proxies/" + [uri]::EscapeDataString($group) + " HTTP/1.1`r`nHost: localhost`r`nAuthorization: Bearer $secret`r`nConnection: close`r`n`r`n"
         $b = [Text.Encoding]::ASCII.GetBytes($req)
         $c.Write($b, 0, $b.Length)
@@ -150,11 +213,17 @@ function Get-ClashNow([string]$pipeName, [string]$secret, [string]$group) {
 Log 'acceptance start'
 
 # Test 1: rule mode, TUN on, auto-launch working, IPv6 off, strict-route, mixed, hijack.
-$vy = Get-Content (Join-Path $verge 'verge.yaml') -Raw -Encoding UTF8
-$cfg = Get-Content (Join-Path $verge 'clash-verge.yaml') -Raw -Encoding UTF8
+if ($coreHost) {
+    # Another core: its own config (no Clash Verge settings to check).
+    $vy = ''
+    $cfg = Get-HostConfigText $coreHost
+} else {
+    $vy = Get-Content (Join-Path $verge 'verge.yaml') -Raw -Encoding UTF8
+    $cfg = Get-Content (Join-Path $verge 'clash-verge.yaml') -Raw -Encoding UTF8
+}
 $clashPipe = Get-ClashPipeName
 $clashSecret = ''
-if ($cfg) { $clashSecret = [regex]::Match($cfg, '(?m)^secret:\s*"?([^"\r\n]+)').Groups[1].Value.Trim() }
+if ($cfg) { $clashSecret = Get-Secret $cfg }
 $runKey = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
 $autoRun = $false
 $autoValue = if ($runKey) { $runKey.'Clash Verge' } else { $null }
@@ -171,9 +240,31 @@ $tunEnable = $cfg -match '(?ms)^tun:\s*$.*?^\s+enable:\s*true\s*$'
 $strict = $cfg -match 'strict-route:\s*true'
 $stack = $cfg -match 'stack:\s*mixed'
 $hijack = $cfg -match 'dns-mode:\s*hijack'
-$t1 = ($vy -match 'enable_tun_mode:\s*true') -and ($vy -match 'enable_auto_launch:\s*true') -and $auto -and
+$vergeOk = ($vy -match 'enable_tun_mode:\s*true') -and ($vy -match 'enable_auto_launch:\s*true')
+if ($coreHost) {
+    # ClashGuard's own core starts with Windows from its task; another client starts itself.
+    $vergeOk = $true
+    $auto = $true
+    if ($coreHost.task) {
+        $coreTask = Get-ScheduledTask -TaskName $coreHost.task -ErrorAction SilentlyContinue
+        $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        # The task runs as SYSTEM, so without administrator rights (普通验收 from the tray) it is not
+        # visible: the core running stands in (the watchdog, test 8, starts the task when it stops).
+        if ($coreTask) { $auto = [string]$coreTask.State -ne 'Disabled' }
+        elseif (-not $admin) { $auto = [bool](Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue) }
+        else { $auto = $false }
+    }
+}
+$t1 = $vergeOk -and $auto -and
       $ruleMode -and $topIpv6 -and $dnsIpv6 -and $tunEnable -and $strict -and $stack -and $hijack
-Add-Result 1 $t1 ("mode=$ruleMode auto=$auto ipv6=$topIpv6 dnsIpv6=$dnsIpv6 tun=$tunEnable strict=$strict stack=$stack hijack=$hijack")
+$d1 = "mode=$ruleMode auto=$auto ipv6=$topIpv6 dnsIpv6=$dnsIpv6 tun=$tunEnable strict=$strict stack=$stack hijack=$hijack"
+if ($coreHost -and $coreHost.kind -eq 'client') {
+    # Another client's settings are its own: shown, not failed (the filters hold either way).
+    if (-not $cfg) { Add-Result 1 $false ($coreHost.name + ': no config file to read') $true }
+    else { Add-Result 1 $t1 ($d1 + ' (' + $coreHost.name + ')') (-not $t1) }
+} else {
+    Add-Result 1 $t1 $d1
+}
 
 # Test 2: last rule is MATCH -> one group; that group holds one or more proxies
 # and no DIRECT; each is a SOCKS5. Several residentials only in a select group
@@ -187,12 +278,12 @@ Add-Result 1 $t1 ("mode=$ruleMode auto=$auto ipv6=$topIpv6 dnsIpv6=$dnsIpv6 tun=
 # Group/proxy names are not hardcoded, so both the Chinese profile and the
 # English config/guard*.example.yaml pass.
 $prof = $cfg
-$rulesBlock = ($prof -split '(?m)^rules:')[1]
+$rulesBlock = Get-TopBlock $prof 'rules'
 $lastRule = (($rulesBlock -split "`n") | Where-Object { $_ -match '\S' } | Select-Object -Last 1).Trim()
 $lastRule = ($lastRule -replace '^\s*-\s*', '').Trim()
 $matchTarget = ''
 if ($lastRule -match '^MATCH,\s*(.+)$') { $matchTarget = $Matches[1].Trim().Trim('"') }
-$groupBlock = ($prof -split 'proxy-groups:')[1] -split 'rule-providers:' | Select-Object -First 1
+$groupBlock = Get-TopBlock $prof 'proxy-groups'
 # One "- name: X" item up to the next one; the exact name, so "Res" does not match "Res-2".
 function Get-YamlEntry([string]$block, [string]$name) {
     return [regex]::Match($block, '(?m)name:\s*["'']?' + [regex]::Escape($name) + '["'']?[ \t]*\r?$[\s\S]*?(?=\n\s*- name:|\z)').Value
@@ -204,7 +295,7 @@ if ($matchTarget) {
     $proxiesBlock = [regex]::Match($ov, 'proxies:\s*([\s\S]*?)(?=\n\s*[a-z-]+:|\z)').Groups[1].Value
     $groupProxies = @($proxiesBlock -split "`n" | Where-Object { $_ -match '^\s*-\s*' } | ForEach-Object { ($_ -replace '^\s*-\s*', '').Trim().Trim('"') })
 }
-$allProxies = ($prof -split '(?m)^proxies:')[1] -split '(?m)^proxy-groups:' | Select-Object -First 1
+$allProxies = Get-TopBlock $prof 'proxies'
 # 「只用跳板」: a member that is the proxy group some residential member dials through.
 $jumpGroup = ''
 foreach ($m in $groupProxies) {
@@ -237,35 +328,65 @@ $modeOk = ($Mode -eq 'auto') -or ($Mode -eq $exitMode)
 $inUse = if ($clashPipe -and $matchTarget -and $groupProxies.Count -gt 1) { Get-ClashNow $clashPipe $clashSecret $matchTarget } else { '' }
 $jumpOnlyInUse = $jumpGroup -and (($inUse -eq $jumpGroup) -or $noResidential)
 $t2 = ($matchTarget -ne '') -and $resOk -and $selectOk -and $sameWay -and $modeOk
+# (Another client's profile need not be ClashGuard's residential layout: shown, not failed.)
 Add-Result 2 $t2 ("lastRule=" + $lastRule + " proxies=" + ($groupProxies -join ',') + " mode=$exitMode expected=$Mode" +
     $(if ($groupProxies.Count -gt 1) { " select=$selectOk sameWay=$sameWay" } else { '' }) +
     $(if ($jumpGroup) { " jumpOnlyOption=$jumpGroup" } else { '' }) +
     $(if ($inUse) { " inUse=$inUse" } else { '' }) +
-    $(if ($jumpOnlyInUse) { ' (直连, jump only: sites see the jump''s IP, not a residential; add or pick one under 管理节点 for 链式代理)' } else { '' }))
+    $(if ($jumpOnlyInUse) { ' (直连, jump only: sites see the jump''s IP, not a residential; add or pick one under 管理节点 for 链式代理)' } else { '' })) `
+    ($coreHost -and $coreHost.kind -eq 'client' -and -not $t2)
+
+# Tests 3-6 send their requests side by side (test 12's DoH lookup goes along), under one core log
+# stream read until a connection to each test's host has shown up; then each test is judged in turn
+# as before. A request that failed is tried once more (-Retry), noted with its own test.
+# Test 5's names first: the system resolver answers with fake-ips without going out.
+Clear-DnsClientCache -ErrorAction SilentlyContinue
+$rand = 't' + ([guid]::NewGuid().ToString('N').Substring(0, 8)) + '.example.com'
+$dns = Resolve-DnsName $rand -Type A -ErrorAction SilentlyContinue
+$aaaa = Resolve-DnsName $rand -Type AAAA -ErrorAction SilentlyContinue
+$lc = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
+$rq = [ordered]@{
+    myip          = Start-Request 'https://myip.ipip.net' -Body
+    baidu         = Start-Request 'https://www.baidu.com'
+    bili          = Start-Request 'https://www.bilibili.com'
+    ipify         = Start-Request 'https://api.ipify.org' -Body
+    ipinfoIp      = Start-Request 'https://ipinfo.io/ip' -Body
+    ipinfoCountry = Start-Request 'https://ipinfo.io/country' -Body
+    httpbin       = Start-Request 'https://httpbin.org/ip' -Body
+    claude        = Start-Request 'https://claude.ai'
+    statsig       = Start-Request 'https://statsig.com'
+    gtm           = Start-Request 'https://www.googletagmanager.com'
+    doh           = Start-Request ('https://1.1.1.1/dns-query?name=' + $rand + '&type=A') -Body -MaxTime 20 -Header 'accept: application/dns-json'
+    trace         = Start-Request 'https://1.1.1.1/cdn-cgi/trace' -Body
+    stunA         = Start-Request 'https://1.1.1.1/dns-query?name=stun.cloudflare.com&type=A' -Body -MaxTime 15 -Header 'accept: application/dns-json'
+}
+$myip = Wait-Request $rq.myip -Retry
+$baidu = Wait-Request $rq.baidu -Retry
+$bili = Wait-Request $rq.bili -Retry
+$note3 = RetryNote
+$ipify = Wait-Request $rq.ipify -Retry
+$ipinfoIp = Wait-Request $rq.ipinfoIp -Retry
+$ipinfoCountry = Wait-Request $rq.ipinfoCountry -Retry
+$httpbin = Wait-Request $rq.httpbin -Retry
+$claude = Wait-Request $rq.claude -Retry
+$statsig = Wait-Request $rq.statsig -Retry
+$gtm = Wait-Request $rq.gtm -Retry
+$note4 = RetryNote
+$dohResp = (Wait-Request $rq.doh).Body
+$trace = Wait-Request $rq.trace -Retry
+$note6 = RetryNote
+$stunA = (Wait-Request $rq.stunA).Body
+$ev = if ($lc) { $t = Read-ClashLogStream $lc 5 @('www.baidu.com', 'claude.ai', 'ipinfo.io', '1.1.1.1'); $lc.Dispose(); $t } else { '' }
 
 # Test 3: domestic direct, myip shows a China address; core log proves DIRECT.
-$lc3 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
-$myip = HttpBody 'https://myip.ipip.net' -Retry
-$baidu = HttpGet 'https://www.baidu.com' -Retry
-$bili = HttpGet 'https://www.bilibili.com' -Retry
-$ev3 = if ($lc3) { $t = Read-ClashLogStream $lc3 5; $lc3.Dispose(); $t } else { '' }
-$eBaidu = @(Get-ConnEvidence $ev3 'www.baidu.com')
+$eBaidu = @(Get-ConnEvidence $ev 'www.baidu.com')
 $log3 = (-not $clashPipe) -or (($eBaidu.Count -gt 0) -and ($eBaidu[0].Chain -match 'DIRECT'))
 $t3 = ($myip.Body -match '中国') -and ($baidu.Code -match '^(200|301|302)$') -and ($bili.Code -match '^(200|301|302)$') -and $log3
-Add-Result 3 $t3 ("myip=" + ($myip.Body -replace '\s+', ' ').Trim() + " baidu=" + (CodeText $baidu) + " bili=" + (CodeText $bili) + " log=" + $(if ($eBaidu.Count) { $eBaidu[0].Rule + '->' + $eBaidu[0].Chain } else { 'n/a' }) + (RetryNote))
+Add-Result 3 $t3 ("myip=" + ($myip.Body -replace '\s+', ' ').Trim() + " baidu=" + (CodeText $baidu) + " bili=" + (CodeText $bili) + " log=" + $(if ($eBaidu.Count) { $eBaidu[0].Rule + '->' + $eBaidu[0].Chain } else { 'n/a' }) + $note3)
 
 # Test 4: overseas endpoints all share one exit IP (residential, or the jump with 只用跳板), outside CN/HK/MO.
-$lc4 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
-$ipify = HttpBody 'https://api.ipify.org' -Retry
-$ipinfoIp = HttpBody 'https://ipinfo.io/ip' -Retry
-$ipinfoCountry = HttpBody 'https://ipinfo.io/country' -Retry
-$httpbin = HttpBody 'https://httpbin.org/ip' -Retry
-$claude = HttpGet 'https://claude.ai' -Retry
-$statsig = HttpGet 'https://statsig.com' -Retry
-$gtm = HttpGet 'https://www.googletagmanager.com' -Retry
-$ev4 = if ($lc4) { $t = Read-ClashLogStream $lc4 5; $lc4.Dispose(); $t } else { '' }
-$eClaude = @(Get-ConnEvidence $ev4 'claude.ai')
-$eIpinfo = @(Get-ConnEvidence $ev4 'ipinfo.io')
+$eClaude = @(Get-ConnEvidence $ev 'claude.ai')
+$eIpinfo = @(Get-ConnEvidence $ev 'ipinfo.io')
 # Claude gate: the Claude rules may go to a select group of [the exit group, REJECT] that
 # ClashGuard switches to REJECT while a new exit IP waits for confirmation. The core logs such a
 # chain as "Claude[residential]" (the group the rule names, then the node), without the exit group.
@@ -288,41 +409,31 @@ $same = ($ips.Count -eq 3) -and (($ips | Select-Object -Unique).Count -eq 1)
 $country = ($ipinfoCountry.Body -replace '\s+', '').Trim()
 $bad = ($country -eq '') -or ($country -in @('CN', 'HK', 'MO'))
 $t4 = $same -and (-not $bad) -and ($claude.Code -match '^(200|301|302|403)$') -and ($statsig.Code -match '^(200|301|302|403)$') -and ($gtm.Code -match '^(200|301|302|400|403|404)$') -and $log4
-Add-Result 4 $t4 ("ips=" + ($ips -join ',') + " country=$country claude=" + (CodeText $claude) + " statsig=" + (CodeText $statsig) + " gtm=" + (CodeText $gtm) + " log=" + $(if ($eClaude.Count) { $eClaude[0].Rule + '->' + $eClaude[0].Chain } else { 'n/a' }) + (RetryNote) +
+Add-Result 4 $t4 ("ips=" + ($ips -join ',') + " country=$country claude=" + (CodeText $claude) + " statsig=" + (CodeText $statsig) + " gtm=" + (CodeText $gtm) + " log=" + $(if ($eClaude.Count) { $eClaude[0].Rule + '->' + $eClaude[0].Chain } else { 'n/a' }) + $note4 +
     $(if ($claudeNow -eq 'REJECT') { ' (Claude gate closed: ClashGuard waits for the new exit IP to be confirmed on its overview)' } else { '' }))
 
 # Test 5: DNS is fake-ip, no AAAA, DoH via 海外出口, random name hits the core log.
-Clear-DnsClientCache -ErrorAction SilentlyContinue
-$rand = 't' + ([guid]::NewGuid().ToString('N').Substring(0, 8)) + '.example.com'
-$dns = Resolve-DnsName $rand -Type A -ErrorAction SilentlyContinue
-$aaaa = Resolve-DnsName $rand -Type AAAA -ErrorAction SilentlyContinue
 $fake = @($dns | Where-Object { $_.IPAddress -like '198.18.*' }).Count -gt 0
 $noAaaa = @($aaaa | Where-Object IPAddress).Count -eq 0
 $doh = $cfg -match 'https://1\.1\.1\.1/dns-query#'
 # Core log evidence for the DNS transport: the DoH query to 1.1.1.1 must go
 # through the overseas group, not DIRECT. (This core does not log per-domain
 # DNS queries even at debug level, so the DoH connection is the evidence.)
-$lc5 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
-$dohResp = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s --max-time 20 -H 'accept: application/dns-json' ("https://1.1.1.1/dns-query?name=" + $rand + '&type=A')
-$ev5 = if ($lc5) { $t = Read-ClashLogStream $lc5 5; $lc5.Dispose(); $t } else { '' }
-$eDoh = @(Get-ConnEvidence $ev5 '1.1.1.1')
+$eDoh = @(Get-ConnEvidence $ev '1.1.1.1')
 $dohOk = ((@($dohResp) -join ' ') -match '"Status"\s*:\s*[03]')
 $log5 = (-not $clashPipe) -or (($eDoh.Count -gt 0) -and ($eDoh[0].Chain -notmatch 'DIRECT'))
 $t5 = $fake -and $noAaaa -and $doh -and $dohOk -and $log5
 Add-Result 5 $t5 ("rand=$rand A=" + (($dns | Where-Object IPAddress | Select-Object -ExpandProperty IPAddress) -join ',') + " fake=$fake noAaaa=$noAaaa doh=$doh dohStatus=$dohOk log=" + $(if ($eDoh.Count) { $eDoh[0].Rule + '->' + $eDoh[0].Chain } else { 'n/a' }))
 
 # Test 6: raw IP through TUN, egress is the overseas exit IP (the residential, or the jump with 只用跳板), location not CN.
-$lc6 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
-$trace = HttpBody 'https://1.1.1.1/cdn-cgi/trace' -Retry
-$ev6 = if ($lc6) { $t = Read-ClashLogStream $lc6 5; $lc6.Dispose(); $t } else { '' }
-$eTrace = @(Get-ConnEvidence $ev6 '1.1.1.1')
+$eTrace = @(Get-ConnEvidence $ev '1.1.1.1')
 $log6 = (-not $clashPipe) -or (($eTrace.Count -gt 0) -and ($eTrace[0].Chain -notmatch 'DIRECT'))
 $traceIp = ''
 $traceLoc = ''
 if ($trace.Body -match 'ip=([0-9.]+)') { $traceIp = $Matches[1] }
 if ($trace.Body -match 'loc=([A-Z]+)') { $traceLoc = $Matches[1] }
 $t6 = ($trace.Exit -eq 0) -and ($traceIp -ne '') -and ($traceIp -eq $ipify.Body.Trim()) -and ($traceLoc -ne 'CN') -and $log6
-Add-Result 6 $t6 ("traceIp=$traceIp loc=$traceLoc residential=" + $ipify.Body.Trim() + " log=" + $(if ($eTrace.Count) { $eTrace[0].Rule + '->' + $eTrace[0].Chain } else { 'n/a' }) + (RetryNote))
+Add-Result 6 $t6 ("traceIp=$traceIp loc=$traceLoc residential=" + $ipify.Body.Trim() + " log=" + $(if ($eTrace.Count) { $eTrace[0].Rule + '->' + $eTrace[0].Chain } else { 'n/a' }) + $note6)
 
 # Test 7: the last install segment is OK and contains no FAIL.
 $klog = Join-Path $guard 'killswitch-install.log'
@@ -399,18 +510,18 @@ if (-not (Test-Path -LiteralPath $stunLib)) {
     }
     $real12 = @()
     if ($myip.Body -match '(\d+\.\d+\.\d+\.\d+)') { $real12 += $Matches[1] }
-    $dom12 = @('stun.miwifi.com:3478', 'stun.qq.com:3478', 'stun.chat.bilibili.com:3478' | ForEach-Object { Invoke-StunQuery -Server $_ })
-    $real12 += @($dom12 | Where-Object { $_.Mapped } | ForEach-Object { $_.Mapped })
     $res12 = if ($ipify.Body.Trim() -match '^\d+\.\d+\.\d+\.\d+$') { $ipify.Body.Trim() } else { '' }
-    $probes12 = @()
-    foreach ($srv in 'stun.l.google.com:19302', 'stun.cloudflare.com:3478') {
-        $probes12 += (Invoke-StunQuery -Server $srv | Add-Member -NotePropertyName Via -NotePropertyValue 'tun' -PassThru)
-    }
-    $cfA = Resolve-Doh 'stun.cloudflare.com' 'A'
+    # Every STUN query at once (Invoke-StunBatch): the ones in China, overseas by name, overseas by its
+    # real address (from the DoH lookup made with tests 3-6) and that address from the physical adapter.
+    $specs12 = @()
+    foreach ($srv in 'stun.miwifi.com:3478', 'stun.qq.com:3478', 'stun.chat.bilibili.com:3478') { $specs12 += @{ Server = $srv; Via = 'domestic' } }
+    foreach ($srv in 'stun.l.google.com:19302', 'stun.cloudflare.com:3478') { $specs12 += @{ Server = $srv; Via = 'tun' } }
+    $cfA = $null
+    try { $cfA = @(((@($stunA) -join '') | ConvertFrom-Json).Answer | Where-Object { $_.type -eq 1 } | ForEach-Object { [string]$_.data })[0] } catch { }
     $bypass12 = 'n/a'
     if ($cfA) {
         $cfIp = [System.Net.IPAddress]::Parse($cfA)
-        $probes12 += (Invoke-StunQuery -Address $cfIp -Port 3478 | Add-Member -NotePropertyName Via -NotePropertyValue 'tun-ip' -PassThru)
+        $specs12 += @{ Address = $cfIp; Port = 3478; Via = 'tun-ip' }
         # The physical adapter: up, an IPv4 default gateway, not the TUN.
         $nic = $null
         foreach ($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
@@ -420,10 +531,12 @@ if (-not (Test-Path -LiteralPath $stunLib)) {
             $a4 = @($ipp.UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' })
             if ($gw.Count -gt 0 -and $a4.Count -gt 0) { $nic = [pscustomobject]@{ Ip = $a4[0].Address; Index = $ipp.GetIPv4Properties().Index }; break }
         }
-        if ($nic) {
-            $probes12 += (Invoke-StunQuery -Address $cfIp -Port 3478 -Bind $nic.Ip -IfIndex $nic.Index | Add-Member -NotePropertyName Via -NotePropertyValue 'bypass' -PassThru)
-        } else { $bypass12 = 'no-adapter' }
+        if ($nic) { $specs12 += @{ Address = $cfIp; Port = 3478; Bind = $nic.Ip; IfIndex = $nic.Index; Via = 'bypass' } } else { $bypass12 = 'no-adapter' }
     }
+    $all12 = @(Invoke-StunBatch $specs12)
+    $dom12 = @($all12 | Where-Object { $_.Via -eq 'domestic' })
+    $probes12 = @($all12 | Where-Object { $_.Via -ne 'domestic' })
+    $real12 += @($dom12 | Where-Object { $_.Mapped } | ForEach-Object { $_.Mapped })
     # IPv6: only when an adapter has a global address (2000::/3).
     $v6 = 'no-ipv6'
     foreach ($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {

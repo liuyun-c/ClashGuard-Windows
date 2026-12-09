@@ -944,6 +944,19 @@ namespace ClashGuard
         // A short result left of the badge (a latency), colored by NoteMark; NoteTip goes in the tooltip.
         public string Note, NoteTip;
         public Mark NoteMark = Mark.None;
+        // Small icon buttons shown on the row under the mouse; Draggable: the row can be dragged to another place.
+        public List<RowAction> Actions;
+        public bool Draggable;
+    }
+
+    /// <summary>An icon button of an <see cref="EntryRow"/>, shown while the mouse is over the row.</summary>
+    sealed class RowAction
+    {
+        public string Id = "", Tip = "";
+        public char Glyph;
+        public bool Danger;
+
+        public RowAction(string id, char glyph, string tip, bool danger = false) { Id = id; Glyph = glyph; Tip = tip; Danger = danger; }
     }
 
     /// <summary>
@@ -980,6 +993,22 @@ namespace ClashGuard
         static ToolTip NewTip() { var t = new ToolTip(); Theme.Tips(t); return t; }
         int _tipIndex = -1;
 
+        /// <summary>A row's icon button was clicked: the row index and the action's id (the row is selected first).</summary>
+        public event Action<int, string> ActionClick;
+        /// <summary>A row was dragged from one index to another (the index it has after the move).</summary>
+        public event Action<int, int> Reordered;
+        /// <summary>A row was double-clicked (not on one of its buttons).</summary>
+        public event Action<int> RowDoubleClick;
+
+        // the row under the mouse and its button under the mouse (-1: none); a press on a row (and on
+        // which of its buttons), where it started, and while a row is dragged, the gap it would drop into
+        int _hover = -1, _hoverAction = -1, _press = -1, _pressAction = -1, _dropSlot = -1;
+        Point _pressAt;
+        bool _dragging;
+
+        /// <summary>Shows the buttons of a row as if the mouse were over it (screenshots only).</summary>
+        public void PreviewHover(int index) { _hover = index; Invalidate(); }
+
         public EntryList(int width, int rows)
         {
             DrawMode = DrawMode.OwnerDrawFixed;
@@ -1009,12 +1038,14 @@ namespace ClashGuard
             EntryRow row = RowOf(Items[e.Index]);
             bool sel = (e.State & DrawItemState.Selected) != 0;
             var r = new Rectangle(e.Bounds.X + Ui.Px(2), e.Bounds.Y + Ui.Px(2), e.Bounds.Width - Ui.Px(4), e.Bounds.Height - Ui.Px(4));
+            bool hover = e.Index == _hover && Enabled && !_dragging;
             if (sel)
             {
                 Theme.FillRound(g, r, Ui.Px(6), Enabled ? Theme.AccentSoft2 : Theme.Hover);
                 using (var b = new SolidBrush(Enabled ? Theme.Accent : Theme.Faint))
                     g.FillRectangle(b, r.X, r.Y + Ui.Px(10), Ui.Px(3), r.Height - Ui.Px(20));
             }
+            else if (hover) Theme.FillRound(g, r, Ui.Px(6), Theme.Hover);
             else if (e.Index < Items.Count - 1)
             {
                 using (var pen = new Pen(Theme.Border))
@@ -1022,6 +1053,21 @@ namespace ClashGuard
             }
 
             int x = r.X + Ui.Px(12), right = r.Right - Ui.Px(10);
+            if (hover && row.Actions != null && row.Actions.Count > 0)
+            {
+                List<Rectangle> rects = ActionRects(e.Bounds, row.Actions.Count);
+                for (int i = 0; i < rects.Count; i++)
+                {
+                    RowAction a = row.Actions[i];
+                    bool hot = i == _hoverAction;
+                    if (hot) Theme.FillRound(g, rects[i], Ui.Px(6), a.Danger ? Theme.BadSoft2 : Theme.Pressed);
+                    Color c = a.Danger ? Theme.BadText : hot ? Theme.Text : Theme.Muted;
+                    if (Theme.Icon != null) Theme.DrawGlyph(g, a.Glyph, Theme.Icon, c, rects[i]);
+                    else TextRenderer.DrawText(g, a.Tip.Length > 0 ? a.Tip.Substring(0, 1) : "?", Theme.Small, rects[i], c,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                }
+                right = rects[0].X - Ui.Px(10);
+            }
             if (!string.IsNullOrEmpty(row.Badge))
             {
                 Color fore, back;
@@ -1066,13 +1112,150 @@ namespace ClashGuard
         {
             base.OnMouseMove(e);
             int i = IndexFromPoint(e.Location);
-            if (i == _tipIndex) return;
-            _tipIndex = i;
+            int a = i >= 0 && i < Items.Count ? ActionAt(i, e.Location) : -1;
+            int key = i * 16 + a + 1; // the row, and the button in it
+            if (key == _tipIndex) return;
+            _tipIndex = key;
             if (i < 0 || i >= Items.Count) { _tip.SetToolTip(this, ""); return; }
             EntryRow row = RowOf(Items[i]);
             string tip = string.IsNullOrEmpty(row.Detail) ? row.Title : row.Title + "\n" + row.Detail;
             if (!string.IsNullOrEmpty(row.NoteTip ?? row.Note)) tip += "\n" + (row.NoteTip ?? row.Note);
+            if (a >= 0) tip = row.Actions[a].Tip;
             _tip.SetToolTip(this, tip);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_press >= 0) return; // still pressed: the mouse is captured
+            SetHover(-1, -1);
+        }
+
+        /// <summary>The buttons of a row with <paramref name="n"/> of them, at its right end.</summary>
+        static List<Rectangle> ActionRects(Rectangle bounds, int n)
+        {
+            var list = new List<Rectangle>();
+            int s = Ui.Px(30), gap = Ui.Px(4);
+            int x = bounds.Right - Ui.Px(12) - s * n - gap * (n - 1);
+            int y = bounds.Y + (bounds.Height - s) / 2;
+            for (int i = 0; i < n; i++) list.Add(new Rectangle(x + i * (s + gap), y, s, s));
+            return list;
+        }
+
+        /// <summary>The button of row <paramref name="index"/> under <paramref name="p"/>, or -1.</summary>
+        int ActionAt(int index, Point p)
+        {
+            if (index < 0 || index >= Items.Count) return -1;
+            EntryRow row = RowOf(Items[index]);
+            if (row.Actions == null || row.Actions.Count == 0) return -1;
+            List<Rectangle> rects = ActionRects(GetItemRectangle(index), row.Actions.Count);
+            for (int i = 0; i < rects.Count; i++) if (rects[i].Contains(p)) return i;
+            return -1;
+        }
+
+        void InvalidateRow(int i) { if (i >= 0 && i < Items.Count) Invalidate(GetItemRectangle(i)); }
+
+        void SetHover(int row, int action)
+        {
+            if (row == _hover && action == _hoverAction) return;
+            InvalidateRow(_hover);
+            _hover = row;
+            _hoverAction = action;
+            InvalidateRow(row);
+            Cursor = action >= 0 ? Cursors.Hand : Cursors.Default;
+        }
+
+        /// <summary>The gap a dragged row would drop into at <paramref name="y"/>: 0 before the first row, Items.Count after the last.</summary>
+        int DropSlot(int y)
+        {
+            int slot = TopIndex + (int)Math.Round(y / (double)ItemHeight);
+            return Math.Max(0, Math.Min(Items.Count, slot));
+        }
+
+        static Point PointOf(IntPtr lParam)
+        {
+            long v = (long)lParam;
+            return new Point((short)(v & 0xFFFF), (short)((v >> 16) & 0xFFFF));
+        }
+
+        /// <summary>
+        /// The mouse, handled here instead of by the list box: a press selects the row (and is
+        /// the start of a click on one of its buttons, or of a drag), and the list box never
+        /// tracks the mouse itself, so it does not move the selection while a row is dragged.
+        /// </summary>
+        bool MouseMessage(ref Message m)
+        {
+            const int WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_LBUTTONDBLCLK = 0x0203, WM_CAPTURECHANGED = 0x0215;
+            if (m.Msg == WM_LBUTTONDOWN || m.Msg == WM_LBUTTONDBLCLK)
+            {
+                Point p = PointOf(m.LParam);
+                if (CanFocus) Focus();
+                int i = IndexFromPoint(p);
+                if (i < 0 || i >= Items.Count) return true;
+                if (SelectedIndex != i) SelectedIndex = i;
+                _press = i;
+                _pressAction = ActionAt(i, p);
+                _pressAt = p;
+                Capture = true;
+                if (m.Msg == WM_LBUTTONDBLCLK && _pressAction < 0 && RowDoubleClick != null) RowDoubleClick(i);
+                return true;
+            }
+            if (m.Msg == WM_MOUSEMOVE)
+            {
+                Point p = PointOf(m.LParam);
+                if (_press >= 0 && _pressAction < 0 && _press < Items.Count)
+                {
+                    if (!_dragging && RowOf(Items[_press]).Draggable && Math.Abs(p.Y - _pressAt.Y) >= SystemInformation.DragSize.Height)
+                    {
+                        _dragging = true;
+                        Cursor = Cursors.SizeNS;
+                        SetHover(-1, -1);
+                    }
+                    if (_dragging)
+                    {
+                        // near an edge: scroll a row at a time
+                        if (p.Y < ItemHeight / 3 && TopIndex > 0) TopIndex--;
+                        else if (p.Y > ClientSize.Height - ItemHeight / 3) TopIndex = Math.Min(Items.Count - 1, TopIndex + 1);
+                        int slot = DropSlot(p.Y);
+                        if (slot != _dropSlot) { _dropSlot = slot; Invalidate(); }
+                        return true;
+                    }
+                }
+                if (_press < 0)
+                {
+                    int i = IndexFromPoint(p);
+                    if (i >= Items.Count) i = -1;
+                    SetHover(i, i >= 0 ? ActionAt(i, p) : -1);
+                }
+                return false; // on to OnMouseMove (the tooltip)
+            }
+            if (m.Msg == WM_LBUTTONUP && _press >= 0)
+            {
+                Point p = PointOf(m.LParam);
+                int press = _press, action = _pressAction, slot = _dropSlot;
+                bool drag = _dragging;
+                _press = _pressAction = _dropSlot = -1;
+                _dragging = false;
+                Capture = false;
+                Cursor = Cursors.Default;
+                if (drag)
+                {
+                    Invalidate();
+                    int to = slot > press ? slot - 1 : slot;
+                    if (slot >= 0 && to != press && Reordered != null) Reordered(press, to);
+                }
+                else if (action >= 0 && ActionAt(press, p) == action && ActionClick != null && press < Items.Count)
+                    ActionClick(press, RowOf(Items[press]).Actions[action].Id);
+                if (!ClientRectangle.Contains(p)) SetHover(-1, -1); // let go outside: no row is under the mouse
+                return true;
+            }
+            if (m.Msg == WM_CAPTURECHANGED && _press >= 0 && m.LParam != Handle)
+            {
+                // the capture was taken away (a dialog, Alt+Tab): drop the press
+                _press = _pressAction = _dropSlot = -1;
+                if (_dragging) { _dragging = false; Cursor = Cursors.Default; Invalidate(); }
+            }
+            return false;
         }
 
         protected override void OnSelectedIndexChanged(EventArgs e)
@@ -1098,6 +1281,7 @@ namespace ClashGuard
 
         protected override void WndProc(ref Message m)
         {
+            if (MouseMessage(ref m)) return;
             // A list box keeps every wheel message, even with nothing to scroll, so the page
             // around it stops scrolling under the mouse. Hand it to the scrolling page instead.
             if (m.Msg == 0x020A) // WM_MOUSEWHEEL
@@ -1124,6 +1308,15 @@ namespace ClashGuard
                 using (Graphics g = CreateGraphics())
                     TextRenderer.DrawText(g, EmptyText, Theme.Body, ClientRectangle, Theme.Faint,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
+            }
+            if (m.Msg == 0x000F && _dragging && _dropSlot >= 0)
+            {
+                // where the dragged row would go: a line in the gap
+                int y = (_dropSlot - TopIndex) * ItemHeight;
+                y = Math.Max(Ui.Px(1), Math.Min(ClientSize.Height - Ui.Px(2), y));
+                using (Graphics g = CreateGraphics())
+                using (var b = new SolidBrush(Theme.Accent))
+                    g.FillRectangle(b, Ui.Px(8), y - Ui.Px(1), ClientSize.Width - Ui.Px(16), Ui.Px(3));
             }
         }
 

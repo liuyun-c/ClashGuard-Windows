@@ -22,7 +22,15 @@ namespace ClashGuard
     /// </summary>
     static class Verge
     {
-        public static string RuntimePath { get { return Path.Combine(Paths.VergeDataDir, "clash-verge.yaml"); } }
+        /// <summary>The config the core runs: Clash Verge's runtime config, or the other core's (CoreHost.Config).</summary>
+        public static string RuntimePath
+        {
+            get
+            {
+                CoreHost h = CoreHost.Current;
+                return h.IsVerge || h.Config.Length == 0 ? Path.Combine(Paths.VergeDataDir, "clash-verge.yaml") : h.Config;
+            }
+        }
 
         /// <summary>
         /// The TUN adapter's name set in Clash Verge (tun.device in its runtime config), or "" when
@@ -30,6 +38,8 @@ namespace ClashGuard
         /// </summary>
         public static string TunDevice()
         {
+            CoreHost h = CoreHost.Current;
+            if (!h.IsVerge && h.Tun.Length > 0) return h.Tun;
             try
             {
                 string t = File.ReadAllText(RuntimePath, Encoding.UTF8);
@@ -42,6 +52,8 @@ namespace ClashGuard
         /// <summary>Clash Verge's TUN: named as set (or Meta), or described as Mihomo's wintun adapter.</summary>
         public static bool IsTun(NetworkInterface n, string device)
         {
+            // Another core's adapter has the name core-host.txt gives (a Meta adapter left from Clash Verge is not it).
+            if (!CoreHost.Current.IsVerge && device.Length > 0) return string.Equals(n.Name, device, StringComparison.OrdinalIgnoreCase);
             string d = n.Description ?? "";
             return (device.Length > 0 && string.Equals(n.Name, device, StringComparison.OrdinalIgnoreCase)) ||
                    string.Equals(n.Name, "Meta", StringComparison.OrdinalIgnoreCase) ||
@@ -70,6 +82,7 @@ namespace ClashGuard
         {
             get
             {
+                if (!CoreHost.Current.IsVerge) return CoreHost.Current.MixedPort;
                 string[,] where = { { RuntimePath, "mixed-port" }, { Path.Combine(Paths.VergeDataDir, "verge.yaml"), "verge_mixed_port" } };
                 for (int i = 0; i < where.GetLength(0); i++)
                 {
@@ -82,6 +95,27 @@ namespace ClashGuard
                     catch { }
                 }
                 return 7897;
+            }
+        }
+
+        /// <summary>
+        /// The proxy port as set in Clash Verge (verge.yaml), not the one it serves on this session: with
+        /// the port taken (a core left running) it serves on another one "for this session only".
+        /// The built-in core takes this one once Clash Verge is quit. Other cores: MixedPort.
+        /// </summary>
+        public static int SetPort
+        {
+            get
+            {
+                if (!CoreHost.Current.IsVerge) return MixedPort;
+                try
+                {
+                    Match m = Regex.Match(File.ReadAllText(Path.Combine(Paths.VergeDataDir, "verge.yaml"), Encoding.UTF8), @"(?m)^verge_mixed_port:\s*(\d+)\s*$");
+                    int port;
+                    if (m.Success && int.TryParse(m.Groups[1].Value, out port) && port > 0 && port < 65536) return port;
+                }
+                catch { }
+                return MixedPort;
             }
         }
 
@@ -323,7 +357,20 @@ namespace ClashGuard
 
         // ------------------------------------------------------------ core API
 
-        static bool Endpoint(out string pipe, out string secret)
+        /// <summary>
+        /// Where the core's API listens ("pipe:&lt;name&gt;" or "http:&lt;host:port&gt;") and its secret: Clash
+        /// Verge's named pipe, or what core-host.txt and the other core's config say.
+        /// </summary>
+        static bool Endpoint(out string endpoint, out string secret)
+        {
+            if (!CoreHost.Current.IsVerge) return CoreHost.Current.Endpoint(out endpoint, out secret);
+            string pipe;
+            bool ok = VergePipe(out pipe, out secret);
+            endpoint = ok ? "pipe:" + pipe : "";
+            return ok;
+        }
+
+        static bool VergePipe(out string pipe, out string secret)
         {
             pipe = ""; secret = "";
             string t = "";
@@ -346,13 +393,12 @@ namespace ClashGuard
         static string Call(string method, string path, string json, int timeoutMs, out int status)
         {
             status = 0;
-            string pipe, secret;
-            if (!Endpoint(out pipe, out secret)) return null;
+            string endpoint, secret;
+            if (!Endpoint(out endpoint, out secret)) return null;
             try
             {
-                using (var c = new NamedPipeClientStream(".", pipe, PipeDirection.InOut))
+                using (Stream c = Open(endpoint))
                 {
-                    c.Connect(3000);
                     // HTTP/1.0: no chunked encoding, server closes when done.
                     byte[] content = json == null ? new byte[0] : Encoding.UTF8.GetBytes(json);
                     string req = method + " " + path + " HTTP/1.0\r\nHost: localhost\r\n" +
@@ -376,6 +422,68 @@ namespace ClashGuard
                 App.Log("core api " + method + " " + Regex.Replace(path, @"\?.*$", "") + ": " + e.GetType().Name);
                 return null;
             }
+        }
+
+        /// <summary>A stream to the core's API: its named pipe, or TCP to 127.0.0.1.</summary>
+        static Stream Open(string endpoint)
+        {
+            if (endpoint.StartsWith("http:", StringComparison.Ordinal))
+            {
+                string hp = endpoint.Substring(5);
+                int i = hp.LastIndexOf(':');
+                var tcp = new System.Net.Sockets.TcpClient();
+                if (!tcp.ConnectAsync(hp.Substring(0, i), int.Parse(hp.Substring(i + 1), CultureInfo.InvariantCulture)).Wait(3000))
+                {
+                    tcp.Close();
+                    throw new TimeoutException("connect");
+                }
+                return new TcpOwner(tcp);
+            }
+            var p = new NamedPipeClientStream(".", endpoint.StartsWith("pipe:", StringComparison.Ordinal) ? endpoint.Substring(5) : endpoint, PipeDirection.InOut);
+            p.Connect(3000);
+            return p;
+        }
+
+        /// <summary>A TCP connection's stream that closes the connection with it.</summary>
+        sealed class TcpOwner : Stream
+        {
+            readonly System.Net.Sockets.TcpClient _c;
+            readonly System.Net.Sockets.NetworkStream _s;
+            public TcpOwner(System.Net.Sockets.TcpClient c) { _c = c; _s = c.GetStream(); }
+            public override bool CanRead { get { return true; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return true; } }
+            public override long Length { get { throw new NotSupportedException(); } }
+            public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+            public override void Flush() { _s.Flush(); }
+            public override int Read(byte[] buffer, int offset, int count) { return _s.Read(buffer, offset, count); }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer, int offset, int count) { _s.Write(buffer, offset, count); }
+            protected override void Dispose(bool disposing) { if (disposing) { _s.Dispose(); _c.Close(); } base.Dispose(disposing); }
+        }
+
+        /// <summary>
+        /// Has the running core load <paramref name="path"/> (PUT /configs?force=true; mihomo takes only a
+        /// file in its home folder). Returns an error, or null.
+        /// </summary>
+        public static string ReloadConfig(string path)
+        {
+            int status;
+            string json = new JavaScriptSerializer().Serialize(new Dictionary<string, string> { { "path", path } });
+            string body = Call("PUT", "/configs?force=true", json, 20000, out status);
+            if (status == 204 || status == 200) return null;
+            if (body == null && status == 0) return L.T("无法连接 Clash 内核", "Cannot reach the Clash core");
+            return L.T("Clash 内核未能加载配置（HTTP ", "The Clash core did not load the config (HTTP ") + status + (string.IsNullOrEmpty(body) ? "" : L.T("：", ": ") + body.Trim()) + L.T("）", ")");
+        }
+
+        /// <summary>The running core's version (GET /version), or null when the API does not answer.</summary>
+        public static string CoreVersionNow()
+        {
+            int status;
+            Dictionary<string, object> j = Get("/version", 3000, out status);
+            object v;
+            return j != null && j.TryGetValue("version", out v) ? Convert.ToString(v) : null;
         }
 
         /// <summary>GET on the core API. Returns the parsed JSON body, or null (status in <paramref name="status"/>).</summary>

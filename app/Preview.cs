@@ -180,7 +180,7 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|udpunsure|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|vergestrict|vergeold|vergequit|helpers|gate|gatemissing|tzbeijing|tzdiff|tzmatch]
+        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|udpunsure|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|vergestrict|vergeold|vergequit|helpers|gate|gatemissing|tzbeijing|tzdiff|tzmatch|builtin|builtindown|client|clientquit]
         /// [WxH] [page] [arg]: the window at that client size in 96-DPI pixels (default 1140x800; narrower than 940
         /// shrinks the side bar to icons, and a narrow overview stacks in one column), showing page:
         /// overview (default), ipsuper|ippure|netcoffee (loads the real site; arg = milliseconds to wait,
@@ -189,6 +189,9 @@ namespace ClashGuard
         /// </summary>
         public static int Status(string png, string state, string size = null, string page = null, string arg = null)
         {
+            if (state == "builtin" || state == "builtindown") CoreHost.Override = CoreHost.SampleBuiltin();
+            else if (state == "client" || state == "clientquit") CoreHost.Override = CoreHost.SampleClient();
+            else CoreHost.Override = CoreHost.Verge(); // not whatever this PC runs
             var l = new LocalState
             {
                 Time = DateTime.Now, Deployed = true, RestoreAvailable = true, FirewallBlock = false, GuardRules = 0,
@@ -209,6 +212,12 @@ namespace ClashGuard
                 Domestic = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "中国 上海 电信", Country = "CN" },
                 Overseas = new ExitInfo { Ok = true, Ip = "203.0.113.45", Where = "US", Country = "US" },
                 Claude = new ExitInfo { Ok = true, Ip = "203.0.113.45", Where = "US", Country = "US" },
+                ChatGpt = new ExitInfo { Ok = true, Ip = "203.0.113.45", Where = "US", Country = "US" },
+                Gemini = new TraceResult
+                {
+                    Host = "gemini.google.com", Port = 443, ExitGroup = "Overseas",
+                    Conn = new Conn { Host = "gemini.google.com", Port = 443, Rule = "DomainSuffix", RulePayload = "gemini.google.com", Chains = { "US-Residential-NJ", "Overseas", "Gemini" } },
+                },
                 Type = new IpType { Time = DateTime.Now, Ok = true, Ip = "203.0.113.45", Country = "US", Isp = "Example Cable", As = "AS64500 Example Cable Communications" },
                 Pure = new IpPure
                 {
@@ -234,6 +243,14 @@ namespace ClashGuard
             };
             x.Route = state == "jumponly" ? new RouteInfo { Jump = "HY2-Tokyo", JumpType = "hysteria2" }
                                           : new RouteInfo { Jump = "HY2-Tokyo", JumpType = "hysteria2", Residential = "US-Residential-NJ" };
+            x.Route.ExitGroup = "Overseas";
+            if (state == "jumponly") x.Gemini.Conn.Chains = new System.Collections.Generic.List<string> { "HY2-Tokyo", "Jump", "Overseas", "Gemini" };
+            foreach (AiService a in AiService.All)
+            {
+                // gatemissing: a profile from 0.9.0, with the Claude group only
+                bool missing = state == "gatemissing" && a != AiService.Claude;
+                x.Route.Ai.Add(new RouteInfo.AiRoute { Service = a, Group = missing ? null : a.Name, Now = "Overseas", Missing = missing });
+            }
             History.PreviewEvents = SampleHistory(state);
             Records.PreviewExtra = SampleRecords();
             Records.PreviewBlocked = state == "new" || state == "helpers" ? new System.Collections.Generic.List<BlockedLine>() : SampleBlocked();
@@ -260,13 +277,21 @@ namespace ClashGuard
                 case "udpunsure": x.Udp.Domestic[0] = new StunReply { Server = "stun.miwifi.com:3478", Error = "无响应" }; break;
                 case "udpleak": x.Udp.Overseas[0] = new StunReply { Server = "stun.l.google.com:19302", Mapped = "198.51.100.23" }; break;
                 case "claudeleak": x.Claude = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "CN", Country = "CN" }; break;
+                case "chatgptleak": x.ChatGpt = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "CN", Country = "CN" }; break;
+                case "geminileak": x.Gemini.Conn.Chains = new System.Collections.Generic.List<string> { "DIRECT" }; x.Gemini.Conn.Rule = "GeoSite"; x.Gemini.Conn.RulePayload = "cn"; break;
+                // a Hong Kong exit: the AI services do not serve it
+                case "hk":
+                    x.Overseas = new ExitInfo { Ok = true, Ip = "203.0.113.45", Where = "HK", Country = "HK" };
+                    x.Claude = new ExitInfo { Ok = true, Ip = "203.0.113.45", Where = "HK", Country = "HK" };
+                    x.ChatGpt = new ExitInfo { Ok = true, Ip = "203.0.113.45", Where = "HK", Country = "HK" };
+                    break;
                 case "hosting":
                     x.Type.Hosting = true; x.Type.Isp = "Example Hosting"; x.Type.As = "AS64501 Example Hosting LLC";
                     x.Pure.Residential = false; x.Pure.Score = 78; x.Pure.Asn = 64501; x.Pure.AsOrg = "Example Hosting LLC"; x.Pure.Region = "Virginia"; x.Pure.City = "Ashburn";
                     break;
                 case "mixed": x.Pure.Score = 41; x.Pure.Broadcast = true; x.Type.Hosting = true; x.Trust.Score = 58; break;
                 case "risky": x.Trust.Score = 18; x.Trust.Vpn = true; x.Trust.Abuser = true; x.Trust.Residential = false; x.Trust.Datacenter = true; break;
-                case "checking": x.Udp = null; x.Claude = null; x.Pure = null; x.Type = null; x.Trust = null; x.Dns = null; break;
+                case "checking": x.Udp = null; x.Claude = null; x.ChatGpt = null; x.Gemini = null; x.Pure = null; x.Type = null; x.Trust = null; x.Dns = null; break;
                 case "dnsleak": x.Dns.Servers.Add(new DnsServer { Ip = "198.51.100.53", Country = "CN", CountryName = "China", Org = "Example Telecom" }); break;
                 case "nopolicy": l.ChromeWebRtc = null; l.EdgeWebRtc = null; l.FirefoxRelayOnly = 0; x.Dns.FakeIp = false; x.Dns.FakeIpAnswer = "93.184.215.14"; break;
                 // Other accounts can change the program folder (设置 → 程序文件夹权限, and the overview's advice).
@@ -289,24 +314,42 @@ namespace ClashGuard
                     break;
                 // The window was closed, but the service keeps its core (and the TUN): still the proxy.
                 case "guiclosed": l.ClientRunning = false; break;
+                // ClashGuard's own core / another client's (core-host.txt as the scripts write it)
+                case "builtin": l.TunName = CoreHost.BuiltinTun; break;
+                case "builtindown":
+                    l.TunName = CoreHost.BuiltinTun; l.ServiceRunning = false; l.TunUp = false;
+                    x.Domestic = new ExitInfo { Ok = false, Error = "超时" }; x.Overseas = new ExitInfo { Ok = false, Error = "超时" }; streak = 2;
+                    break;
+                case "client": l.TunName = "Mihomo"; break;
+                case "clientquit":
+                    l.TunName = "Mihomo"; l.ClientRunning = false; l.TunUp = false;
+                    x.Domestic = new ExitInfo { Ok = false, Error = "超时" }; x.Overseas = new ExitInfo { Ok = false, Error = "超时" }; streak = 2;
+                    break;
                 // Clash Verge was quit and the watchdog took the filters off: direct, the real IP everywhere.
                 case "vergequit":
                     l.ClientRunning = false; l.TunUp = false; l.VergeQuitSince = DateTime.Now.AddMinutes(-12);
                     l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 };
                     x.Overseas = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "中国 上海 电信", Country = "CN" };
                     x.Claude = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "CN", Country = "CN" };
+                    x.ChatGpt = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "CN", Country = "CN" };
+                    x.Gemini = new TraceResult { Host = "gemini.google.com", Port = 443, Error = "无法连接 Clash Verge 的代理端口 7897。" };
                     break;
             }
-            if (state == "gate")
+            var held = new System.Collections.Generic.List<AiService>();
+            if (state == "gate" || state == "gateone")
             {
-                // Claude 闸门 closed: the residential changed its IP, Claude waits for it to be confirmed
+                // AI 闸门 closed: the residential changed its IP, the services wait for it to be confirmed
+                // (gateone: ChatGPT and Gemini were left out in 设置, Claude alone waits)
                 gatePending = "203.0.113.88";
+                held.AddRange(state == "gate" ? AiService.All : new[] { AiService.Claude });
                 x.Overseas = new ExitInfo { Ok = true, Ip = gatePending, Where = "US", Country = "US" };
                 x.Claude = new ExitInfo { Ok = false, Error = "REJECT" };
+                x.ChatGpt = held.Contains(AiService.ChatGpt) ? new ExitInfo { Ok = false, Error = "REJECT" } : new ExitInfo { Ok = true, Ip = gatePending, Where = "US", Country = "US" };
                 x.Type.Ip = x.Pure.Ip = x.Pure.ForIp = x.Trust.ForIp = gatePending;
-                x.Route.ClaudeGroup = "Claude"; x.Route.ExitGroup = "Overseas"; x.Route.ClaudeNow = "REJECT";
+                foreach (RouteInfo.AiRoute a in x.Route.Ai) a.Now = held.Contains(a.Service) ? "REJECT" : "Overseas";
             }
-            Verdict v = Probe.Evaluate(l, x, streak, gatePending, state == "gatemissing");
+            Verdict v = Probe.Evaluate(l, x, streak, gatePending, held,
+                                       state == "gatemissing" ? new System.Collections.Generic.List<AiService> { AiService.ChatGpt, AiService.Gemini } : null);
             var run = new LastRun { LogPath = "run-acceptance.log", Time = DateTime.Now.AddMinutes(-42), Finished = true, Tests = new System.Collections.Generic.List<TestResult>() };
             foreach (int n in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 12 })
                 run.Tests.Add(new TestResult { Number = n, State = state == "failrun" && n == 4 ? "FAIL" : "PASS", Detail = state == "failrun" && n == 4 ? "ipify=timeout ipinfo=203.0.113.45 httpbin=203.0.113.45" : "" });
@@ -345,12 +388,12 @@ namespace ClashGuard
             switch (page ?? "")
             {
                 case "ipsuper": case "ippure": case "netcoffee": open = () => f.OpenSite(page); break;
-                case "nodes": open = () => f.OpenNodes(NodesForm.Preview(arg, f.PageColumn)); break;
+                case "nodes": open = () => { if (CoreHost.Current.IsClient) f.OpenNodes(); else f.OpenNodes(NodesForm.Preview(arg, f.PageColumn)); }; break;
                 case "run": open = () => f.OpenRunner(RunnerForm.Preview("pass")); break;
                 case "wizard": open = () => f.OpenWizard(WizardForm.Preview(0)); break;
                 case "diag": open = () => f.OpenDiagnostics(false); break;
                 case "help": open = () => f.OpenHelp(); break;
-                case "settings": open = () => f.OpenSettings(); break;
+                case "settings": open = () => { f.OpenSettings(); if (arg == "core") f.PreviewSettingsAt(L.T("代理内核", "Proxy core")); }; break;
                 case "accept": open = () => f.OpenAcceptancePage(); break;
                 case "records": open = () => f.OpenRecords(arg == "yesterday" ? DateTime.Today.AddDays(-1) : (DateTime?)null); break;
                 case "conns": Conns.Preview = SampleConns(state, arg); open = () => { f.OpenConnections(); if (arg == "trace" || arg == "leak") f.PreviewTrace("claude.ai"); }; break;
@@ -403,6 +446,7 @@ namespace ClashGuard
             add("chrome.exe", "claude.ai", 443, "DomainSuffix", "claude.ai", res, 182000, 4310000);
             add("chrome.exe", "claude.ai", 443, "DomainSuffix", "claude.ai", res, 9100, 88000);
             add("chrome.exe", "api.anthropic.com", 443, "DomainSuffix", "anthropic.com", res, 51000, 1220000);
+            add("chrome.exe", "chatgpt.com", 443, "DomainSuffix", "chatgpt.com", "ChatGPT>" + res, 41000, 820000);
             add("chrome.exe", "www.google.com", 443, "GeoSite", "geolocation-!cn", res, 12000, 340000);
             add("chrome.exe", "www.bilibili.com", 443, "DomainSuffix", "bilibili.com", "DIRECT", 8000, 2600000);
             add("chrome.exe", "www.youtube.com", 443, "AND", "(NETWORK,UDP),(GEOSITE,geolocation-!cn)", "REJECT", 1200, 0);
@@ -513,6 +557,7 @@ namespace ClashGuard
         /// <summary>ClashGuard.exe --preview-dialog &lt;png&gt; [off|close|quit|quitstrict|info|error]: the themed message box with sample text.</summary>
         public static int Dialog(string png, string kind)
         {
+            if (kind == "subscription") return Shot(SubscriptionPicker.Preview(), png);
             DialogForm f;
             switch (kind)
             {
@@ -542,7 +587,7 @@ namespace ClashGuard
                     f = new DialogForm(
                         "关闭后，代理一旦断开，所有程序都会直接使用你的真实 IP 联网，不再自动断网。\n\n" +
                         "• 接下来会弹出管理员确认（UAC），选择「是」后立即执行，中途不能停止。\n" +
-                        "• 如果是误操作，执行页面中有「重新开启保护」，约 1-2 分钟即可恢复。\n\n" +
+                        "• 如果是误操作，执行页面中有「重新开启保护」，约 30 秒即可恢复。\n\n" +
                         "如果只是无法上网，请先打开 Clash Verge 并等待约 1 分钟。",
                         "ClashGuard · 确定要关闭断网保护吗？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
                         "关闭保护", "暂不关闭");

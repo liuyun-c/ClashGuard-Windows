@@ -35,10 +35,8 @@ namespace ClashGuard
         public int Port;
         // InUse: the core uses it now. Pending: picked, used after 保存并生效.
         public bool Dead, IsProxy, InUse, Pending;
-        // Auto: the fallback group of the jumps (跳板自动切换), a member of the jump group like a
-        // jump. Virtual: not in the profile yet (shown so it can be picked; 使用 adds it).
-        public bool Auto, Virtual;
-        public string AutoNow; // the jump the auto group uses now (live), or null
+        // Auto: the fallback group of the jumps (跳板自动切换), a member of the jump group like a jump.
+        public bool Auto;
 
         public override string ToString()
         {
@@ -157,13 +155,26 @@ namespace ClashGuard
         };
         readonly List<int> _saverLines = new List<int>();
 
-        // Claude 闸门: the Claude rules go to a select group of [the exit group, REJECT]. Selecting
-        // REJECT there (through the core API; the profile stays) stops Claude's connections alone,
-        // until a new exit IP is confirmed. ClaudeGroup: that group, or null. ClaudeGateMissing:
-        // the Claude rules go to the exit group itself (a profile from before the group).
-        public string ClaudeGroup { get; private set; }
-        public bool ClaudeGateMissing { get; private set; }
-        public static readonly string[] ClaudeDomains = { "claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "claudemcpclient.com" };
+        /// <summary>
+        /// AI 闸门: each AI service's rules go to a select group of [the exit group, REJECT]. Selecting
+        /// REJECT there (through the core API; the profile stays) stops that service's connections
+        /// alone, until a new exit IP is confirmed. Group: that group, or null. Missing: the group can be
+        /// added: the rules go to the exit group itself (a profile from before the group), or, for a
+        /// service after Claude, there are no rules for it yet (a profile from before it, where its sites
+        /// went through the catch-all rules to the same exit).
+        /// </summary>
+        public sealed class AiGroupInfo
+        {
+            public AiService Service;
+            public string Group;
+            public bool Missing;
+            public bool NoRules;
+        }
+
+        /// <summary>One per <see cref="AiService.All"/>, in that order.</summary>
+        public List<AiGroupInfo> AiGroups { get; private set; }
+        public string ClaudeGroup { get { return AiGroups.Count > 0 ? AiGroups[0].Group : null; } }
+        public bool AiGateMissing { get { return AiGroups.Any(a => a.Missing); } }
 
         YamlItem _res;
         List<YamlItem> _exits = new List<YamlItem>();
@@ -404,9 +415,71 @@ namespace ClashGuard
                 if (Problem != null || JumpProblem != null || AutoJumpGroup != name)
                     throw new InvalidOperationException(L.T("添加跳板自动切换失败：", "Adding automatic jump switching failed: ") + (Problem ?? JumpProblem ?? L.T("跳板组不匹配", "the jump group does not match")));
             });
-            Changes.Add(L.T("添加跳板自动切换（「", "Add automatic jump switching (\"") + name + L.T("」：跳板失效时按顺序换用下一个，住宅出口不变）", "\": when a jump fails the next one is used in order; the residential exit stays)"));
+            Changes.Add(AutoOnText);
             _autoAdded = Tuple.Create(before, Changes[Changes.Count - 1]);
             return name;
+        }
+
+        public static readonly string AutoOnText = L.T("开启跳板自动切换", "Turn automatic jump switching on");
+
+        /// <summary>跳板自动切换 was added in this session and not taken out again (its change is listed).</summary>
+        public bool AutoJumpAddedNow { get { return _autoAdded != null && AutoJumpGroup != null; } }
+
+        /// <summary>The jumps in their order (not the dead node, not 自动切换): the order 自动切换 tries them in.</summary>
+        public List<string> JumpOrder { get { return Jumps.Where(j => !j.Dead && !j.Auto).Select(j => j.Name).ToList(); } }
+
+        // The order before the first move in this session, and the change that lists the new one.
+        List<string> _orderBefore;
+        string _orderChange;
+
+        /// <summary>
+        /// Moves a jump to place <paramref name="to"/> of <see cref="JumpOrder"/>: in the jump group
+        /// and in 跳板自动切换 (which uses the first that works, in this order). Other members (the
+        /// auto group, the dead node) keep their places.
+        /// </summary>
+        public void MoveJump(string name, int to)
+        {
+            RequireJumps();
+            List<string> order = JumpOrder;
+            int from = order.IndexOf(name);
+            if (from < 0) throw new InvalidOperationException(L.T("跳板组中没有「", "The jump group has no \"") + name + L.T("」", "\""));
+            to = Math.Max(0, Math.Min(order.Count - 1, to));
+            if (to == from) return;
+            if (_orderBefore == null) _orderBefore = order.ToList();
+            order.RemoveAt(from);
+            order.Insert(to, name);
+            Mutate(() =>
+            {
+                foreach (string gname in new[] { JumpGroup, AutoJumpGroup })
+                {
+                    if (gname == null) continue;
+                    YamlItem g = Group(gname);
+                    if (g.Flow) throw new InvalidOperationException(L.T("「", "\"") + gname + L.T("」的写法无法识别，此类配置请在 Clash Verge 中手动修改", "\" is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+                    // the members that are jumps take the new order, in the places jumps had
+                    Queue<string> next = new Queue<string>(order.Where(g.Members.Contains));
+                    List<string> members = g.Members.Select(m => order.Contains(m) ? next.Dequeue() : m).ToList();
+                    if (g.MembersFlowLine >= 0) RewriteFlowMembers(g.MembersFlowLine, members);
+                    else
+                        for (int i = 0; i < members.Count; i++)
+                        {
+                            if (members[i] == g.Members[i]) continue;
+                            int line = g.MemberLines[i];
+                            _lines[line] = Regex.Match(_lines[line], @"^\s*-\s*").Value + Yaml.Q(members[i]);
+                        }
+                }
+                Analyze();
+                if (Problem != null || JumpProblem != null || !JumpOrder.SequenceEqual(order))
+                    throw new InvalidOperationException(L.T("调整跳板顺序失败：", "Moving the jump failed: ") + (Problem ?? JumpProblem ?? L.T("顺序不匹配", "the order does not match")));
+            });
+            // One change for all the moves; none when the jumps from before are back in their order.
+            if (_orderChange != null) Changes.Remove(_orderChange);
+            _orderChange = null;
+            List<string> now = JumpOrder.Where(_orderBefore.Contains).ToList();
+            if (!now.SequenceEqual(_orderBefore.Where(now.Contains)))
+            {
+                _orderChange = L.T("调整跳板顺序：", "Jump order: ") + string.Join(L.T("、", ", "), JumpOrder);
+                Changes.Add(_orderChange);
+            }
         }
 
         /// <summary>Takes 跳板自动切换 out: its group leaves the jump group and the profile (the jumps stay).</summary>
@@ -431,14 +504,13 @@ namespace ClashGuard
                 if (Problem != null || JumpProblem != null || AutoJumpGroup != null)
                     throw new InvalidOperationException(L.T("移除跳板自动切换失败：", "Removing automatic jump switching failed: ") + (Problem ?? JumpProblem ?? L.T("仍在跳板组中", "it is still in the jump group")));
             });
-            // Added and taken out again in this session, nothing else in between: no change at all.
-            if (_autoAdded != null && ToText() == _autoAdded.Item1 && Changes.Count > 0 && Changes[Changes.Count - 1] == _autoAdded.Item2)
+            // Added and taken out again in this session: no change at all.
+            if (_autoAdded != null && Changes.Remove(_autoAdded.Item2))
             {
-                Changes.RemoveAt(Changes.Count - 1);
                 _autoAdded = null;
                 return;
             }
-            Changes.Add(L.T("移除跳板自动切换（「", "Remove automatic jump switching (\"") + name + L.T("」）", "\")"));
+            Changes.Add(L.T("移除跳板自动切换", "Remove automatic jump switching"));
         }
 
         // The text before AddAutoJump and the change it listed (see RemoveAutoJump).
@@ -507,19 +579,38 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// Claude 闸门 for a profile from before it: a select group "Claude" of [the exit group, REJECT]
-        /// right after the exit group, and the Claude rules pointed at it. The exit group comes first,
-        /// so a core that starts without a remembered choice lets Claude through as before.
+        /// AI 闸门 for a profile from before it (or from before some of its services): for each missing
+        /// service a select group named after it of [the exit group, REJECT], after the group of the
+        /// service before it (or right after the exit group), and its rules pointed at it: the rules
+        /// there, or new ones after the other AI rules at the top. The exit group comes first, so a core
+        /// that starts without a remembered choice lets them through as before.
         /// </summary>
-        public string AddClaudeGate()
+        public List<string> AddAiGates()
         {
             RequireOk();
-            if (!ClaudeGateMissing) throw new InvalidOperationException(ClaudeGroup != null ? L.T("已存在 Claude 策略组", "The Claude group is there already") : L.T("Claude 的规则不指向海外出口组，此类配置请在 Clash Verge 中手动修改", "The Claude rules do not point at the overseas exit group; change a profile like this in Clash Verge by hand"));
+            List<AiService> missing = AiGroups.Where(a => a.Missing).Select(a => a.Service).ToList();
+            if (missing.Count == 0)
+                throw new InvalidOperationException(ClaudeGroup != null ? L.T("已存在 AI 服务策略组", "The AI service groups are there already") : L.T("Claude 的规则不指向海外出口组，此类配置请在 Clash Verge 中手动修改", "The Claude rules do not point at the overseas exit group; change a profile like this in Clash Verge by hand"));
             YamlItem eg = Group(ExitGroup);
             if (eg == null || eg.Flow) throw new InvalidOperationException(L.T("海外出口组的写法无法识别，此类配置请在 Clash Verge 中手动修改", "The overseas exit group is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+            var names = new List<string>();
+            Mutate(() =>
+            {
+                foreach (AiService s in missing) names.Add(AddAiGate(s));
+            });
+            Changes.Add(L.T("添加 AI 服务策略组（", "Add the AI service groups (") + AiService.Names(missing) +
+                        L.T("）：出口 IP 变化后可单独暂停这些服务的连接，确认新 IP 后恢复", "): when the exit IP changes, their connections alone can wait until the new IP is confirmed"));
+            return names;
+        }
+
+        /// <summary>One service's group and rules (inside <see cref="Mutate"/>); its group's name.</summary>
+        string AddAiGate(AiService s)
+        {
+            AiGroupInfo info = AiGroups.First(a => a.Service == s);
+            YamlItem eg = Group(ExitGroup);
             var used = new HashSet<string>(AllNames(), StringComparer.OrdinalIgnoreCase);
             foreach (string r in new[] { "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL" }) used.Add(r);
-            string name = UniqueName("Claude", used);
+            string name = UniqueName(s.Name, used);
             string pad = new string(' ', eg.Indent), pad2 = new string(' ', KeyCol(eg));
             var block = new List<string>
             {
@@ -529,29 +620,38 @@ namespace ClashGuard
                 pad2 + "  - " + Yaml.Q(ExitGroup),
                 pad2 + "  - REJECT",
             };
-            var lines = new List<int>();
-            for (int i = 0; i < _rules.Count; i++)
-                if (IsClaudeRule(_rules[i]) && RuleTarget(_rules[i]) == ExitGroup) lines.Add(_ruleLines[i]);
-            int at = eg.ContentEnd;
-            Mutate(() =>
+            // after the group of the nearest service before this one that has a group, else the exit group
+            YamlItem anchor = eg;
+            foreach (AiGroupInfo a in AiGroups)
+            {
+                if (a.Service == s) break;
+                if (a.Group != null && Group(a.Group) != null && !Group(a.Group).Flow) anchor = Group(a.Group);
+            }
+            int groupAt = anchor.ContentEnd;
+            if (info.NoRules)
+            {
+                // after the last rule of any AI service (the top of the rules), else first
+                int ruleAt = _ruleLines[0];
+                for (int i = 0; i < _rules.Count; i++)
+                    if (AiService.All.Any(x => x.IsRule(_rules[i]))) ruleAt = _ruleLines[i] + 1;
+                string prefix = Regex.Match(_lines[_ruleLines[0]], @"^\s*-\s*").Value;
+                var rules = s.Domains.Select(d => prefix + "DOMAIN-SUFFIX," + d + "," + name).ToList();
+                // the later place first, so the earlier insert does not move it
+                if (ruleAt >= groupAt) { _lines.InsertRange(ruleAt, rules); _lines.InsertRange(groupAt, block); }
+                else { _lines.InsertRange(groupAt, block); _lines.InsertRange(ruleAt, rules); }
+            }
+            else
             {
                 // the rules first: they come after the groups, so inserting the block does not move them
-                foreach (int l in lines) RetargetRule(l, name);
-                _lines.InsertRange(at, block);
-                Analyze();
-                if (Problem != null || ClaudeGroup != name)
-                    throw new InvalidOperationException(L.T("添加 Claude 策略组失败：", "Adding the Claude group failed: ") + (Problem ?? L.T("规则未指向新组", "the rules do not point at the new group")));
-            });
-            Changes.Add(L.T("添加 Claude 策略组：出口 IP 变化后可单独暂停 Claude 的连接，确认新 IP 后恢复", "Add the Claude group: when the exit IP changes, Claude's connections alone can wait until the new IP is confirmed"));
+                for (int i = 0; i < _rules.Count; i++)
+                    if (s.IsRule(_rules[i]) && RuleTarget(_rules[i]) == ExitGroup) RetargetRule(_ruleLines[i], name);
+                _lines.InsertRange(groupAt, block);
+            }
+            Analyze();
+            AiGroupInfo now = AiGroups.First(a => a.Service == s);
+            if (Problem != null || now.Group != name)
+                throw new InvalidOperationException(L.T("添加 " + s.Name + " 策略组失败：", "Adding the " + s.Name + " group failed: ") + (Problem ?? L.T("规则未指向新组", "the rules do not point at the new group")));
             return name;
-        }
-
-        static bool IsClaudeRule(string rule)
-        {
-            string[] parts = rule.Split(',');
-            if (parts.Length < 3) return false;
-            string kind = parts[0].Trim().ToUpperInvariant(), val = parts[1].Trim().ToLowerInvariant();
-            return (kind == "DOMAIN-SUFFIX" || kind == "DOMAIN") && ClaudeDomains.Contains(val);
         }
 
         /// <summary>Replaces the first (usually the only) residential exit.</summary>
@@ -1181,8 +1281,9 @@ namespace ClashGuard
         void Analyze()
         {
             Problem = null; JumpProblem = null; Chain = false; JumpOnlyOption = false; UdpGuardMissing = false;
-            SaverOn = false; ClaudeGateMissing = false; _saverLines.Clear();
-            ExitGroup = JumpGroup = RouteTarget = ExitName = ExitHost = ExitUser = AutoJumpGroup = ClaudeGroup = null;
+            SaverOn = false; _saverLines.Clear();
+            AiGroups = new List<AiGroupInfo>();
+            ExitGroup = JumpGroup = RouteTarget = ExitName = ExitHost = ExitUser = AutoJumpGroup = null;
             ExitPort = 0;
             Jumps.Clear(); Routes.Clear(); Exits.Clear(); _ruleLines.Clear(); _rules.Clear(); AutoJumpMembers.Clear();
             LegacyJumpExits.Clear(); ExitMembers.Clear();
@@ -1366,16 +1467,29 @@ namespace ClashGuard
                 }
             SaverOn = _saverLines.Count > 0;
 
-            // Claude 闸门: where the Claude rules go. All to the exit group: the group is missing.
-            // All to one select group of exactly [the exit group, REJECT]: that is it.
-            List<string> claudeTargets = _rules.Where(IsClaudeRule).Select(RuleTarget).Distinct().ToList();
-            if (claudeTargets.Count == 1)
+            // AI 闸门: where each service's rules go. All to the exit group: its group is missing. All
+            // to one select group of exactly [the exit group, REJECT]: that is it. None (a service after
+            // Claude): missing too, in a ClashGuard profile (its Claude rules go to the exit or a gate group).
+            foreach (AiService s in AiService.All)
             {
-                string t = claudeTargets[0];
-                YamlItem cg = t == ExitGroup ? null : Group(t);
-                if (t == ExitGroup) ClaudeGateMissing = true;
-                else if (cg != null && string.Equals(cg.Get("type"), "select", StringComparison.OrdinalIgnoreCase) && cg.Members.Count == 2 &&
-                         cg.Members.Contains(ExitGroup) && cg.Members.Contains("REJECT")) ClaudeGroup = t;
+                var info = new AiGroupInfo { Service = s };
+                List<string> targets = _rules.Where(s.IsRule).Select(RuleTarget).Distinct().ToList();
+                if (targets.Count == 1 && ExitGroup != null)
+                {
+                    string t = targets[0];
+                    YamlItem cg = t == ExitGroup ? null : Group(t);
+                    if (t == ExitGroup) info.Missing = true;
+                    else if (cg != null && string.Equals(cg.Get("type"), "select", StringComparison.OrdinalIgnoreCase) && cg.Members.Count == 2 &&
+                             cg.Members.Contains(ExitGroup) && cg.Members.Contains("REJECT")) info.Group = t;
+                }
+                else if (targets.Count == 0 && s != AiService.Claude && ExitGroup != null) info.NoRules = true;
+                AiGroups.Add(info);
+            }
+            bool ours = AiGroups[0].Group != null || AiGroups[0].Missing;
+            foreach (AiGroupInfo a in AiGroups.Where(a => a.NoRules))
+            {
+                a.Missing = ours;
+                a.NoRules = ours;
             }
         }
 
@@ -1387,6 +1501,80 @@ namespace ClashGuard
         static bool IsDeadNode(YamlItem p)
         {
             return (p.Get("server") == "127.0.0.1" && p.Port == 1) || p.Name == "Dead" || p.Name == "死节点";
+        }
+
+        // ------------------------------------------------------------ subscriptions
+
+        static readonly HashSet<string> NodeTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "ss", "ssr", "vmess", "vless", "trojan", "hysteria", "hysteria2", "tuic", "wireguard", "anytls", "snell", "mieru", "ssh", "http", "socks5",
+        };
+
+        /// <summary>
+        /// The nodes of a Clash subscription (a YAML document with a top-level proxies list), as jumps that
+        /// keep the provider's YAML; null when it has no such list. Items that are not proxy nodes are left out.
+        /// </summary>
+        public static List<JumpNode> ParseSubscription(string text)
+        {
+            var ed = new ProfileEditor("(subscription)", new UTF8Encoding(false).GetBytes(text ?? ""));
+            int pk = ed.FindTop("proxies");
+            if (pk < 0) return null;
+            List<YamlItem> items = ed.Items(pk, ed.SectionEnd(pk), false);
+            if (items == null) return null;
+            var nodes = new List<JumpNode>();
+            foreach (YamlItem it in items)
+            {
+                JumpNode n = ed.NodeOf(it);
+                if (n != null) nodes.Add(n);
+            }
+            return nodes;
+        }
+
+        // Keys of a subscription's node not kept: the name (written from Name), and a dialer-proxy, which
+        // names a group of the provider's profile (the jump connects directly, like one from a share link).
+        const string OwnKeys = @"^[""']?(name|dialer-proxy)[""']?\s*:";
+
+        JumpNode NodeOf(YamlItem it)
+        {
+            string type = it.Get("type");
+            if (!NodeTypes.Contains(type) || it.Name.Length == 0 || it.Get("server").Length == 0 || it.Port <= 0 || it.Port > 65535) return null;
+            var n = new JumpNode { Name = it.Name, Protocol = type.ToLowerInvariant(), Host = it.Get("server"), Port = it.Port };
+            foreach (KeyValuePair<string, string> k in it.Keys)
+                if (k.Key != "name" && k.Key != "type" && k.Key != "server" && k.Key != "port" && k.Key != "dialer-proxy") n.Add(k.Key, Yaml.Q(k.Value));
+            string first = _lines[it.Start];
+            int ci = it.Indent + 1;
+            while (ci < first.Length && first[ci] == ' ') ci++;
+            string rest = first.Substring(Math.Min(ci, first.Length));
+            if (it.Flow)
+            {
+                int close = MatchingBracket(rest, 0);
+                if (close < 0) return null;
+                n.RawFlow = SplitFlow(rest.Substring(1, close - 1)).Select(p => p.Trim())
+                    .Where(p => p.Length > 0 && !Regex.IsMatch(p, OwnKeys)).ToList();
+                return n;
+            }
+            var lines = new List<string>();
+            int from = it.Start;
+            if (rest.Trim().Length == 0)
+            {
+                // "-" alone on its line, the keys below it
+                from = -1;
+                for (int i = it.Start + 1; i < it.ContentEnd; i++)
+                    if (!Blank(_lines[i])) { from = i; ci = IndentOf(_lines[i]); break; }
+                if (from < 0) return null;
+            }
+            bool skipping = false;
+            for (int i = from; i < it.ContentEnd; i++)
+            {
+                string l = i == it.Start ? new string(' ', ci) + rest : _lines[i];
+                if (Blank(l) || l.TrimStart().StartsWith("#", StringComparison.Ordinal)) continue;
+                int ind = IndentOf(l);
+                if (ind <= ci) skipping = Regex.IsMatch(l.Substring(ind), OwnKeys);
+                if (skipping) continue;
+                lines.Add("    " + (ind >= ci ? l.Substring(ci) : l.TrimStart()));
+            }
+            n.RawBlock = lines;
+            return n;
         }
 
         static int IndentOf(string l)
@@ -1641,6 +1829,21 @@ namespace ClashGuard
         public static string CurrentProfilePath(out string error)
         {
             error = null;
+            CoreHost host = CoreHost.Current;
+            if (host.IsBuiltin)
+            {
+                // The built-in core: the profile ClashGuard keeps next to its config.
+                if (File.Exists(CoreHost.BuiltinProfilePath)) return CoreHost.BuiltinProfilePath;
+                error = L.T("未找到内置内核的配置，请通过部署向导安装。", "The built-in core's profile was not found. Install it with the setup wizard.");
+                return null;
+            }
+            if (host.IsClient)
+            {
+                // Another client: the config its core runs, read only (its nodes are edited in that client).
+                if (host.Config.Length > 0 && File.Exists(host.Config)) return host.Config;
+                error = L.T("未找到 ", "The config of ") + host.Name + L.T(" 正在使用的配置文件。", " was not found.");
+                return null;
+            }
             string py = Path.Combine(Paths.VergeDataDir, "profiles.yaml");
             if (!File.Exists(py)) { error = L.T("未找到 Clash Verge 的配置列表（profiles.yaml），请先通过部署向导安装配置。", "Clash Verge's profile list (profiles.yaml) was not found. Install the profile with the setup wizard first."); return null; }
             string current = null, uid = null, file = null, type = null, foundFile = null, foundType = null;

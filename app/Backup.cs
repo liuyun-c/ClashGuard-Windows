@@ -16,8 +16,7 @@ namespace ClashGuard
         public string App = "", Created = "";
         public string Profile = "";                              // the Clash Verge profile in use (nodes and residentials)
         public List<string> DirectApps = new List<string>();      // the direct programs (paths)
-        public string Plans = "";                                 // residential-expiry.txt: expiry dates and quotas
-        public List<string> ConfirmedIps = new List<string>();    // Claude 闸门's confirmed exit IPs
+        public List<string> ConfirmedIps = new List<string>();    // AI 闸门's confirmed exit IPs
 
         /// <summary>The profile read as ClashGuard reads one (Problem set when it is not one of ours).</summary>
         public ProfileEditor Editor() { return new ProfileEditor("backup.yaml", new UTF8Encoding(false).GetBytes(Profile ?? "")); }
@@ -25,7 +24,7 @@ namespace ClashGuard
 
     /// <summary>
     /// 换机迁移: everything 管理节点 and the overview keep (the profile with the nodes, the direct
-    /// programs, the residentials' dates and quotas, the confirmed exit IPs) in one file, encrypted
+    /// programs, the confirmed exit IPs) in one file, encrypted
     /// with a password (PBKDF2-SHA256 → AES-256-CBC, then HMAC-SHA256 over it all). The setup wizard
     /// of another PC takes it in at step 3 (节点信息) instead of the share links.
     /// File: "CGBK", version 1, iterations (int32), salt (16), IV (16), ciphertext, HMAC (32).
@@ -109,7 +108,6 @@ namespace ClashGuard
                 { "app", c.App }, { "created", c.Created },
                 { "profile", c.Profile ?? "" },
                 { "directApps", (c.DirectApps ?? new List<string>()).ToArray() },
-                { "plans", c.Plans ?? "" },
                 { "confirmedIps", (c.ConfirmedIps ?? new List<string>()).ToArray() },
             };
             return new UTF8Encoding(false).GetBytes(new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(d));
@@ -129,7 +127,7 @@ namespace ClashGuard
             };
             return new BackupContent
             {
-                App = s("app"), Created = s("created"), Profile = s("profile"), Plans = s("plans"),
+                App = s("app"), Created = s("created"), Profile = s("profile"),
                 DirectApps = list("directApps"), ConfirmedIps = list("confirmedIps"),
             };
         }
@@ -150,8 +148,7 @@ namespace ClashGuard
                 Created = DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture),
                 Profile = new UTF8Encoding(false).GetString(bytes, bom ? 3 : 0, bytes.Length - (bom ? 3 : 0)),
                 DirectApps = DirectApps.Read(),
-                Plans = Expiry.ExportText(),
-                ConfirmedIps = ClaudeGate.ReadConfirmed(),
+                ConfirmedIps = AiGate.ReadConfirmed(),
             };
         }
 
@@ -241,11 +238,10 @@ namespace ClashGuard
             }
         }
 
-        /// <summary>Takes in what this PC keeps outside the profile: the dates and quotas, the confirmed IPs.</summary>
+        /// <summary>Takes in what this PC keeps outside the profile: the confirmed IPs.</summary>
         public static void RestoreData(BackupContent c)
         {
-            try { Expiry.ImportText(c.Plans); } catch (Exception e) { App.Log("migration plans: " + e.Message); }
-            try { ClaudeGate.ImportConfirmed(c.ConfirmedIps); } catch (Exception e) { App.Log("migration confirmed ips: " + e.Message); }
+            try { AiGate.ImportConfirmed(c.ConfirmedIps); } catch (Exception e) { App.Log("migration confirmed ips: " + e.Message); }
         }
     }
 

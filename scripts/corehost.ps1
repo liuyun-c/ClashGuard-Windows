@@ -1,0 +1,310 @@
+<#
+  The Clash core ClashGuard guards when it is not Clash Verge's: ClashGuard's own core
+  (kind=builtin, scripts\core_install.ps1) or the core of another client such as Mihomo Party,
+  FlClash or Clash Nyanpasu (kind=client). The choice is core-host.txt in the admin-only guard
+  dir; no file means Clash Verge, which every script handles as before.
+
+  core-host.txt holds one key=value per line; allow, coreproc and guiproc may repeat:
+    kind      builtin | client
+    name      shown to the user (Mihomo Party, FlClash ...)
+    allow     a program the kill switch lets out directly (the core, its service, its window)
+    coreproc  the core's process name, without .exe
+    guiproc   the client's window process name (none for builtin)
+    gui       the client's program, to start it again
+    service   a Windows service that runs the core and is kept running
+    task      the scheduled task that runs the core (builtin: ClashGuardCore)
+    tun       the TUN adapter's name
+    config    the core's config file (controller, secret, ports)
+    controller pipe:<name> or http:<host:port>, when the config does not say
+    port      the proxy port (mixed-port)
+    setup     a regex of installer process names: the service is left alone while one runs
+
+  Dot-sourced from the repo and from the guard dir, so it only defines functions.
+#>
+
+$CoreHostFile = 'C:\Program Files\ClashGuard\core-host.txt'
+$BuiltinCoreDir = 'C:\Program Files\ClashGuard\core'
+$BuiltinHome = 'C:\ProgramData\ClashGuard\core'
+$BuiltinCoreExe = 'clashguard-mihomo.exe'
+$BuiltinTask = 'ClashGuardCore'
+$BuiltinTun = 'ClashGuard'
+
+function New-CoreHost {
+    return @{ kind = ''; name = ''; gui = ''; service = ''; task = ''; tun = ''; config = ''; controller = ''; setup = ''; port = 0
+              allow = @(); coreproc = @(); guiproc = @() }
+}
+
+# The core-host.txt in the guard dir, or $null (Clash Verge).
+function Read-CoreHost([string]$Path = $CoreHostFile) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    try { $lines = [IO.File]::ReadAllLines($Path) } catch { return $null }
+    return (ConvertFrom-CoreHost $lines)
+}
+
+function ConvertFrom-CoreHost([string[]]$Lines) {
+    $h = New-CoreHost
+    foreach ($line in $Lines) {
+        $t = ([string]$line).Trim()
+        if (-not $t -or $t.StartsWith('#')) { continue }
+        $i = $t.IndexOf('=')
+        if ($i -lt 1) { continue }
+        $k = $t.Substring(0, $i).Trim().ToLowerInvariant()
+        $v = $t.Substring($i + 1).Trim()
+        if (-not $v) { continue }
+        if ($k -eq 'allow' -or $k -eq 'coreproc' -or $k -eq 'guiproc') { $h[$k] = @($h[$k]) + $v }
+        elseif ($k -eq 'port') { $n = 0; if ([int]::TryParse($v, [ref]$n) -and $n -gt 0 -and $n -lt 65536) { $h.port = $n } }
+        elseif ($h.ContainsKey($k)) { $h[$k] = $v }
+    }
+    if ($h.kind -ne 'builtin' -and $h.kind -ne 'client') { return $null }
+    if (-not $h.name) { $h.name = if ($h.kind -eq 'builtin') { 'ClashGuard' } else { 'Clash' } }
+    return $h
+}
+
+function ConvertTo-CoreHost($H) {
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($k in 'kind', 'name', 'gui', 'service', 'task', 'tun', 'config', 'controller', 'setup') {
+        if ($H[$k]) { $out.Add($k + '=' + $H[$k]) }
+    }
+    if ($H.port) { $out.Add('port=' + $H.port) }
+    foreach ($k in 'allow', 'coreproc', 'guiproc') {
+        foreach ($v in @($H[$k])) { if ($v) { $out.Add($k + '=' + $v) } }
+    }
+    return [string[]]$out
+}
+
+function Write-CoreHost($H, [string]$Path = $CoreHostFile) {
+    New-Item -ItemType Directory -Path (Split-Path -Parent $Path) -Force | Out-Null
+    [IO.File]::WriteAllLines($Path, (ConvertTo-CoreHost $H), (New-Object System.Text.UTF8Encoding($false)))
+}
+
+# ClashGuard's own core (scripts\core_install.ps1 puts it in place).
+function New-BuiltinHost([int]$Port = 7897) {
+    $h = New-CoreHost
+    $h.kind = 'builtin'
+    $h.name = 'ClashGuard'
+    $h.task = $BuiltinTask
+    $h.tun = $BuiltinTun
+    $h.config = Join-Path $BuiltinHome 'config.yaml'
+    $h.port = $Port
+    $h.allow = @(Join-Path $BuiltinCoreDir $BuiltinCoreExe)
+    $h.coreproc = @([IO.Path]::GetFileNameWithoutExtension($BuiltinCoreExe))
+    return $h
+}
+
+# A top-level scalar of a YAML config ('' when absent): mixed-port, secret, external-controller ...
+function Get-YamlTop([string]$Text, [string]$Key) {
+    $m = [regex]::Match([string]$Text, '(?m)^' + [regex]::Escape($Key) + ':[ \t]*["'']?([^"''\r\n#]*?)["'']?[ \t]*(?:#.*)?\r?$')
+    if ($m.Success) { return $m.Groups[1].Value.Trim() }
+    return ''
+}
+
+# tun.device of a YAML config ('' when none).
+function Get-YamlTunDevice([string]$Text) {
+    $m = [regex]::Match([string]$Text, '(?m)^tun:[ \t]*\r?\n(?:[ \t]+.*\r?\n|[ \t]*\r?\n)*?[ \t]+device:[ \t]*["'']?([^"''\r\n#]*?)["'']?[ \t]*(?:#.*)?\r?$')
+    if ($m.Success) { return $m.Groups[1].Value.Trim() }
+    return ''
+}
+
+function Get-HostConfigText($H) {
+    if (-not $H -or -not $H.config -or -not (Test-Path -LiteralPath $H.config)) { return '' }
+    try { return [IO.File]::ReadAllText($H.config) } catch { return '' }
+}
+
+# Where the core's API listens: @{ Endpoint = 'pipe:<name>' | 'http:<host:port>' | ''; Secret = '...' }.
+function Get-HostController($H) {
+    $t = Get-HostConfigText $H
+    $secret = Get-YamlTop $t 'secret'
+    $ep = [string]$H.controller
+    if (-not $ep) {
+        $pipe = Get-YamlTop $t 'external-controller-pipe'
+        $http = Get-YamlTop $t 'external-controller'
+        if ($pipe) { $ep = 'pipe:' + ($pipe -replace '^\\\\\.\\pipe\\', '') }
+        elseif ($http) { $ep = 'http:' + ($http -replace '^0\.0\.0\.0:', '127.0.0.1:' -replace '^:', '127.0.0.1:') }
+    }
+    return @{ Endpoint = $ep; Secret = $secret }
+}
+
+# A stream to the core's API (named pipe or TCP), or $null.
+function Open-ClashStream([string]$Endpoint, [int]$TimeoutMs = 3000) {
+    try {
+        if ($Endpoint -like 'pipe:*') {
+            $c = New-Object System.IO.Pipes.NamedPipeClientStream('.', $Endpoint.Substring(5), [System.IO.Pipes.PipeDirection]::InOut)
+            $c.Connect($TimeoutMs)
+            return $c
+        }
+        if ($Endpoint -like 'http:*') {
+            $hp = $Endpoint.Substring(5)
+            $i = $hp.LastIndexOf(':')
+            $tcp = New-Object System.Net.Sockets.TcpClient
+            $ar = $tcp.BeginConnect($hp.Substring(0, $i), [int]$hp.Substring($i + 1), $null, $null)
+            if (-not $ar.AsyncWaitHandle.WaitOne($TimeoutMs)) { $tcp.Close(); return $null }
+            $tcp.EndConnect($ar)
+            return $tcp.GetStream()
+        }
+    } catch { }
+    return $null
+}
+
+function Split-CommandLine([string]$Line) {
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($m in [regex]::Matches([string]$Line, '"([^"]*)"|(\S+)')) {
+        if ($m.Groups[1].Success) { $out.Add($m.Groups[1].Value) } else { $out.Add($m.Groups[2].Value) }
+    }
+    return , $out.ToArray()
+}
+
+# A Go flag's value from a command line split by Split-CommandLine: -d x, --d x, -d=x.
+function Get-FlagValue([string[]]$Tokens, [string]$Name) {
+    for ($i = 0; $i -lt $Tokens.Count; $i++) {
+        $t = $Tokens[$i]
+        foreach ($p in ('-' + $Name), ('--' + $Name)) {
+            if ($t -eq $p -and $i + 1 -lt $Tokens.Count) { return $Tokens[$i + 1] }
+            if ($t.StartsWith($p + '=')) { return $t.Substring($p.Length + 1) }
+        }
+    }
+    return ''
+}
+
+$ClientCorePattern = '^(mihomo|mihomo-alpha|mihomo-meta|clash|clash-meta|clash-rs|flclashcore)(-windows[a-z0-9-]*)?\.exe$'
+$ClientGuiNames = @('mihomo party.exe', 'mihomo-party.exe', 'clash party.exe', 'clash-party.exe', 'flclash.exe', 'clash nyanpasu.exe', 'clash-nyanpasu.exe')
+$SystemParents = @('services.exe', 'svchost.exe', 'explorer.exe', 'wininit.exe', 'cmd.exe', 'conhost.exe', 'powershell.exe', 'pwsh.exe', 'taskeng.exe', 'taskhostw.exe')
+
+function Get-ClientName([string]$Exe) {
+    $n = [IO.Path]::GetFileNameWithoutExtension([string]$Exe).ToLowerInvariant()
+    if ($n -match 'clash.?party') { return 'Clash Party' }
+    if ($n -match 'party') { return 'Mihomo Party' }
+    if ($n -match 'flclash') { return 'FlClash' }
+    if ($n -match 'nyanpasu') { return 'Clash Nyanpasu' }
+    try {
+        $v = (Get-Item -LiteralPath $Exe -ErrorAction Stop).VersionInfo
+        if ($v.ProductName -and $v.ProductName.Trim()) { return $v.ProductName.Trim() }
+    } catch { }
+    return ''
+}
+
+# The TUN adapter that carries the default route: its name, or ''.
+function Find-TunAdapter {
+    foreach ($n in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ([string]$n.OperationalStatus -ne 'Up') { continue }
+        $d = [string]$n.Description
+        if ($d -notmatch '(?i)tunnel|wintun|mihomo|meta|clash|tun') { continue }
+        $r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceAlias $n.Name -ErrorAction SilentlyContinue
+        if (-not $r) { $r = Get-NetRoute -DestinationPrefix '0.0.0.0/1' -InterfaceAlias $n.Name -ErrorAction SilentlyContinue }
+        if ($r) { return $n.Name }
+    }
+    return ''
+}
+
+# Is something an HTTP proxy at 127.0.0.1:<port>: a 204 through it.
+function Test-ProxyPort([int]$Port) {
+    $code = & (Join-Path $env:SystemRoot 'System32\curl.exe') -x ('http://127.0.0.1:' + $Port) -s -o NUL -w '%{http_code}' --max-time 8 'http://www.gstatic.com/generate_204' 2>$null
+    return ([string]$code -match '^(204|200)$')
+}
+
+# Is a Clash API at 127.0.0.1:<port>: GET /version answers with a version, or asks for the secret.
+function Test-ControllerPort([int]$Port, [string]$Secret) {
+    $s = Open-ClashStream ('http:127.0.0.1:' + $Port) 1500
+    if (-not $s) { return $false }
+    try {
+        $req = "GET /version HTTP/1.0`r`nHost: 127.0.0.1`r`n" + $(if ($Secret) { "Authorization: Bearer $Secret`r`n" } else { '' }) + "`r`n"
+        $b = [Text.Encoding]::ASCII.GetBytes($req)
+        $s.Write($b, 0, $b.Length)
+        $s.ReadTimeout = 2000
+        $buf = New-Object byte[] 4096
+        $n = $s.Read($buf, 0, $buf.Length)
+        $text = [Text.Encoding]::UTF8.GetString($buf, 0, [Math]::Max(0, $n))
+        return ($text -match '^HTTP/1\.\d (200|401)' -and ($text -match '"version"' -or $text -match '^HTTP/1\.\d 401'))
+    } catch { return $false } finally { $s.Dispose() }
+}
+
+<#
+  The other client's core as it runs now: a host table (kind=client), or a string saying what is
+  missing. Run elevated: a core run by a service belongs to SYSTEM, and only an administrator sees
+  its program path and command line. Clash Verge's own core and ClashGuard's are not "other".
+#>
+function Find-ClientCore {
+    $procs = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    $byId = @{}
+    foreach ($p in $procs) { $byId[[int]$p.ProcessId] = $p }
+    $cores = @($procs | Where-Object {
+        $_.Name -match $ClientCorePattern -and $_.ExecutablePath -and
+        -not $_.ExecutablePath.StartsWith('C:\Program Files\ClashGuard\', [StringComparison]::OrdinalIgnoreCase)
+    })
+    if ($cores.Count -eq 0) { return 'no Clash core of another client is running' }
+    # Several (a core and its alpha, a test run): the one that listens for connections.
+    $core = $null; $listen = @()
+    foreach ($c in $cores) {
+        $ports = @(Get-NetTCPConnection -State Listen -OwningProcess $c.ProcessId -ErrorAction SilentlyContinue |
+            Where-Object { $_.LocalAddress -in '127.0.0.1', '0.0.0.0', '::', '::1' } | Select-Object -ExpandProperty LocalPort -Unique)
+        if ($ports.Count -gt $listen.Count -or -not $core) { $core = $c; $listen = $ports }
+    }
+    $h = New-CoreHost
+    $h.kind = 'client'
+    $exe = [string]$core.ExecutablePath
+    $h.allow = @($exe)
+    $h.coreproc = @([IO.Path]::GetFileNameWithoutExtension($exe))
+
+    # The config: -f, else config.yaml in -d.
+    $tokens = Split-CommandLine ([string]$core.CommandLine)
+    $dir = Get-FlagValue $tokens 'd'
+    $file = Get-FlagValue $tokens 'f'
+    if ($file -and $dir -and -not [IO.Path]::IsPathRooted($file)) { $file = Join-Path $dir $file }
+    if (-not $file -and $dir) { $file = Join-Path $dir 'config.yaml' }
+    if ($file -and (Test-Path -LiteralPath $file)) { $h.config = $file }
+    $text = Get-HostConfigText $h
+    $pipe = Get-FlagValue $tokens 'ext-ctl-pipe'
+    $http = Get-FlagValue $tokens 'ext-ctl'
+    if ($pipe) { $h.controller = 'pipe:' + ($pipe -replace '^\\\\\.\\pipe\\', '') }
+    elseif ($http) { $h.controller = 'http:' + ($http -replace '^0\.0\.0\.0:', '127.0.0.1:' -replace '^:', '127.0.0.1:') }
+
+    # The proxy port: the config's, else a listener that proxies.
+    foreach ($k in 'mixed-port', 'port') {
+        $v = 0
+        if ([int]::TryParse((Get-YamlTop $text $k), [ref]$v) -and $v -gt 0) { $h.port = $v; break }
+    }
+    $ctl = Get-HostController $h
+    if (-not $ctl.Endpoint) {
+        foreach ($p in $listen) { if ($p -ne $h.port -and (Test-ControllerPort $p $ctl.Secret)) { $h.controller = 'http:127.0.0.1:' + $p; break } }
+    }
+    if (-not $h.port) {
+        foreach ($p in $listen) {
+            if ($h.controller -eq ('http:127.0.0.1:' + $p)) { continue }
+            if (Test-ProxyPort $p) { $h.port = $p; break }
+        }
+    }
+
+    # The service and the window: up the parents, then the client windows known by name.
+    $pid0 = [int]$core.ParentProcessId
+    for ($i = 0; $i -lt 3 -and $byId.ContainsKey($pid0); $i++) {
+        $p = $byId[$pid0]
+        if ($SystemParents -contains ([string]$p.Name).ToLowerInvariant() -or -not $p.ExecutablePath) { break }
+        $svc = @(Get-CimInstance Win32_Service -Filter ("ProcessId=" + $p.ProcessId) -ErrorAction SilentlyContinue | Select-Object -First 1)
+        if ($svc.Count -gt 0) {
+            if (-not $h.service) { $h.service = [string]$svc[0].Name }
+        } elseif (-not $h.gui) {
+            $h.gui = [string]$p.ExecutablePath
+        }
+        $h.allow = @($h.allow) + [string]$p.ExecutablePath
+        $pid0 = [int]$p.ParentProcessId
+    }
+    if (-not $h.gui) {
+        $g = @($procs | Where-Object { $ClientGuiNames -contains ([string]$_.Name).ToLowerInvariant() -and $_.ExecutablePath } | Select-Object -First 1)
+        if ($g.Count -gt 0) { $h.gui = [string]$g[0].ExecutablePath; $h.allow = @($h.allow) + $h.gui }
+    }
+    if ($h.gui) { $h.guiproc = @([IO.Path]::GetFileNameWithoutExtension($h.gui)) }
+    $h.allow = @($h.allow | Select-Object -Unique)
+
+    $h.name = if ($h.gui) { Get-ClientName $h.gui } else { '' }
+    if (-not $h.name) { $h.name = Get-ClientName $exe }
+    if (-not $h.name -or $h.name -match '^(mihomo|clash)') { $h.name = 'Clash (' + [IO.Path]::GetFileName($exe) + ')' }
+    $h.setup = '(?i)(party|flclash|nyanpasu|clash).*(setup|install)'
+
+    $h.tun = Get-YamlTunDevice $text
+    if (-not $h.tun -or -not (Get-NetAdapter -Name $h.tun -ErrorAction SilentlyContinue)) {
+        $t = Find-TunAdapter
+        if ($t) { $h.tun = $t }
+    }
+    if (-not $h.port) { return ($h.name + ': its proxy port was not found') }
+    if (-not $h.tun) { return ($h.name + ': no TUN adapter is up; turn TUN (virtual adapter) on in it first') }
+    return $h
+}

@@ -46,9 +46,9 @@ if (-not $Resume -and -not $Helpers -and -not $VergeQuit -and ($Minutes -lt 1 -o
 
 # The watchdog in the guard dir must know about pauses (an install before 0.7 has one that does
 # not, and it would put the filters straight back): bring it and its wfp.cs up to this version, and
-# the other helpers deploy copies there (the app's 更新自愈任务 compares the same five files).
+# the other helpers deploy copies there (the app's 更新自愈任务 compares the same six files).
 $pairs = @(@('killswitch_watchdog.ps1', 'watchdog.ps1'), @('wfp.cs', 'wfp.cs'), @('killswitch_off.ps1', 'off.ps1'),
-           @('acceptance.ps1', 'acceptance.ps1'), @('restore.ps1', 'restore.ps1'))
+           @('acceptance.ps1', 'acceptance.ps1'), @('restore.ps1', 'restore.ps1'), @('corehost.ps1', 'corehost.ps1'))
 foreach ($pair in $pairs) {
     $from = Join-Path $PSScriptRoot $pair[0]
     $to = Join-Path $guard $pair[1]

@@ -55,7 +55,9 @@ Mihomo 规则**从上到下第一条命中生效**，所以顺序就是语义：
 
 ```yaml
 rules:
-  - DOMAIN-SUFFIX,claude.ai,Claude            # ① Claude 的域名放最前面兜底（Claude 组 = Overseas 或 REJECT）
+  - DOMAIN-SUFFIX,claude.ai,Claude            # ① AI 服务的域名放最前面兜底，每个服务一个组
+  - DOMAIN-SUFFIX,chatgpt.com,ChatGPT         #   （Claude / ChatGPT / Gemini 组 = Overseas 或 REJECT）
+  - DOMAIN-SUFFIX,gemini.google.com,Gemini
   - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve  # ② 局域网 / 保留地址（含 100.64/10）直连
   - IP-CIDR,<RESIDENTIAL_IP>/32,Jump,no-resolve  # ③ 住宅服务器本身经跳板连
   - DOMAIN-SUFFIX,bilibili.com,DIRECT         # ④ 个别要直连的国内服务
@@ -74,7 +76,7 @@ rules:
 
 - **⑤ 在 ⑥ 前面**：国内名单里混着一些海外统计/广告域名（`googletagmanager`、`doubleclick` 等），如果国内名单先命中，这些请求会用国内 IP 发出去，而它们恰恰是跨站追踪的那一批。
 - **③ 住宅服务器走 Jump**：如果本机有程序（例如 AdsPower 之类指纹浏览器）自己直接连住宅 SOCKS5，这个连接的目标是住宅服务器 IP，它会落到 ⑦ `MATCH,Overseas`，也就是“经住宅代理去连住宅代理自己”，表现为 TCP 能连、SOCKS5 握手立刻被关。单独给它一条走 `Jump` 的规则就好了。
-- **① 指向 `Claude` 组**：`Claude` 是一个 select 组，成员只有 `Overseas` 和 `REJECT`，平时选 `Overseas`，与直接写 `Overseas` 没有区别。托盘程序发现海外出口变成了没确认过的 IP 时，经内核 API 把它切到 `REJECT`，并关闭已有的 Claude 连接；在概览点击「确认使用此 IP」后切回。其他网站不受影响。确认过的 IP 记在 `%APPDATA%\ClashGuard\confirmed-ips.txt`（第一次看到的 IP 自动算确认过）。内核记住组的选择（store-selected），所以内核重启后仍是 `REJECT`；托盘程序每次出口检查都核对一遍，不一致就改回来。没有这个组的旧配置，在「管理节点」中会作为待保存的改动自动加上（`ProfileEditor.AddClaudeGate`）。验收 4 接受 `Claude[住宅]` 这样的链路。
+- **① 指向各服务的组**：Claude、ChatGPT、Gemini 各有一个同名的 select 组，成员只有 `Overseas` 和 `REJECT`，平时选 `Overseas`，与直接写 `Overseas` 没有区别。托盘程序发现海外出口变成了没确认过的 IP 时，经内核 API 把设置中选择的服务的组切到 `REJECT`，并关闭这些服务已有的连接；在概览点击「确认使用此 IP」后切回。其他网站不受影响。确认过的 IP 记在 `%APPDATA%\ClashGuard\confirmed-ips.txt`（第一次看到的 IP 自动算确认过）。内核记住组的选择（store-selected），所以内核重启后仍是 `REJECT`；托盘程序每次出口检查都核对一遍，不一致就改回来。没有这个组的旧配置，在「管理节点」中会作为待保存的改动自动加上（`ProfileEditor.AddAiGates`；0.9 的配置只有 Claude 组，ChatGPT 和 Gemini 的组和规则也这样补上，规则插在 Claude 规则之后）。验收 4 接受 `Claude[住宅]` 这样的链路。Gemini 只包含其自身的网址（`gemini.google.com`、`aistudio.google.com`、`generativelanguage.googleapis.com` 等），Google 搜索和账号登录仍走 ⑤。
 - **省流（可选，仅链式代理）**：在「管理节点」开启后，在 ⑤ 前面插入一组 `DOMAIN-SUFFIX,<视频/下载域名>,Jump`（以 `# ClashGuard saver` 注释标记，`ProfileEditor.SaverDomains`），这些网站只经过跳板、不消耗住宅流量，看到的是跳板的 IP。切到只用住宅时自动移除。
 - **`no-resolve`**：IP 类规则遇到域名时不去本地解析，避免为了匹配规则而发出一次 DNS 查询。
 - **`Overseas` 组里只有住宅代理，没有 DIRECT**：所以住宅或跳板挂了，海外请求直接失败，而不是悄悄换成直连（验收 9 就是在验证这一点）。
@@ -130,6 +132,12 @@ rules:
 - **`auto-route`**：把系统默认路由指向虚拟网卡 `Meta`。在 Clash Verge 中改了网卡名（`tun.device`）也能识别：程序和脚本按配置里的名称、`Meta`，或网卡描述 `Meta Tunnel*` / `Mihomo*` 查找（`Get-TunName`，各脚本中的实现相同，由 `app\test.ps1` 检查）。
 - **`strict-route`**：加严路由，防止流量绕过 TUN 走物理网卡。但它**拦不住**“程序主动把 socket 绑到 WLAN IP”的情况，Chrome WebRTC 就是这么做的，这也是第 6 节要加断网保护的原因之一。
 - **`stack: mixed`**：TCP 用系统栈、UDP 用 gVisor，兼顾性能和兼容。
+
+### 内置内核与其他客户端（`scripts/corehost.ps1`、`scripts/core_install.ps1`）
+
+- 所用的内核记在 `C:\Program Files\ClashGuard\core-host.txt`（只有管理员能改）：`kind=builtin` 是内置内核，`kind=client` 是其他客户端，没有这个文件就是 Clash Verge。各脚本经 `corehost.ps1` 读取它，托盘程序经 `CoreHost.cs` 读取：断网保护放行的程序（`allow=`）、TUN 网卡名、代理端口、控制接口和要等待的进程都以它为准。
+- **内置内核**：`core_install.ps1` 把发布包中的 `core\clashguard-mihomo.exe` 复制到 `C:\Program Files\ClashGuard\core`，配置写在 `C:\ProgramData\ClashGuard\core\config.yaml`（由 `profile.yaml` 加上代理端口、TUN 网卡名 `ClashGuard` 和控制接口生成；控制接口只监听 `127.0.0.1:47897`，带随机密钥），并注册开机启动的 SYSTEM 计划任务 `ClashGuardCore`。更新内核时新文件先放在 `.new`，核对 SHA-256、用新内核 `-t` 校验配置后才替换，失败则保留旧内核。自愈任务把内核未运行视同服务停止，90 秒后启动该任务（第 7 节第 4 步）。
+- **其他客户端**：`core_install.ps1 -Client` 从正在运行的进程中找到 Mihomo Party、FlClash、Clash Nyanpasu 的内核，按其命令行（`-d`、`-f`、控制管道）读取配置所在位置，记下内核路径；断网保护只放行这个内核。ClashGuard 不修改它的配置。客户端的界面和内核都退出后，按第 7 节第 2 步与 Clash Verge 相同处理。
 
 ## 6. 断网保护（`scripts/wfp.cs`、`scripts/killswitch_install.ps1`）
 

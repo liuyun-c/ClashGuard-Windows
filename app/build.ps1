@@ -4,7 +4,9 @@
 # Output: <OutDir>\ClashGuard\ (run ClashGuard.exe from here) and <OutDir>\ClashGuard-v<version>.zip
 param(
     [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'),
-    [switch]$NoZip
+    [switch]$NoZip,
+    # Without the built-in core (core\clashguard-mihomo.exe), for a quick local build.
+    [switch]$NoCore
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
@@ -49,6 +51,11 @@ foreach ($f in 'README.md', 'README.en.md', 'LICENSE') {
     Copy-Item -LiteralPath (Join-Path $repo $f) -Destination $stage
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README-first.txt') -Destination (Join-Path $stage '先看这里.txt')
+
+# The built-in core (内置内核): pinned mihomo, its license and where its source is.
+if (-not $NoCore) {
+    & (Join-Path $PSScriptRoot 'fetch-core.ps1') -OutDir (Join-Path $stage 'core')
+}
 
 if (-not $NoZip) {
     $zip = Join-Path $OutDir ('ClashGuard-v' + $version + '.zip')

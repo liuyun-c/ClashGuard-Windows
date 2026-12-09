@@ -19,7 +19,7 @@ namespace ClashGuard
     /// </summary>
     static class ProfileBuilder
     {
-        static readonly string[] Reserved = { "Jump", "Dead", "Overseas", "Claude", "ResidentialSOCKS5", "DIRECT", "REJECT", "GLOBAL" };
+        static readonly string[] Reserved = { "Jump", "Dead", "Overseas", "Claude", "ChatGPT", "Gemini", "ResidentialSOCKS5", "DIRECT", "REJECT", "GLOBAL" };
 
         public static string TemplatePath(bool chain)
         {

@@ -21,6 +21,12 @@ namespace ClashGuard
 
         public void Add(string key, string yamlValue) { Fields.Add(new KeyValuePair<string, string>(key, yamlValue)); }
 
+        // From a subscription: the node's own YAML, without its name (written as Name), so nested
+        // options (ws-opts, reality-opts ...) stay as the provider wrote them. Fields then only
+        // answer Field(). One of the two, or neither for a node from a share link.
+        public List<string> RawFlow;   // "key: value" parts of a one-line {...} item
+        public List<string> RawBlock;  // the item's lines, keys at 4 spaces
+
         /// <summary>A field's value as text (unquoted), or null when the node has no such field.</summary>
         public string Field(string key)
         {
@@ -33,6 +39,10 @@ namespace ClashGuard
 
         public string ToYaml()
         {
+            if (RawFlow != null)
+                return "  - {name: " + Yaml.Q(Name) + (RawFlow.Count > 0 ? ", " + string.Join(", ", RawFlow) : "") + "}\n";
+            if (RawBlock != null)
+                return "  - name: " + Yaml.Q(Name) + "\n" + string.Concat(RawBlock.Select(l => l + "\n"));
             var sb = new StringBuilder();
             sb.Append("  - name: ").Append(Yaml.Q(Name)).Append('\n');
             sb.Append("    type: ").Append(Protocol).Append('\n');

@@ -83,23 +83,24 @@ namespace ClashGuard
 
         /// <param name="mode">auto, chain or direct (acceptance test 2 checks the profile matches)</param>
         /// <param name="quick">
-        /// Leave the acceptance (about a minute of the run) to the caller, which runs it quietly
+        /// Leave the acceptance (about 15 seconds of the run) to the caller, which runs it quietly
         /// afterwards: protection is on as soon as the filters are in.
         /// </param>
-        public static ScriptAction On(string mode = "auto", bool quick = false)
+        /// <param name="core">deploy.ps1 -Core: keep (default), verge, builtin or client</param>
+        public static ScriptAction On(string mode = "auto", bool quick = false, string core = CoreHost.KeepArg)
         {
             return new ScriptAction
             {
                 Key = "on", Title = L.T("开启断网保护", "Turn protection on"),
                 Script = RepoScript("deploy.ps1"),
-                Args = "-Mode " + mode + " -UserAppData " + Quote(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)) +
+                Args = "-Mode " + mode + " -Core " + core + " -UserAppData " + Quote(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)) +
                        " -UserSid " + Quote(FolderAcl.UserSid) + (quick ? " -SkipAcceptance" : ""),
                 Elevated = true, MustNotInterrupt = true, ParseTests = true,
                 Running = quick
                     ? L.T("正在开启断网保护（检查 → 备份 → 浏览器 WebRTC 设置 → 写入过滤规则），约需 10 秒…", "Turning protection on (checks → backup → browser WebRTC settings → filters); about 10 seconds…")
-                    : L.T("正在开启断网保护（备份 → 浏览器 WebRTC 设置 → 写入过滤规则 → 普通验收），约需 1-2 分钟…", "Turning protection on (backup → browser WebRTC settings → filters → acceptance); about 1-2 minutes…"),
+                    : L.T("正在开启断网保护（备份 → 浏览器 WebRTC 设置 → 写入过滤规则 → 普通验收），约需 30 秒…", "Turning protection on (backup → browser WebRTC settings → filters → acceptance); about 30 seconds…"),
                 Success = quick
-                    ? L.T("断网保护已开启。\n普通验收正在后台运行（约 1 分钟，不断网），如有未通过的项目将发出提醒。", "Protection is on.\nThe acceptance tests now run in the background (about a minute, no outage); you are told if any fail.")
+                    ? L.T("断网保护已开启。\n普通验收正在后台运行（约 15 秒，不断网），如有未通过的项目将发出提醒。", "Protection is on.\nThe acceptance tests now run in the background (about 15 seconds, no outage); you are told if any fail.")
                     : L.T("断网保护已开启，普通验收全部通过。", "Protection is on, and the acceptance passed."),
                 Failure = L.T("未能全部完成，请查看下方标红的项目和日志中的 FAIL 行。\n如仅验收未通过，断网保护本身可能已开启。", "Not everything finished; see the items in red below and the FAIL lines in the log.\nIf only the acceptance failed, protection itself may already be on."),
             };
@@ -114,14 +115,14 @@ namespace ClashGuard
         {
             return new ScriptAction
             {
-                Key = "offquit", Title = L.T("关闭保护并退出 Clash Verge", "Turn protection off and quit Clash Verge"),
+                Key = "offquit", Title = CoreHost.Current.IsBuiltin ? L.T("关闭保护并停止内置内核", "Turn protection off and stop the built-in core") : CoreHost.For(L.T("关闭保护并退出 Clash Verge", "Turn protection off and quit Clash Verge")),
                 Script = RepoScript("quit_verge.ps1"),
                 Args = "-OffScript " + Quote(Paths.OffScript) +
                        " -UserAppData " + Quote(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)) +
                        " -UserSid " + Quote(FolderAcl.UserSid),
                 Elevated = true, MustNotInterrupt = true,
-                Running = L.T("正在关闭断网保护并退出 Clash Verge（停止代理）…", "Turning protection off, then quitting Clash Verge (stopping the proxy)…"),
-                Success = L.T("断网保护和 Clash Verge 均已关闭，本机现在直接上网（真实 IP）。", "Protection and Clash Verge are both off; this PC now goes online directly (your real IP)."),
+                Running = CoreHost.Current.IsBuiltin ? L.T("正在关闭断网保护并停止内置内核（停止代理）…", "Turning protection off, then stopping the built-in core (the proxy)…") : CoreHost.For(L.T("正在关闭断网保护并退出 Clash Verge（停止代理）…", "Turning protection off, then quitting Clash Verge (stopping the proxy)…")),
+                Success = CoreHost.Current.IsBuiltin ? L.T("断网保护和内置内核均已关闭，本机现在直接上网（真实 IP）。重新开启保护时内核会一并启动。", "Protection and the built-in core are both off; this PC now goes online directly (your real IP). Turning protection on starts the core again.") : CoreHost.For(L.T("断网保护和 Clash Verge 均已关闭，本机现在直接上网（真实 IP）。", "Protection and Clash Verge are both off; this PC now goes online directly (your real IP).")),
                 Failure = L.T("未全部完成，请查看日志中的 FAIL 行。\n如仅 Clash Verge 未能退出：请打开 Clash Verge，在其托盘菜单中选择「退出」，之后即可直接上网。", "Not everything finished; see the FAIL lines in the log.\nIf only Clash Verge did not quit: open Clash Verge and choose Quit in its tray menu; after that you go online directly."),
             };
         }
@@ -137,6 +138,87 @@ namespace ClashGuard
             };
         }
 
+        /// <summary>
+        /// 内置内核: puts ClashGuard's own core in place and starts it with <paramref name="configFile"/>
+        /// (scripts\core_install.ps1), the way a client's service would.
+        /// </summary>
+        public static ScriptAction CoreInstall(string configFile, string profileFile)
+        {
+            return new ScriptAction
+            {
+                Key = "core-install", Title = L.T("安装内置内核", "Install the built-in core"), Script = RepoScript("core_install.ps1"),
+                Args = "-ConfigFile " + Quote(configFile) + " -ProfileFile " + Quote(profileFile) +
+                       (CoreHost.BundledCore() != null ? " -CoreSource " + Quote(CoreHost.BundledCore()) : "") +
+                       " -UserSid " + Quote(FolderAcl.UserSid) + " -UserAppData " + Quote(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)),
+                Elevated = true, MustNotInterrupt = true,
+                Running = L.T("正在安装内置内核：", "Installing the built-in core: ") + (Paths.FindClashVergeExe() != null ? L.T("退出 Clash Verge、", "Clash Verge quit, ") : "") +
+                          L.T("写入配置、注册开机任务、启动内核并开启虚拟网卡（TUN），约需 10-30 秒…", "the config, a start-up task, then the core with its virtual adapter (TUN); about 10-30 seconds…"),
+                Success = L.T("内置内核已安装并启动，虚拟网卡（TUN）已连接。", "The built-in core is installed and running, and its virtual adapter (TUN) is connected."),
+                Failure = L.T("安装未完成，请查看日志中的 FAIL 行。", "The install did not finish; see the FAIL lines in the log."),
+            };
+        }
+
+        /// <summary>设置 → 内核 → 更新内核: a newer core, checked against the config first; the old one comes back if it does not start.</summary>
+        public static ScriptAction CoreUpdate(string exe, string sha256)
+        {
+            return new ScriptAction
+            {
+                Key = "core-update", Title = L.T("更新内置内核", "Update the built-in core"), Script = RepoScript("core_install.ps1"),
+                Args = "-Update -CoreSource " + Quote(exe) + " -Sha256 " + sha256, Elevated = true, MustNotInterrupt = true,
+                Running = L.T("正在更新内置内核：校验配置后替换并重启内核，期间网络会中断数秒…", "Updating the built-in core: the config is checked, then the core is swapped and restarted; the network drops for a few seconds…"),
+                Success = L.T("内置内核已更新并重新启动。", "The built-in core is updated and running again."),
+                Failure = L.T("更新未完成，内置内核保持原版本，请查看日志中的 FAIL 行。", "The update did not finish and the built-in core keeps its version; see the FAIL lines in the log."),
+            };
+        }
+
+        /// <summary>
+        /// 其他客户端: its core, as it runs now, found and recorded (core_install.ps1 -Client); the built-in
+        /// core, if installed, is stopped first. Protection is off when this runs.
+        /// </summary>
+        public static ScriptAction ClientRegister(string name)
+        {
+            return new ScriptAction
+            {
+                Key = "core-client", Title = L.T("识别 ", "Find ") + name + L.T(" 的内核", "'s core"), Script = RepoScript("core_install.ps1"),
+                Args = "-Client" + UserArgs, Elevated = true, MustNotInterrupt = true,
+                Running = L.T("正在识别 ", "Finding ") + name + L.T(" 的内核、代理端口和虚拟网卡…", "'s core, proxy port and virtual adapter…"),
+                Success = L.T("已识别 ", "Found ") + name + L.T(" 的内核。", "'s core."),
+                Failure = L.T("未能识别内核，请确认该客户端已打开并开启虚拟网卡（TUN）模式，然后重试。", "The core was not found. Make sure the client is open with TUN mode on, then try again."),
+            };
+        }
+
+        /// <summary>The signed-in user's SID and AppData\Roaming (an elevated run may see an administrator's): Clash Verge's start at login and verge.yaml are that user's.</summary>
+        static string UserArgs
+        {
+            get { return " -UserSid " + Quote(FolderAcl.UserSid) + " -UserAppData " + Quote(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)); }
+        }
+
+        /// <summary>Back to Clash Verge: the built-in core stopped and its task removed, the recorded core forgotten, Clash Verge's start at login back (core_install.ps1 -Remove).</summary>
+        public static ScriptAction CoreRemove()
+        {
+            return new ScriptAction
+            {
+                Key = "core-remove", Title = L.T("改用 Clash Verge", "Use Clash Verge"), Script = RepoScript("core_install.ps1"),
+                Args = "-Remove" + UserArgs, Elevated = true, MustNotInterrupt = true,
+                Running = L.T("正在停止内置内核并改用 Clash Verge…", "Stopping the built-in core and switching to Clash Verge…"),
+                Success = L.T("已改用 Clash Verge。", "Clash Verge is used now."),
+                Failure = L.T("切换未完成，请查看日志中的 FAIL 行。", "The switch did not finish; see the FAIL lines in the log."),
+            };
+        }
+
+        /// <summary>设置 → 内核 → 重启内核: the built-in core's task stopped and started again (the network drops for a moment).</summary>
+        public static ScriptAction CoreRestart()
+        {
+            return new ScriptAction
+            {
+                Key = "core-restart", Title = L.T("重启内置内核", "Restart the built-in core"), Script = RepoScript("core_install.ps1"),
+                Args = "-Restart", Elevated = true, MustNotInterrupt = true,
+                Running = L.T("正在重启内置内核，网络会中断数秒…", "Restarting the built-in core; the network drops for a few seconds…"),
+                Success = L.T("内置内核已重新启动。", "The built-in core is running again."),
+                Failure = L.T("重启未完成，请查看日志。自愈任务会在 1-2 分钟内自动启动内核。", "The restart did not finish; see the log. The watchdog starts the core within 1-2 minutes."),
+            };
+        }
+
         public static ScriptAction Acceptance()
         {
             return new ScriptAction
@@ -144,7 +226,7 @@ namespace ClashGuard
                 Key = "acceptance", Title = L.T("普通验收", "Acceptance"),
                 Script = RepoScript("acceptance.ps1"),
                 Args = "-Mode auto", Elevated = false, ParseTests = true,
-                Running = L.T("正在运行普通验收（不断网），约需 30-60 秒…", "Running the acceptance (the network stays up); about 30-60 seconds…"),
+                Running = L.T("正在运行普通验收（不断网），约需 15 秒…", "Running the acceptance (the network stays up); about 15 seconds…"),
                 Success = L.T("普通验收全部通过。", "The acceptance passed."),
                 Failure = L.T("有项目未通过，请查看下方标红的项目。", "Some checks failed; see the items in red below."),
             };

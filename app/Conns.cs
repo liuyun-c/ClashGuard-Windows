@@ -28,14 +28,14 @@ namespace ClashGuard
     }
 
     /// <summary>Where a connection goes, for people.</summary>
-    enum ConnWay { Proxy, Direct, Reject, ClaudeOff }
+    enum ConnWay { Proxy, Direct, Reject, AiOff }
 
     /// <summary>The core's connections at one moment.</summary>
     sealed class ConnSnapshot
     {
         public DateTime Time;
         public List<Conn> List = new List<Conn>();
-        /// <summary>The profile's overseas exit group (the Claude rules' target), or null when unknown.</summary>
+        /// <summary>The profile's overseas exit group (where the AI services' rules lead), or null when unknown.</summary>
         public string ExitGroup;
         /// <summary>Why there is no list, or null.</summary>
         public string Error;
@@ -153,29 +153,22 @@ namespace ClashGuard
     /// </summary>
     static class Conns
     {
-        /// <summary>The domains of the profile's Claude rules (the top of its rules: always the overseas exit).</summary>
-        public static readonly string[] ClaudeDomains = { "claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "claudemcpclient.com" };
-
         /// <summary>Previews: this instead of the running core's connections.</summary>
         public static ConnSnapshot Preview;
 
-        public static bool IsClaude(string host)
-        {
-            if (string.IsNullOrEmpty(host)) return false;
-            string h = host.TrimEnd('.').ToLowerInvariant();
-            return ClaudeDomains.Any(d => h == d || h.EndsWith("." + d, StringComparison.Ordinal));
-        }
+        /// <summary>A host of one of the AI services (their rules are at the top of the profile: always the overseas exit).</summary>
+        public static bool IsAi(string host) { return AiService.ForHost(host) != null; }
 
         /// <summary>
-        /// Where <paramref name="c"/> goes. A Claude connection that does not pass the overseas exit group (or
-        /// goes direct) is <see cref="ConnWay.ClaudeOff"/>; one the rules reject is not a leak.
+        /// Where <paramref name="c"/> goes. An AI service's connection that does not pass the overseas exit group
+        /// (or goes direct) is <see cref="ConnWay.AiOff"/>; one the rules reject is not a leak.
         /// </summary>
         public static ConnWay Way(Conn c, string exitGroup)
         {
             if (c.Node.StartsWith("REJECT", StringComparison.Ordinal)) return ConnWay.Reject;
-            bool claude = IsClaude(c.Host);
-            if (c.Node == "DIRECT") return claude ? ConnWay.ClaudeOff : ConnWay.Direct;
-            if (claude && !string.IsNullOrEmpty(exitGroup) && !c.Chains.Contains(exitGroup)) return ConnWay.ClaudeOff;
+            bool ai = IsAi(c.Host);
+            if (c.Node == "DIRECT") return ai ? ConnWay.AiOff : ConnWay.Direct;
+            if (ai && !string.IsNullOrEmpty(exitGroup) && !c.Chains.Contains(exitGroup)) return ConnWay.AiOff;
             return ConnWay.Proxy;
         }
 

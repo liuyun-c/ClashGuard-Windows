@@ -15,6 +15,10 @@ param(
     # (residential only) or jump (jump only, no residential yet). Passed to
     # acceptance test 2; auto accepts any.
     [ValidateSet('auto', 'chain', 'direct', 'jump')][string]$Mode = 'auto',
+    # The core to guard: keep (the one core-host.txt names, Clash Verge when none), verge
+    # (Clash Verge again), builtin (ClashGuard's own, installed by core_install.ps1) or client
+    # (another client's core, found as it runs now).
+    [ValidateSet('keep', 'verge', 'builtin', 'client')][string]$Core = 'keep',
     [string]$V2rayNDir = 'C:\Program Files\v2rayN',
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
     # The signed-in user's AppData\Roaming (the tray passes it: an elevated run may see an
@@ -39,6 +43,8 @@ New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
+    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
         $t = [IO.File]::ReadAllText($Config)
@@ -141,9 +147,44 @@ Log ('repo=' + $root)
 Log ('backup=' + $BackupDir)
 Log ('v2rayN=' + $V2rayNDir + ' clashVerge=' + $ClashVergeDir)
 
+# 0a. Which core: Clash Verge (no core-host.txt), ClashGuard's own (core_install.ps1 wrote
+#     core-host.txt) or another client's, found as it runs now (corehost.ps1).
+. (Join-Path $root 'corehost.ps1')
+$coreHost = $null
+if ($Core -eq 'client') {
+    $found = Find-ClientCore
+    if ($found -is [string]) { Fail $found }
+    Write-CoreHost $found
+    $coreHost = $found
+    Log ('core: ' + $found.name + ' port=' + $found.port + ' tun=' + $found.tun + ' controller=' + $found.controller + ' config=' + $found.config + ' service=' + $found.service)
+    foreach ($p in $found.allow) { Log ('  core program ' + $p) }
+} elseif ($Core -eq 'builtin') {
+    $coreHost = Read-CoreHost
+    if (-not $coreHost -or $coreHost.kind -ne 'builtin') { Fail 'the ClashGuard core is not installed (core_install.ps1)' }
+    Log ('core: ClashGuard built-in, port ' + $coreHost.port)
+} elseif ($Core -eq 'keep') {
+    $coreHost = Read-CoreHost
+    if ($coreHost) { Log ('core: ' + $coreHost.name + ' (' + $coreHost.kind + '), port ' + $coreHost.port) }
+} else {
+    $old = Read-CoreHost
+    if ($old) {
+        if ($old.kind -eq 'builtin') { & (Join-Path $root 'core_install.ps1') -Remove | ForEach-Object { Log $_ } }
+        Remove-Item -LiteralPath $CoreHostFile -Force -ErrorAction SilentlyContinue
+        Log ('core: Clash Verge again (was ' + $old.name + ')')
+    }
+}
+
+# ClashGuard's own core stopped (Turn off and stop the built-in core): started again with protection.
+if ($coreHost -and $coreHost.task -and -not (Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue)) {
+    Log ('starting the core (task ' + $coreHost.task + ')')
+    Start-ScheduledTask -TaskName $coreHost.task
+    for ($i = 0; $i -lt 60 -and (Get-NicStatus (Get-TunName $tunCfg)) -ne 'Up'; $i++) { Start-Sleep -Milliseconds 500 }
+}
+
 # 0. cutover: make Clash Verge the only active client. If TUN is down or the
 #    restored config.yaml would override the profile (IPv6/mips/no strict-route),
 #    run the full cutover so Clash Verge is restarted with hardened settings.
+#    (Not for another core: its client keeps its own settings.)
 $cutover = Join-Path $root 'cutover.ps1'
 $cfgPath = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\config.yaml'
 $cfgBad = $true
@@ -159,7 +200,10 @@ if (Test-Path -LiteralPath $vyPath) {
 $needCutover = (((Get-NicStatus (Get-TunName $tunCfg)) -ne 'Up') -or $cfgBad) -and (-not (Test-GuardTask))
 $fullCutover = $needCutover -and (Test-Path -LiteralPath $cutover)
 $egress = $null
-if (-not $fullCutover) {
+if ($coreHost) {
+    $fullCutover = $false
+    $egress = Start-Curl '--noproxy "*"' 20
+} elseif (-not $fullCutover) {
     Log 'cutover: stop v2rayN/sing-box, clear system proxy, disable singbox_tun'
     $others = @(Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue)
     $others | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -200,9 +244,31 @@ if ($fullCutover) {
 }
 
 # 1. preflight
-if ((Get-NicStatus (Get-TunName $tunCfg)) -ne 'Up') { Fail 'Meta TUN not Up. Open Clash Verge, enable TUN, then rerun.' }
-$svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
-if (-not $svc -or $svc.Status -ne 'Running') { Fail 'clash_verge_service not Running. Install service mode first.' }
+if ($coreHost) {
+    if ((Get-NicStatus (Get-TunName $tunCfg)) -ne 'Up') { Fail ((Get-TunName $tunCfg) + ' TUN not Up. Turn TUN on in ' + $coreHost.name + ', then rerun.') }
+    if ($coreHost.service) {
+        $svc = Get-Service $coreHost.service -ErrorAction SilentlyContinue
+        if (-not $svc -or $svc.Status -ne 'Running') { Fail ($coreHost.service + ' not Running.') }
+    }
+    if (-not (Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue)) { Fail ($coreHost.name + ' core not running.') }
+} else {
+    # Clash Verge just opened (the tray opens it when it was quit): its service and TUN take a
+    # few seconds. A service left stopped (it can stop when Clash Verge quits) is started here.
+    $svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
+    if ($svc -and [string]$svc.Status -eq 'Stopped' -and [string]$svc.StartType -ne 'Disabled') {
+        try { Start-Service clash_verge_service -ErrorAction Stop; Log 'clash_verge_service was stopped: started' }
+        catch { Log ('WARN: clash_verge_service did not start: ' + $_.Exception.Message) }
+    }
+    for ($i = 0; $i -lt 45; $i++) {
+        $svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
+        if ((Get-NicStatus (Get-TunName $tunCfg)) -eq 'Up' -and $svc -and [string]$svc.Status -eq 'Running') { break }
+        if ($i -eq 0) { Log 'waiting for Clash Verge (service and TUN), up to 45 s' }
+        Start-Sleep -Seconds 1
+    }
+    if ((Get-NicStatus (Get-TunName $tunCfg)) -ne 'Up') { Fail 'Meta TUN not Up. Open Clash Verge, enable TUN, then rerun.' }
+    $svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
+    if (-not $svc -or $svc.Status -ne 'Running') { Fail 'clash_verge_service not Running. Install service mode first.' }
+}
 # Clash Verge's proxy port: 7897 unless it was changed in Clash Verge's settings (as the tray reads it).
 function Read-Port([string]$File, [string]$Key) {
     try {
@@ -215,6 +281,7 @@ $vergeData = Join-Path $UserAppData 'io.github.clash-verge-rev.clash-verge-rev'
 $mixedPort = Read-Port (Join-Path $vergeData 'clash-verge.yaml') 'mixed-port'
 if (-not $mixedPort) { $mixedPort = Read-Port (Join-Path $vergeData 'verge.yaml') 'verge_mixed_port' }
 if (-not $mixedPort) { $mixedPort = 7897 }
+if ($coreHost -and $coreHost.port) { $mixedPort = $coreHost.port }
 $listen = Get-NetTCPConnection -LocalPort $mixedPort -State Listen -ErrorAction SilentlyContinue
 if (-not $listen) { Fail ('proxy port ' + $mixedPort + ' not listening.') }
 Log 'preflight OK'

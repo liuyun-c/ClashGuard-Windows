@@ -357,13 +357,13 @@ namespace ClashGuard
 
         static string Q(string s) { return "'" + s.Replace("'", "''") + "'"; }
 
-        static string Str(Dictionary<string, object> d, string key)
+        internal static string Str(Dictionary<string, object> d, string key)
         {
             object o;
             return d != null && d.TryGetValue(key, out o) && o != null ? o.ToString() : "";
         }
 
-        static string Get(string url, int timeoutMs)
+        internal static string Get(string url, int timeoutMs)
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Proxy = null;

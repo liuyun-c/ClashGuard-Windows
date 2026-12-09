@@ -9,7 +9,7 @@ namespace ClashGuard
 {
     /// <summary>
     /// 连接: the Clash core's open connections per program (which rule, which chain), every 2 s while
-    /// the page is in view, with a warning when a Claude connection does not pass the residential
+    /// the page is in view, with a warning when an AI service's connection does not pass the residential
     /// exit; and 查询网址, where one address goes. Lists of fixed height: the page does not move as
     /// connections come and go.
     /// </summary>
@@ -59,7 +59,7 @@ namespace ClashGuard
         {
             // where one address goes
             var query = new Section(w, L.T("查询网址", "Check an address"),
-                L.T("经 Clash Verge 的代理端口访问一次该网址，显示命中的规则和实际经过的节点。", "Opens one connection to it through Clash Verge's proxy port and shows the rule it matched and the nodes it passed."));
+                L.T("经代理端口访问一次该网址，显示命中的规则和实际经过的节点。", "Opens one connection to it through the proxy port and shows the rule it matched and the nodes it passed."));
             _traceBtn = new FlatButton(L.T("查询", "Check"), ButtonKind.Primary);
             _traceBtn.Click += (s, e) => Trace();
             _traceBtn.Margin = Ui.Pad(8, 1, 0, 0);
@@ -128,7 +128,7 @@ namespace ClashGuard
             });
         }
 
-        static int Rank(ConnWay w) { return w == ConnWay.ClaudeOff ? 0 : w == ConnWay.Proxy ? 1 : w == ConnWay.Direct ? 2 : 3; }
+        static int Rank(ConnWay w) { return w == ConnWay.AiOff ? 0 : w == ConnWay.Proxy ? 1 : w == ConnWay.Direct ? 2 : 3; }
 
         /// <summary>Shows the last snapshot: the summary, the programs (the picked one kept), its connections.</summary>
         void Apply()
@@ -155,18 +155,21 @@ namespace ClashGuard
                         a.Ways = a.List.Select(c => Conns.Way(c, s.ExitGroup)).Distinct().OrderBy(Rank).ToList();
                         return a;
                     })
-                    .OrderBy(a => a.Ways.Contains(ConnWay.ClaudeOff) ? 0 : 1).ThenByDescending(a => a.List.Count).ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(a => a.Ways.Contains(ConnWay.AiOff) ? 0 : 1).ThenByDescending(a => a.List.Count).ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
                     .ToList();
                 List<ConnWay> ways = s.List.Select(c => Conns.Way(c, s.ExitGroup)).ToList();
-                int off = ways.Count(x => x == ConnWay.ClaudeOff), claude = s.List.Count(c => Conns.IsClaude(c.Host));
+                int off = ways.Count(x => x == ConnWay.AiOff);
+                // which services, in their usual order: those off the exit, else those seen
+                Func<Func<Conn, bool>, string> names = pick => AiService.Names(AiService.All.Where(a => s.List.Any(c => pick(c) && AiService.ForHost(c.Host) == a)));
+                string offNames = names(c => Conns.Way(c, s.ExitGroup) == ConnWay.AiOff), aiNames = names(c => true);
                 string tail = L.T("代理 " + ways.Count(x => x == ConnWay.Proxy) + " · 直连 " + ways.Count(x => x == ConnWay.Direct) + " · 拒绝 " + ways.Count(x => x == ConnWay.Reject) +
                                   " · 更新于 " + s.Time.ToString("HH:mm:ss"),
                                   "Proxy " + ways.Count(x => x == ConnWay.Proxy) + " · direct " + ways.Count(x => x == ConnWay.Direct) + " · rejected " + ways.Count(x => x == ConnWay.Reject) +
                                   " · as of " + s.Time.ToString("HH:mm:ss"));
                 if (off > 0)
-                    _summary.Set(Mark.Fail, L.T(off + " 个 Claude 连接未经过住宅出口", off + (off == 1 ? " Claude connection does" : " Claude connections do") + " not pass the residential exit") + "\n" + tail);
-                else if (claude > 0)
-                    _summary.Set(Mark.Ok, L.T("共 " + s.List.Count + " 个连接，Claude 连接均经过住宅出口", s.List.Count + " connections; the Claude ones all pass the residential exit") + "\n" + tail);
+                    _summary.Set(Mark.Fail, L.T(off + " 个 " + offNames + " 连接未经过住宅出口", off + " " + offNames + (off == 1 ? " connection does" : " connections do") + " not pass the residential exit") + "\n" + tail);
+                else if (aiNames.Length > 0)
+                    _summary.Set(Mark.Ok, L.T("共 " + s.List.Count + " 个连接，" + aiNames + " 连接均经过住宅出口", s.List.Count + " connections; the " + aiNames + " ones all pass the residential exit") + "\n" + tail);
                 else
                     _summary.Set(Mark.None, L.T("共 " + s.List.Count + " 个连接", s.List.Count + (s.List.Count == 1 ? " connection" : " connections")) + "\n" + tail);
             }
@@ -222,7 +225,7 @@ namespace ClashGuard
 
         static Mark WayMark(ConnWay w)
         {
-            return w == ConnWay.ClaudeOff ? Mark.Fail : w == ConnWay.Proxy ? Mark.Ok : w == ConnWay.Direct ? Mark.Info : Mark.None;
+            return w == ConnWay.AiOff ? Mark.Fail : w == ConnWay.Proxy ? Mark.Ok : w == ConnWay.Direct ? Mark.Info : Mark.None;
         }
 
         EntryRow AppRow(AppGroup a)
@@ -237,8 +240,8 @@ namespace ClashGuard
             {
                 Title = AppName(a.Name) + L.T(" · " + a.List.Count + " 个连接", " · " + a.List.Count + (a.List.Count == 1 ? " connection" : " connections")),
                 Detail = detail,
-                Badge = first == ConnWay.ClaudeOff ? WayText(first) : string.Join(" + ", a.Ways.Select(WayText)),
-                BadgeMark = a.Ways.Count == 1 || first == ConnWay.ClaudeOff ? WayMark(first) : Mark.None,
+                Badge = first == ConnWay.AiOff ? WayText(first) : string.Join(" + ", a.Ways.Select(WayText)),
+                BadgeMark = a.Ways.Count == 1 || first == ConnWay.AiOff ? WayMark(first) : Mark.None,
                 Note = Conns.Bytes(up + down),
                 NoteTip = L.T("下载 ", "Down ") + Conns.Bytes(down) + L.T("，上传 ", ", up ") + Conns.Bytes(up),
             };
@@ -307,7 +310,7 @@ namespace ClashGuard
                 case ConnWay.Reject: head = L.T(host + " 被规则拒绝", host + " is rejected by the rules"); break;
                 default: head = L.T(host + " 未经过住宅出口：", host + " does not pass the residential exit: ") + M(c.Node); break;
             }
-            Mark mark = w == ConnWay.ClaudeOff ? Mark.Fail : w == ConnWay.Proxy ? Mark.Ok : Mark.Info;
+            Mark mark = w == ConnWay.AiOff ? Mark.Fail : w == ConnWay.Proxy ? Mark.Ok : Mark.Info;
             _traceLine.Set(mark, head + "\n" + L.T("规则 ", "Rule ") + Conns.RuleText(c) + L.T(" · 线路 ", " · via ") + M(Conns.ChainText(c)));
         }
 

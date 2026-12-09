@@ -18,9 +18,6 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write   # only used on tags, to upload the zip to the release
-    env:
-      # Same core version as the Clash Verge build the tests were written against.
-      MIHOMO_VERSION: v1.19.33
     steps:
       - uses: actions/checkout@v4
 
@@ -28,18 +25,13 @@ jobs:
         with:
           dotnet-version: 9.0.x
 
-      - name: Download the mihomo core (validates the generated profiles)
-        shell: pwsh
+      - name: Download the mihomo core (the built-in core; validates the generated profiles)
+        shell: powershell
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'mihomo'
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          $name = "mihomo-windows-amd64-compatible-$env:MIHOMO_VERSION.zip"
-          Invoke-WebRequest "https://github.com/MetaCubeX/mihomo/releases/download/$env:MIHOMO_VERSION/$name" -OutFile (Join-Path $dir $name)
-          Expand-Archive (Join-Path $dir $name) -DestinationPath $dir
-          $exe = Get-ChildItem $dir -Filter '*.exe' -Recurse | Select-Object -First 1
-          if (-not $exe) { throw "no exe in $name" }
-          & $exe.FullName -v
-          "MIHOMO_EXE=$($exe.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          powershell -NoProfile -ExecutionPolicy Bypass -File app\fetch-core.ps1 -OutDir $dir
+          if ($LASTEXITCODE -ne 0) { throw "fetch-core.ps1 failed ($LASTEXITCODE)" }
+          "MIHOMO_EXE=$(Join-Path $dir 'clashguard-mihomo.exe')" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - name: Regression test
         shell: powershell

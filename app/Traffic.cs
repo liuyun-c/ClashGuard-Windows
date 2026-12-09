@@ -22,18 +22,23 @@ namespace ClashGuard
     /// 住宅流量: the bytes that went through each residential, per day, as <see cref="TrafficMeter"/>
     /// counts them from the core's connections. An estimate: a connection that opens and closes between
     /// two reads, and the last moments of one that closes, are not seen. Kept in the data folder
-    /// (residential-traffic.txt: day, residential key as in <see cref="Expiry.Key"/>, up, down) for 400 days.
+    /// (residential-traffic.txt: day, residential key as in <see cref="Key"/>, up, down) for 400 days.
     /// </summary>
     static class Traffic
     {
         public static string FilePath { get { return Path.Combine(Paths.DataDir, "residential-traffic.txt"); } }
         const int KeepDays = 400;
 
-        /// <summary>Previews: these days instead of the file's (oldest first, 30 of them), and the bytes per key.</summary>
+        /// <summary>Previews: these days instead of the file's (oldest first, 30 of them).</summary>
         public static TrafficDay[] Preview;
-        public static Dictionary<string, long> PreviewUsed;
 
         static readonly object Lock = new object();
+
+        /// <summary>A residential's key: host:port:user (a replaced residential is another one).</summary>
+        public static string Key(ExitEntry x)
+        {
+            return (x.Host + ":" + x.Port.ToString(CultureInfo.InvariantCulture) + ":" + x.User).ToLowerInvariant();
+        }
         static Dictionary<string, long[]> _rows; // "yyyy-MM-dd\tkey" -> up, down
         static bool _dirty;
 
@@ -121,25 +126,6 @@ namespace ClashGuard
             return list;
         }
 
-        /// <summary>Bytes (up and down) through the residential <paramref name="key"/> from <paramref name="since"/> (a day) on.</summary>
-        public static long UsedSince(string key, DateTime since)
-        {
-            if (PreviewUsed != null) { long u; return PreviewUsed.TryGetValue(key, out u) ? u : 0; }
-            string from = since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            long sum = 0;
-            lock (Lock)
-            {
-                EnsureLoaded();
-                foreach (KeyValuePair<string, long[]> p in _rows)
-                {
-                    int tab = p.Key.IndexOf('\t');
-                    if (tab != 10 || p.Key.Substring(11) != key || string.CompareOrdinal(p.Key.Substring(0, 10), from) < 0) continue;
-                    sum += p.Value[0] + p.Value[1];
-                }
-            }
-            return sum;
-        }
-
         /// <summary>"0 MB", "850 MB", "3.2 GB", "1.05 TB".</summary>
         public static string Size(long bytes)
         {
@@ -182,7 +168,7 @@ namespace ClashGuard
                 if (path == null || !File.Exists(path)) { _keys = new Dictionary<string, string>(StringComparer.Ordinal); return; }
                 ProfileEditor ed = ProfileEditor.Load(path);
                 var keys = new Dictionary<string, string>(StringComparer.Ordinal);
-                if (ed.Problem == null) foreach (ExitEntry x in ed.Exits) keys[x.Name] = Expiry.Key(x);
+                if (ed.Problem == null) foreach (ExitEntry x in ed.Exits) keys[x.Name] = Traffic.Key(x);
                 _keys = keys;
             }
             catch (Exception e) { App.Log("traffic profile: " + e.Message); }

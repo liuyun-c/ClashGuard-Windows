@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 
-ClashGuard 是 Windows 上配合 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev)（Mihomo 内核）使用的防泄漏工具：国内网站直连，海外流量统一从住宅 IP 出口；代理一旦失效，整台电脑立即断网，任何程序都不会改用真实 IP 上网。
+ClashGuard 是 Windows 上配合 Mihomo 内核使用的防泄漏工具，内核可以由 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) 运行，也可以使用 ClashGuard 内置的内核，或 Mihomo Party、FlClash、Clash Nyanpasu 等客户端：国内网站直连，海外流量统一从住宅 IP 出口；代理一旦失效，整台电脑立即断网，任何程序都不会改用真实 IP 上网。
 
 它由一个托盘程序和一组 PowerShell 脚本组成，负责部署、断网保护、泄漏监测和日常维护。部署全程在图形界面中完成，不需要编辑配置文件或输入命令。
 
@@ -24,6 +24,7 @@ ClashGuard 是 Windows 上配合 [Clash Verge Rev](https://github.com/clash-verg
 - [工作原理](#工作原理)
 - [系统要求](#系统要求)
 - [连接方式](#连接方式)
+- [代理内核](#代理内核)
 - [安装与部署](#安装与部署)
 - [日常使用](#日常使用)
 - [检测项目与隐私](#检测项目与隐私)
@@ -56,30 +57,29 @@ ClashGuard 是 Windows 上配合 [Clash Verge Rev](https://github.com/clash-verg
 
 **出口监测**
 
-- 实时显示海外网站、Claude、国内网站各自看到的 IP，并以线路图展示「本机 → 虚拟网卡 → 代理出口 → 海外网站」的连通状态。
+- 实时显示海外网站、Claude、ChatGPT、国内网站各自看到的 IP 和 Gemini 连接经过的节点，并以线路图展示「本机 → 虚拟网卡 → 代理出口 → 海外网站」的连通状态。
 - 汇总 IPSuper 安全分、IPPure 纯净度、ip.net.coffee 的 Claude 信任评分，并判断出口是住宅还是机房、原生还是广播 IP。
 - 海外出口 IP 发生变化时弹出提醒；「记录」页保存最近 30 天，可逐日查看保护、断网和泄漏的时间段，以及当天发生过的事件。
 - 出口质量：保护开启时每分钟经跳板和住宅访问一次海外网站，「记录」页显示最近 30 天每天的中位延迟和检查失败次数。
-- 「连接」页：按程序列出 Clash 内核当前的连接，以及每个连接命中的规则和经过的节点；Claude 的连接没有经过住宅出口时标红。「查询网址」经代理端口访问一次指定网址，显示它实际的走向。
-- 出口 IP 变化后暂停 Claude：海外出口变为未确认过的 IP 时（住宅服务商更换了 IP，或切换了住宅），只拒绝 Claude 的连接，其他网站照常；核对 IP 类型和评分后，在概览点击「确认使用此 IP」恢复。已确认的 IP 以后不再暂停。可在设置中关闭。
+- 「连接」页：按程序列出 Clash 内核当前的连接，以及每个连接命中的规则和经过的节点；Claude、ChatGPT、Gemini 的连接没有经过住宅出口时标红。「查询网址」经代理端口访问一次指定网址，显示它实际的走向。
+- 出口 IP 变化后暂停 AI 服务：海外出口变为未确认过的 IP 时（住宅服务商更换了 IP，或切换了住宅），只拒绝 Claude、ChatGPT、Gemini 的连接，其他网站照常；核对 IP 类型和评分后，在概览点击「确认使用此 IP」恢复。已确认的 IP 以后不再暂停。可在设置中关闭，也可单独关闭某个服务。Gemini 只暂停其自身的网址，Google 搜索、账号登录等其他 Google 服务不受影响。
 - 时区：检查 Windows 时区（网页可通过浏览器读取）。台北时间与北京时间相同（UTC+8），网页读到的是 Asia/Taipei，视为正常；北京时间（Asia/Shanghai）时提供「改为台北时区」，时间显示不变。与出口所在地时区一致同样视为正常。
 - 住宅流量：ClashGuard 运行时统计经过住宅出口的流量（估算），「记录」页显示每天的用量。
 
 **节点管理**
 
 - 粘贴分享链接添加跳板节点（Hysteria2、VLESS + REALITY、Trojan、Shadowsocks、VMess），粘贴 `host:port:用户名:密码` 更换住宅出口。
+- 订阅导入：在添加跳板的输入框粘贴订阅地址（`https://`），ClashGuard 下载一次订阅（Clash 配置或 Base64 分享链接列表），勾选要添加的节点即可。订阅不会自动更新；再次导入同一地址时，已在列表中的节点不会重复添加。
 - 支持多个住宅出口、跳板与住宅测速、在三种连接方式之间切换。保存前用 Mihomo 内核校验，无需关闭断网保护。
 - 跳板自动切换：有两个以上跳板时，可让当前跳板失效时按顺序换用下一个；住宅出口不变，网站看到的 IP 也不变（直连模式下不可用）。
-- 住宅到期提醒：为住宅记录服务到期日，到期前 3 天起每天在托盘提醒一次。
-- 住宅流量额度：为住宅记录额度（如 50 GB），用量达到 80% 和 100% 时在托盘提醒。
-- 省流（仅链式代理）：YouTube、Netflix、Steam 下载、GitHub 下载等视频和下载网站只经过跳板、不经过住宅，节省住宅流量；这些网站看到的是跳板的 IP，Claude 和其他网站不受影响。
+- 省流（仅链式代理）：YouTube、Netflix、Steam 下载、GitHub 下载等视频和下载网站只经过跳板、不经过住宅，节省住宅流量；这些网站看到的是跳板的 IP，AI 服务和其他网站不受影响。
 - 打开「管理节点」时复制的节点链接会自动填入对应的输入框，确认后点击「添加」。
 
 **验收与维护**
 
-- 自动验收分两组：普通验收 1-9 不断网，约 1 分钟；破坏性验收 1-3 主动模拟故障，验证出口失效、服务停止时不会泄漏。
+- 自动验收分两组：普通验收 1-9 不断网，约 15 秒；破坏性验收 1-3 主动模拟故障，验证出口失效、服务停止时不会泄漏。
 - 每周自动验收：距上次验收超过 7 天时，在保护正常的情况下于后台运行一次普通验收，仅在有项目未通过时提醒。
-- 换机迁移：在「设置」中把节点、住宅、直连程序、到期日和流量额度导出为一个用密码加密的文件；新电脑的部署向导在「节点信息」一步导入即可部署。
+- 换机迁移：在「设置」中把节点、住宅和直连程序导出为一个用密码加密的文件；新电脑的部署向导在「节点信息」一步导入即可部署。
 - Clash Verge 自动更新后，托盘程序等它运行稳定，在后台运行一次普通验收 1-9 并通知结果（更新有时会关闭虚拟网卡或服务模式）。可在设置中关闭。
 - 一键关闭与开启保护、恢复到部署前、桌面「恢复网络」快捷方式、导出脱敏的诊断包、在线检查和安装更新（安装前核对发布者签名，未签名或签名不符的版本不会安装）。
 - 界面支持中文和英文，默认跟随 Windows 的显示语言，可在「设置 → 语言」中切换。
@@ -118,10 +118,10 @@ ClashGuard 是 Windows 上配合 [Clash Verge Rev](https://github.com/clash-verg
 |---|---|
 | 操作系统 | Windows 11，或 Windows 10 22H2 及以上（所需的 .NET Framework 4.8 和 WebView2 运行库为系统自带） |
 | 权限 | 管理员账号：部署、开启或关闭断网保护时会请求管理员确认（UAC） |
-| 代理客户端 | Clash Verge Rev 2.x，服务模式。未安装时，部署向导可以通过 winget 安装 |
+| 代理内核 | 以下任选其一（见[代理内核](#代理内核)）：Clash Verge Rev 2.x（服务模式，未安装时部署向导可以通过 winget 安装）；ClashGuard 内置内核；Mihomo Party、FlClash、Clash Nyanpasu 等使用 Mihomo 内核的客户端 |
 | 节点 | 跳板节点的分享链接，和/或住宅 SOCKS5（`host:port:用户名:密码`，只使用 TCP），视连接方式而定 |
 
-部署前请退出 v2rayN 等其他代理软件，它们的虚拟网卡和系统代理会与 Clash Verge 冲突。
+部署前请退出 v2rayN 等不使用的代理软件，它们的虚拟网卡和系统代理会与所选内核冲突。
 
 ## 连接方式
 
@@ -137,6 +137,16 @@ ClashGuard 是 Windows 上配合 [Clash Verge Rev](https://github.com/clash-verg
   <img src="docs/images/ui-nodes.png" alt="管理节点" width="440">
 </p>
 
+## 代理内核
+
+在部署向导的第一步选择，部署后可在「设置 → 代理内核」中切换。在 Clash Verge 和内置内核之间切换时，向导沿用当前的节点；从其他客户端切换过来时，需重新填写节点，或在部署后于「管理节点」中粘贴订阅地址。改用内置内核或其他客户端时，向导会退出 Clash Verge（包括其后台内核）并关闭其开机自启；改回 Clash Verge 时恢复。
+
+| 内核 | 说明 |
+|---|---|
+| Clash Verge Rev（默认） | ClashGuard 把分流配置写入 Clash Verge，由 Clash Verge 服务运行内核。支持全部功能，包括破坏性验收和 Clash Verge 更新后的自动验收。 |
+| 内置内核 | 无需安装其他代理软件。发布包附带 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核（`core\clashguard-mihomo.exe`，GPL-3.0），部署时安装到 `C:\Program Files\ClashGuard\core`，由计划任务 ClashGuardCore 在开机时以系统身份运行，虚拟网卡名为 ClashGuard，配置在 `C:\ProgramData\ClashGuard\core`。节点在「管理节点」中维护。「设置 → 代理内核」中可以重启内核、检查内核更新：新版本从 MetaCubeX/mihomo 的 GitHub 发布页下载，核对 SHA-256 并用新内核校验配置后才替换，失败时保留原内核。暂不支持 ARM 版 Windows。 |
+| 其他客户端 | Mihomo Party、FlClash、Clash Nyanpasu 等使用 Mihomo 内核的客户端。部署前打开该客户端并开启虚拟网卡（TUN）模式，向导识别其内核后，断网保护只放行这个内核。节点和分流规则在该客户端中管理，ClashGuard 不修改其配置，向导跳过「连接方式」和「节点信息」。破坏性验收仅支持 Clash Verge Rev。 |
+
 ## 安装与部署
 
 1. 从 [Releases](https://github.com/liuyun-c/ClashGuard-Windows/releases/latest) 下载 `ClashGuard-v*.zip`，解压到 `D:\ClashGuard` 这类固定位置，单独一个文件夹，名字以 ClashGuard 开头。请勿放在桌面：部分安全软件会限制桌面上的程序及其启动的脚本。部署时会收紧这个文件夹的权限，只允许管理员、系统和你的账户修改。
@@ -145,10 +155,10 @@ ClashGuard 是 Windows 上配合 [Clash Verge Rev](https://github.com/clash-verg
 
    | 步骤 | 内容 |
    |---|---|
-   | 欢迎 | 检查系统、管理员权限、Clash Verge 和其他代理软件 |
+   | 欢迎 | 选择代理内核，检查系统、管理员权限和其他代理软件 |
    | 连接方式 | 选择链式代理、直连或只用住宅 |
    | 节点信息 | 粘贴跳板分享链接和住宅 SOCKS5 |
-   | 写入配置 | 生成分流配置，用 Mihomo 内核校验后写入 Clash Verge |
+   | 写入配置 | 生成分流配置，用 Mihomo 内核校验后写入 Clash Verge；使用内置内核时为「安装内核」，使用其他客户端时为「识别内核」 |
    | 服务和 TUN | 在 Clash Verge 中安装服务、打开虚拟网卡模式，向导自动检测是否就绪 |
    | 开启保护 | 备份当前设置，设置浏览器 WebRTC，安装断网保护和自愈任务，运行普通验收 1-9 |
    | 完成 | 可选运行破坏性验收 1-3 |
@@ -170,7 +180,7 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 | 绿色 √ | 保护中，海外出口正常 |
 | 橙色 ! | 需要注意：节点或住宅不可用、TUN 未连接等。此时处于断网状态，**不会泄漏 IP** |
 | 橙色 — | 断网保护已关闭 |
-| 红色 ! | 检测到泄漏（海外网站、Claude、UDP 或 DNS），或断网保护异常 |
+| 红色 ! | 检测到泄漏（海外网站、AI 服务、UDP 或 DNS），或断网保护异常 |
 | 灰色 — | 尚未部署 |
 
 单击图标打开主界面，左侧栏切换页面：
@@ -181,11 +191,11 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 | 验收 | 运行普通验收 1-9 或破坏性验收 1-3，逐项显示最近一次的结果，并可查看完整日志 |
 | 记录 | 最近 30 天的保护记录，所选那一天的事件列表，断网保护拦截的连接，出口质量，住宅流量，以及原始日志的入口 |
 | IP 检测 | 在程序内打开 IPSuper、IPPure、ip.net.coffee 的检测页面 |
-| 管理节点 | 添加或删除跳板、跳板自动切换、更换住宅出口、住宅到期日和流量额度、省流、测速、切换连接方式 |
+| 管理节点 | 添加或删除跳板、跳板自动切换、更换住宅出口、省流、测速、切换连接方式 |
 | 连接 | 每个程序当前的连接、命中的规则和经过的节点，以及查询某个网址的走向 |
-| Clash Verge | 打开 Clash Verge 自身的窗口 |
+| Clash Verge | 打开 Clash Verge 自身的窗口；使用其他客户端时显示该客户端的名称，使用内置内核时不显示 |
 | 遇到问题 | 断网时按顺序处理的步骤，以及导出诊断包 |
-| 设置 | 开机自启、IP 变化提醒、出口 IP 变化后暂停 Claude、自动检查更新、Clash Verge 更新后自动验收、每周自动验收、界面语言、恢复网络快捷方式、部署向导、换机迁移、程序文件夹权限、恢复到部署前、关于 |
+| 设置 | 开机自启、IP 变化提醒、自动检查更新、Clash Verge 更新后自动验收、每周自动验收、界面语言、恢复网络快捷方式、出口 IP 变化后暂停 AI 服务（Claude、ChatGPT、Gemini 可分别开关）、代理内核（切换内核；使用内置内核时可重启和更新内核）、部署向导、换机迁移、程序文件夹权限、恢复到部署前、关于 |
 
 <p align="center">
   <img src="docs/images/ui-accept.png" alt="验收" width="760">
@@ -209,7 +219,8 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 |---|---|---|
 | 海外出口 | Cloudflare（`1.1.1.1/cdn-cgi/trace`） | 每分钟 |
 | 国内出口 | ipip.net | 每分钟 |
-| Claude 出口 | `claude.ai/cdn-cgi/trace` | 每 5 分钟 |
+| Claude、ChatGPT 出口 | `claude.ai/cdn-cgi/trace`、`chatgpt.com/cdn-cgi/trace` | 每 5 分钟 |
+| Gemini 线路 | 经代理端口向 `gemini.google.com` 建立一次连接（只完成代理握手），读取内核为其选择的规则和节点 | 每 5 分钟 |
 | WebRTC / QUIC | 国内与海外的 STUN 服务器 | 每 5 分钟；全都无响应时 1 分钟后重测，最多连续 3 次 |
 | DNS 泄漏 | [bash.ws](https://bash.ws) 的 DNS 泄漏测试 | 每 30 分钟 |
 | IP 类型与纯净度 | IPPure、ip-api.com | 出口 IP 变化时，同一 IP 每天一次 |
@@ -278,7 +289,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard
 | 桌面 | 「ClashGuard 恢复网络」快捷方式 |
 | 程序文件夹（如 `D:\ClashGuard`） | 权限改为管理员和 SYSTEM 完全控制、当前用户可修改、其他账户只读（不再继承上级文件夹的权限）；只改名字以 ClashGuard 开头、且只有发布包内容的文件夹 |
 | `%USERPROFILE%\clash-guard-backup\` | 部署前的完整备份，以及该备份专用的 `restore.ps1` |
-| `%APPDATA%\ClashGuard\` | 托盘程序的日志、验收与操作记录、保护记录和出口质量记录（最近 31 天）、住宅到期日和流量额度、住宅流量记录、已确认的出口 IP |
+| `%APPDATA%\ClashGuard\` | 托盘程序的日志、验收与操作记录、保护记录和出口质量记录（最近 31 天）、住宅流量记录、已确认的出口 IP |
 
 ClashGuard 不修改 Windows 防火墙。0.4 及更早的版本使用 Windows 防火墙实现断网保护；在 0.5 中关闭再重新开启保护，旧版改动的防火墙设置会被还原，并换用 WFP 方案。
 

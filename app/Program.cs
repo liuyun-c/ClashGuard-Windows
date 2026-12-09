@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -41,13 +43,41 @@ namespace ClashGuard
                 return r.StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
             }
 
-            // ClashGuard.exe --logic-selftest <out.txt>: 0.9's pure pieces (expiry dates, the 连接 page's
+            // ClashGuard.exe --logic-selftest <out.txt>: 0.9's pure pieces (the 连接 page's
             // classes and Claude domains). Writes "PASS ..." or "FAIL ..."; exit code 0 or 1.
             if (args.Length >= 2 && args[0] == "--logic-selftest")
             {
                 string r = LogicSelfTest();
                 File.WriteAllText(args[1], r, new UTF8Encoding(false));
                 return r.StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
+            }
+
+            // ClashGuard.exe --core-selftest <profile.yaml> <testdata dir> <out dir>: 0.11/0.12's pure pieces
+            // (core-host.txt, the built-in core's config, subscriptions). Writes result.txt ("PASS ..." or
+            // "FAIL ..."), builtin.yaml and subscription-profile.yaml for the core to check; exit code 0 or 1.
+            if (args.Length >= 4 && args[0] == "--core-selftest")
+            {
+                string r;
+                try { r = CoreSelfTest(args[1], args[2], args[3]); }
+                catch (Exception e) { r = "FAIL " + e.GetType().Name + ": " + e.Message; }
+                File.WriteAllText(Path.Combine(args[3], "result.txt"), r, new UTF8Encoding(false));
+                return r.StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
+            }
+
+            // ClashGuard.exe --core-latest <out.txt>: what 设置 → 代理内核 → 检查更新 finds on GitHub (no download).
+            if (args.Length >= 2 && args[0] == "--core-latest")
+            {
+                string r;
+                try
+                {
+                    CoreUpdate.Build b = CoreUpdate.Latest();
+                    string bundled = CoreHost.BundledCore();
+                    string have = bundled != null ? CoreHost.CoreVersion(bundled) : "";
+                    r = "tag=" + b.Tag + " name=" + b.Name + " size=" + b.Size + " sha256=" + b.Sha256 + " url=" + b.Url + " bundled=" + have + " newer=" + CoreUpdate.IsNewer(b, have);
+                }
+                catch (Exception e) { r = "error " + e.GetType().Name + ": " + e.Message; }
+                File.WriteAllText(args[1], r, new UTF8Encoding(false));
+                return r.StartsWith("tag=", StringComparison.Ordinal) ? 0 : 1;
             }
 
             // ClashGuard.exe --parse-blocked <blocked.log> <out.txt>: how 记录 reads the watchdog's blocked.log
@@ -300,8 +330,14 @@ namespace ClashGuard
                     else if (k == "to-chain") ed.SwitchToChain(v.Split(new[] { " | " }, StringSplitOptions.RemoveEmptyEntries).Select(LinkParser.ParseJump).ToList());
                     else if (k == "udp-guard") ed.AddUdpGuard();
                     else if (k == "saver") { if (v == "0") ed.RemoveSaver(); else ed.AddSaver(); }
-                    else if (k == "claude-gate") ed.AddClaudeGate();
+                    else if (k == "ai-gate" || k == "claude-gate") ed.AddAiGates();
                     else if (k == "auto-jump") { if (v == "0") ed.RemoveAutoJump(); else ed.AddAutoJump(); }
+                    else if (k == "move-jump")
+                    {
+                        int c = v.LastIndexOf(':');
+                        if (c <= 0) throw new FormatException("move-jump=<name>:<place>");
+                        ed.MoveJump(v.Substring(0, c), int.Parse(v.Substring(c + 1), System.Globalization.CultureInfo.InvariantCulture));
+                    }
                     else if (k != "check") throw new FormatException("unknown op " + k);
                 }
                 if (ed.Problem != null) throw new InvalidOperationException(ed.Problem);
@@ -320,7 +356,8 @@ namespace ClashGuard
                 sb.AppendLine("groups=" + string.Join(",", ed.GroupNames));
                 sb.AppendLine("udpGuard=" + (ed.UdpGuardMissing ? "missing" : "ok"));
                 sb.AppendLine("saver=" + (ed.SaverOn ? "on" : "off"));
-                sb.AppendLine("claudeGroup=" + (ed.ClaudeGroup ?? "") + (ed.ClaudeGateMissing ? " missing" : ""));
+                sb.AppendLine("claudeGroup=" + (ed.ClaudeGroup ?? "") + (ed.AiGroups.Count > 0 && ed.AiGroups[0].Missing ? " missing" : ""));
+                sb.AppendLine("aiGroups=" + string.Join(",", ed.AiGroups.Select(a => a.Service.Id + ":" + (a.Group ?? (a.Missing ? (a.NoRules ? "norules" : "missing") : "")))));
                 sb.AppendLine("auto=" + (ed.AutoJumpGroup ?? "") + (ed.AutoJumpGroup != null ? "(" + ed.Jumps.First(j => j.Auto).Type + ":" + string.Join(",", ed.AutoJumpMembers) + ")" : ""));
                 sb.AppendLine("changes=" + ed.Changes.Count);
                 File.WriteAllText(output + ".summary.txt", sb.ToString(), new System.Text.UTF8Encoding(false));
@@ -471,7 +508,11 @@ namespace ClashGuard
                 sb.AppendLine("overseas ok=" + x.Overseas.Ok + " ip=" + x.Overseas.Ip + " country=" + x.Overseas.Country + " err=" + x.Overseas.Error);
                 sb.AppendLine("leak=" + Probe.IsLeak(x));
                 if (x.Claude != null)
-                    sb.AppendLine("claude ok=" + x.Claude.Ok + " ip=" + x.Claude.Ip + " country=" + x.Claude.Country + " err=" + x.Claude.Error + " leak=" + Probe.ClaudeLeak(x));
+                    sb.AppendLine("claude ok=" + x.Claude.Ok + " ip=" + x.Claude.Ip + " country=" + x.Claude.Country + " err=" + x.Claude.Error + " leak=" + Probe.EdgeLeak(x, x.Claude));
+                if (x.ChatGpt != null)
+                    sb.AppendLine("chatgpt ok=" + x.ChatGpt.Ok + " ip=" + x.ChatGpt.Ip + " country=" + x.ChatGpt.Country + " err=" + x.ChatGpt.Error + " leak=" + Probe.EdgeLeak(x, x.ChatGpt));
+                if (x.Gemini != null)
+                    sb.AppendLine("gemini error=" + (x.Gemini.Error ?? "") + (x.Gemini.Conn != null ? " rule=" + Conns.RuleText(x.Gemini.Conn) + " chain=" + Conns.ChainText(x.Gemini.Conn) : "") + " leak=" + Probe.RouteLeak(x.Gemini));
                 if (x.Type != null)
                     sb.AppendLine("type ok=" + x.Type.Ok + " ip=" + x.Type.Ip + " hosting=" + x.Type.Hosting + " proxy=" + x.Type.Proxy + " mobile=" + x.Type.Mobile +
                                   " as=" + x.Type.As + " err=" + x.Type.Error);
@@ -503,64 +544,110 @@ namespace ClashGuard
             }
         }
 
+        static string CoreSelfTest(string profilePath, string testdata, string outDir)
+        {
+            var fails = new List<string>();
+            Action<bool, string> check = (ok, what) => { if (!ok) fails.Add(what); };
+
+            // core-host.txt, as corehost.ps1 writes it
+            CoreHost b = CoreHost.Parse(new[] { "# made by core_install.ps1", "kind=builtin", "name=ClashGuard", "task=ClashGuardCore", "tun=ClashGuard", "port=7897",
+                                                "controller=http:127.0.0.1:47897", @"allow=C:\x\a.exe", @"allow=C:\x\b.exe", "coreproc=clashguard-mihomo", "bogus" });
+            check(b != null && b.IsBuiltin && b.Tun == "ClashGuard" && b.Allow.Count == 2 && b.MixedPort == 7897 && b.Task == "ClashGuardCore" && b.CoreProcs.Count == 1, "builtin host");
+            CoreHost c = CoreHost.Parse(new[] { "kind=client", "name=Mihomo Party", @"controller=pipe:MihomoParty\mihomo", "port=7890", "guiproc=Mihomo Party", "port=99999" });
+            check(c != null && c.IsClient && c.Name == "Mihomo Party" && c.MixedPort == 7890 && c.GuiProcs.Count == 1, "client host");
+            check(CoreHost.Parse(new[] { "kind=verge", "name=x" }) == null && CoreHost.Parse(new string[0]) == null, "no host");
+            string ep, secret;
+            check(c.Endpoint(out ep, out secret) && ep == @"pipe:MihomoParty\mihomo", "client endpoint " + ep);
+            check(CoreHost.IsClientProcess("mihomo-party") && CoreHost.IsClientProcess("FlClashCore") && CoreHost.IsClientProcess("mihomo") &&
+                  !CoreHost.IsClientProcess("verge-mihomo") && !CoreHost.IsClientProcess("clash-verge") && !CoreHost.IsClientProcess("v2rayN"), "client processes");
+            check(CoreHost.SampleBuiltin().IsBuiltin && CoreHost.SampleClient().IsClient, "samples");
+
+            // the built-in core's config
+            string profile = File.ReadAllText(profilePath, Encoding.UTF8);
+            string composed = CoreHost.ComposeBuiltin(profile, "0123456789abcdef0123456789abcdef", 7897);
+            File.WriteAllText(Path.Combine(outDir, "builtin.yaml"), composed, new UTF8Encoding(false));
+            check(CoreHost.YamlTop(composed, "external-controller") == "127.0.0.1:47897", "controller");
+            check(CoreHost.YamlTop(composed, "secret") == "0123456789abcdef0123456789abcdef", "secret");
+            check(CoreHost.YamlTop(composed, "mixed-port") == "7897" && Regex.Matches(composed, @"(?m)^mixed-port:").Count == 1, "one mixed-port");
+            check(Regex.Matches(composed, @"(?m)^tun:").Count == 1 && Regex.Matches(composed, @"(?m)^  device: ClashGuard$").Count == 1, "tun device");
+            check(Regex.Matches(composed, @"(?m)^proxies:").Count == 1 && Regex.Matches(composed, @"(?m)^rules:").Count == 1, "profile kept");
+            check(CoreHost.ComposeBuiltin(composed, "0123456789abcdef0123456789abcdef", 7897) == composed, "composed twice");
+
+            // subscriptions: Clash YAML (one-line and block items, nested options), and Base64 share links
+            int unknown;
+            List<JumpNode> yaml = Subscription.Parse(File.ReadAllText(Path.Combine(testdata, "subscription.yaml"), Encoding.UTF8), out unknown);
+            check(string.Join(",", yaml.Select(n => n.Name)) == "HK 01,JP-VMess-WS,US Reality,SG-HY2", "yaml nodes " + string.Join(",", yaml.Select(n => n.Name)));
+            check(yaml.Count == 4 && yaml[1].RawBlock != null && yaml[1].RawBlock.Any(l => l == "      headers:") && yaml[0].RawFlow != null && yaml[0].Field("password") == "example-pass", "yaml raw");
+            List<JumpNode> links = Subscription.Parse(File.ReadAllText(Path.Combine(testdata, "subscription-b64.txt"), Encoding.UTF8), out unknown);
+            check(links.Count == 2 && unknown == 1 && links[0].Name == "TJ-Sub", "base64 links " + links.Count + "/" + unknown);
+            check(Subscription.IsUrl("https://sub.example.com/api?token=x") && !Subscription.IsUrl("hysteria2://a@b:1") && !Subscription.IsUrl("https://a b"), "subscription url");
+            ProfileEditor ed = ProfileEditor.Load(profilePath);
+            int before = ed.Jumps.Count(j => j.IsProxy && !j.Dead);
+            foreach (JumpNode n in yaml.Concat(links)) ed.AddJump(n);
+            int dup = 0;
+            try { ed.AddJump(Subscription.Parse(File.ReadAllText(Path.Combine(testdata, "subscription.yaml"), Encoding.UTF8), out unknown)[0]); }
+            catch (InvalidOperationException) { dup = 1; }
+            File.WriteAllBytes(Path.Combine(outDir, "subscription-profile.yaml"), ed.ToBytes());
+            check(ed.Jumps.Count(j => j.IsProxy && !j.Dead) == before + 6 && dup == 1, "jumps added " + (ed.Jumps.Count(j => j.IsProxy && !j.Dead) - before) + " dup " + dup);
+            // 切换内核: ClashGuard's own profile carries over to the new core; another config never does
+            BackupContent carried = WizardForm.Carried(new UTF8Encoding(false).GetString(ed.ToBytes()));
+            check(carried != null && carried.Editor().Jumps.Count(j => j.IsProxy && !j.Dead) == before + 6, "carried over");
+            check(WizardForm.Carried(composed) == null && WizardForm.Carried(File.ReadAllText(Path.Combine(testdata, "subscription.yaml"), Encoding.UTF8)) == null && WizardForm.Carried("") == null, "others not carried");
+
+            return fails.Count == 0 ? "PASS core hosts, built-in config, subscriptions" : "FAIL " + string.Join("; ", fails);
+        }
+
         static string LogicSelfTest()
         {
             var bad = new System.Collections.Generic.List<string>();
             int n = 0;
             Action<bool, string> check = (ok, what) => { n++; if (!ok) bad.Add(what); };
-            DateTime today = DateTime.Today;
-            Func<string, DateTime?> parse = t => { DateTime? d; return Expiry.TryParse(t, out d) ? d : (DateTime?)new DateTime(1, 1, 1); };
-            DateTime invalid = new DateTime(1, 1, 1);
-            check(parse("2027-01-15") == new DateTime(2027, 1, 15), "expiry 2027-01-15");
-            check(parse("2027/1/5") == new DateTime(2027, 1, 5), "expiry 2027/1/5");
-            check(parse("2027年1月5日") == new DateTime(2027, 1, 5), "expiry 2027年1月5日");
-            check(parse("30") == today.AddDays(30), "expiry 30");
-            check(parse("30天") == today.AddDays(30), "expiry 30天");
-            check(parse("7 days") == today.AddDays(7), "expiry 7 days");
-            check(parse("") == null, "expiry empty");
-            check(parse("2027-02-30") == invalid, "expiry 2027-02-30 refused");
-            check(parse("abc") == invalid, "expiry abc refused");
-            check(parse("13-40") == invalid, "expiry 13-40 refused");
-            DateTime md = today.AddDays(1);
-            check(parse(md.Month + "-" + md.Day) == md, "expiry M-d tomorrow");
-            DateTime past = today.AddDays(-1);
-            DateTime? back = parse(past.Month + "/" + past.Day);
-            check(back.HasValue && back.Value > today && back.Value.Month == past.Month && back.Value.Day == past.Day, "expiry M/d yesterday -> next year");
-            check(Expiry.Describe(today.AddDays(2)).Length > 0 && Expiry.Describe(today.AddDays(-2)).Length > 0, "expiry describe");
-
-            check(Conns.IsClaude("claude.ai") && Conns.IsClaude("API.Anthropic.com") && Conns.IsClaude("a.claudeusercontent.com.") &&
-                  !Conns.IsClaude("notclaude.ai") && !Conns.IsClaude("anthropic.com.evil.net") && !Conns.IsClaude(""), "claude domains");
+            check(Conns.IsAi("claude.ai") && Conns.IsAi("API.Anthropic.com") && Conns.IsAi("a.claudeusercontent.com.") &&
+                  !Conns.IsAi("notclaude.ai") && !Conns.IsAi("anthropic.com.evil.net") && !Conns.IsAi(""), "claude domains");
             Func<string, string, Conn> conn = (host, chain) => new Conn { Host = host, Chains = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Reverse(chain.Split('>'))) };
             check(Conns.Way(conn("claude.ai", "Overseas>Res"), "Overseas") == ConnWay.Proxy, "way claude via exit");
-            check(Conns.Way(conn("claude.ai", "DIRECT"), "Overseas") == ConnWay.ClaudeOff, "way claude direct");
-            check(Conns.Way(conn("claude.ai", "Other>Node"), "Overseas") == ConnWay.ClaudeOff, "way claude other group");
+            check(Conns.Way(conn("claude.ai", "DIRECT"), "Overseas") == ConnWay.AiOff, "way claude direct");
+            check(Conns.Way(conn("claude.ai", "Other>Node"), "Overseas") == ConnWay.AiOff, "way claude other group");
             check(Conns.Way(conn("claude.ai", "Other>Node"), null) == ConnWay.Proxy, "way claude, exit group unknown");
             check(Conns.Way(conn("claude.ai", "REJECT"), "Overseas") == ConnWay.Reject, "way claude rejected");
             check(Conns.Way(conn("www.bilibili.com", "DIRECT"), "Overseas") == ConnWay.Direct, "way direct");
             check(Conns.ChainText(conn("x", "Overseas>Jump>Res")) == "Overseas → Jump → Res", "chain text");
+            check(AiService.ForHost("chatgpt.com") == AiService.ChatGpt && AiService.ForHost("cdn.oaistatic.com") == AiService.ChatGpt &&
+                  AiService.ForHost("api.openai.com.") == AiService.ChatGpt && AiService.ForHost("gemini.google.com") == AiService.Gemini &&
+                  AiService.ForHost("aistudio.google.com") == AiService.Gemini && AiService.ForHost("www.google.com") == null &&
+                  AiService.ForHost("accounts.google.com") == null && AiService.ForHost("notopenai.com") == null, "ai service hosts");
+            check(AiService.ChatGpt.IsRule("DOMAIN-SUFFIX,chatgpt.com,ChatGPT") && AiService.Gemini.IsRule("domain, gemini.google.com ,X") &&
+                  !AiService.Gemini.IsRule("DOMAIN-SUFFIX,google.com,X") && !AiService.Claude.IsRule("DOMAIN-SUFFIX,chatgpt.com,X") &&
+                  !AiService.ChatGpt.IsRule("DOMAIN-KEYWORD,openai,X"), "ai service rules");
+            check(Conns.Way(conn("gemini.google.com", "DIRECT"), "Overseas") == ConnWay.AiOff && Conns.Way(conn("chatgpt.com", "ChatGPT>Overseas>Res"), "Overseas") == ConnWay.Proxy, "way gemini / chatgpt");
+            {
+                var gx = new ExitState { Domestic = new ExitInfo { Ok = true, Ip = "198.51.100.23", Country = "CN" }, Overseas = new ExitInfo { Ok = true, Ip = "203.0.113.45", Country = "US" } };
+                gx.Claude = new ExitInfo { Ok = true, Ip = "203.0.113.45", Country = "US" };
+                gx.ChatGpt = new ExitInfo { Ok = true, Ip = "198.51.100.23", Country = "CN" };
+                check(Probe.AiLeak(gx) == AiService.ChatGpt, "ai leak chatgpt edge");
+                gx.ChatGpt = new ExitInfo { Ok = true, Ip = "203.0.113.45", Country = "US" };
+                gx.Gemini = new TraceResult { Host = "gemini.google.com", ExitGroup = "Overseas", Conn = conn("gemini.google.com", "DIRECT") };
+                check(Probe.AiLeak(gx) == AiService.Gemini, "ai leak gemini route");
+                gx.Gemini.Conn = conn("gemini.google.com", "Gemini>Overseas>Res");
+                check(Probe.AiLeak(gx) == null, "ai no leak");
+            }
             check(Conns.Bytes(512) == "512 B" && Conns.Bytes(1536) == "1.5 KB" && Conns.Bytes(5L * 1048576) == "5.0 MB" && Conns.Bytes(50L * 1048576) == "50 MB", "bytes");
 
-            // Claude 闸门's decision
+            // AI 闸门's decision
             var none = new System.Collections.Generic.List<string>();
             var known = new System.Collections.Generic.List<string> { "203.0.113.1" };
-            check(ClaudeGate.Decide(true, true, none, null, "203.0.113.1") == ClaudeGate.Step.Baseline, "gate first ip is the baseline");
-            check(ClaudeGate.Decide(true, true, known, null, "203.0.113.1") == ClaudeGate.Step.None, "gate confirmed ip");
-            check(ClaudeGate.Decide(true, true, known, null, "203.0.113.2") == ClaudeGate.Step.Close, "gate new ip closes");
-            check(ClaudeGate.Decide(true, true, known, "203.0.113.2", "203.0.113.2") == ClaudeGate.Step.None, "gate stays closed on the same ip");
-            check(ClaudeGate.Decide(true, true, known, "203.0.113.2", "203.0.113.3") == ClaudeGate.Step.Close, "gate another new ip");
-            check(ClaudeGate.Decide(true, true, known, "203.0.113.2", "203.0.113.1") == ClaudeGate.Step.Open, "gate back to a confirmed ip opens");
-            check(ClaudeGate.Decide(true, true, known, "203.0.113.2", null) == ClaudeGate.Step.None, "gate no ip seen: unchanged");
-            check(ClaudeGate.Decide(false, true, known, "203.0.113.2", "203.0.113.2") == ClaudeGate.Step.Open, "gate turned off opens");
-            check(ClaudeGate.Decide(true, false, known, "203.0.113.2", "203.0.113.2") == ClaudeGate.Step.Open, "gate without its group opens");
-            check(ClaudeGate.Decide(false, true, known, null, "203.0.113.9") == ClaudeGate.Step.None, "gate off: nothing");
+            check(AiGate.Decide(true, true, none, null, "203.0.113.1") == AiGate.Step.Baseline, "gate first ip is the baseline");
+            check(AiGate.Decide(true, true, known, null, "203.0.113.1") == AiGate.Step.None, "gate confirmed ip");
+            check(AiGate.Decide(true, true, known, null, "203.0.113.2") == AiGate.Step.Close, "gate new ip closes");
+            check(AiGate.Decide(true, true, known, "203.0.113.2", "203.0.113.2") == AiGate.Step.None, "gate stays closed on the same ip");
+            check(AiGate.Decide(true, true, known, "203.0.113.2", "203.0.113.3") == AiGate.Step.Close, "gate another new ip");
+            check(AiGate.Decide(true, true, known, "203.0.113.2", "203.0.113.1") == AiGate.Step.Open, "gate back to a confirmed ip opens");
+            check(AiGate.Decide(true, true, known, "203.0.113.2", null) == AiGate.Step.None, "gate no ip seen: unchanged");
+            check(AiGate.Decide(false, true, known, "203.0.113.2", "203.0.113.2") == AiGate.Step.Open, "gate turned off opens");
+            check(AiGate.Decide(true, false, known, "203.0.113.2", "203.0.113.2") == AiGate.Step.Open, "gate without its group opens");
+            check(AiGate.Decide(false, true, known, null, "203.0.113.9") == AiGate.Step.None, "gate off: nothing");
 
-            // 住宅流量: quota text, levels, counting from the core's connections
-            Func<string, double?> quota = t => { double? g; return Expiry.TryParseQuota(t, out g) ? g : -1; };
-            check(quota("50") == 50 && quota("50GB") == 50 && quota("50 g") == 50 && quota("1.5TB") == 1536 && quota("512 MB") == 0.5 && quota("") == null, "quota parse");
-            check(quota("abc") == -1 && quota("0") == -1 && quota("-5") == -1, "quota refused");
-            const long Gb = 1024L * 1024 * 1024;
-            check(Expiry.QuotaLevel(39 * Gb, 50) == 0 && Expiry.QuotaLevel(40 * Gb, 50) == 80 && Expiry.QuotaLevel(50 * Gb, 50) == 100 && Expiry.QuotaLevel(1, 0) == 0, "quota levels");
-            check(Expiry.QuotaText(50) == "50 GB" && Expiry.QuotaText(1.5) == "1.5 GB", "quota text");
+            // 住宅流量: counting from the core's connections
             check(Traffic.Size(0) == "0 MB" && Traffic.Size(850L * 1024 * 1024) == "850 MB" && Traffic.Size(3355443200L) == "3.1 GB", "traffic size");
             Func<string, long, long, string[], object> c2 = (id, up, down, chains) => new System.Collections.Generic.Dictionary<string, object>
             {
@@ -591,13 +678,13 @@ namespace ClashGuard
             // 换机迁移: the file opens with its password only, and holds what was put in
             var content = new BackupContent
             {
-                App = "0.9.0", Created = "2026-12-09 10:00", Profile = "proxies:\n  - name: \"中文\"\n", Plans = "k\tn\t2027-01-15\t0\t50\t2026-12-01\t0\n",
+                App = "0.9.0", Created = "2026-12-09 10:00", Profile = "proxies:\n  - name: \"中文\"\n",
                 DirectApps = new System.Collections.Generic.List<string> { @"C:\Program Files\ToDesk\ToDesk.exe" },
                 ConfirmedIps = new System.Collections.Generic.List<string> { "203.0.113.1", "203.0.113.2" },
             };
             byte[] sealedFile = Backup.Encrypt(Backup.Pack(content), "correct horse");
             BackupContent back2 = Backup.Unpack(Backup.Decrypt(sealedFile, "correct horse"));
-            check(back2.Profile == content.Profile && back2.Plans == content.Plans && back2.App == "0.9.0" &&
+            check(back2.Profile == content.Profile && back2.App == "0.9.0" &&
                   back2.DirectApps.SequenceEqual(content.DirectApps) && back2.ConfirmedIps.SequenceEqual(content.ConfirmedIps), "backup round trip");
             bool refused = false;
             try { Backup.Decrypt(sealedFile, "wrong horse"); } catch (InvalidDataException) { refused = true; }
@@ -668,13 +755,13 @@ namespace ClashGuard
             foreach (IGrouping<string, Conn> g in s.List.GroupBy(c => c.Process).OrderByDescending(g => g.Count()))
                 sb.AppendLine("app " + (g.Key.Length > 0 ? g.Key : "?") + " n=" + g.Count() + " ways=" +
                               string.Join(",", g.Select(c => Conns.Way(c, s.ExitGroup).ToString()).Distinct().OrderBy(x => x)));
-            foreach (Conn c in s.List.Where(c => Conns.Way(c, s.ExitGroup) == ConnWay.ClaudeOff))
-                sb.AppendLine("claude-off " + c.Process + " " + c.Target + ":" + c.Port + " rule=" + Conns.RuleText(c) + " chain=" + Conns.ChainText(c));
-            sb.AppendLine("claude-ok=" + s.List.Count(c => Conns.IsClaude(c.Host) && Conns.Way(c, s.ExitGroup) == ConnWay.Proxy));
+            foreach (Conn c in s.List.Where(c => Conns.Way(c, s.ExitGroup) == ConnWay.AiOff))
+                sb.AppendLine("ai-off " + c.Process + " " + c.Target + ":" + c.Port + " rule=" + Conns.RuleText(c) + " chain=" + Conns.ChainText(c));
+            sb.AppendLine("ai-ok=" + s.List.Count(c => Conns.IsAi(c.Host) && Conns.Way(c, s.ExitGroup) == ConnWay.Proxy));
             foreach (Conn c in s.List.Where(c => c.Process.Length == 0))
                 sb.AppendLine("unknown inbound=" + c.Inbound + " src=" + c.SourceIp + " net=" + c.Network + " to=" + c.Target + ":" + c.Port);
-            foreach (Conn c in s.List.Where(c => Conns.IsClaude(c.Host)))
-                sb.AppendLine("claude " + c.Host + ":" + c.Port + " inbound=" + c.Inbound + " src-port=" + c.SourcePort + " net=" + c.Network);
+            foreach (Conn c in s.List.Where(c => Conns.IsAi(c.Host)))
+                sb.AppendLine("ai " + c.Host + ":" + c.Port + " inbound=" + c.Inbound + " src-port=" + c.SourcePort + " net=" + c.Network);
             int rc = s.Error == null ? 0 : 1;
             if (!string.IsNullOrEmpty(address))
             {

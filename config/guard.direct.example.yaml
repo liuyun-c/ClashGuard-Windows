@@ -26,9 +26,20 @@ proxy-groups:
     type: select
     proxies:
       - "ResidentialSOCKS5"
-  # Claude's rules come here. ClashGuard selects REJECT when the exit IP changes, until
-  # the new IP is confirmed on its overview; Overseas otherwise. Other sites are not affected.
+  # The AI services' rules come here, one group each. ClashGuard selects REJECT in them when
+  # the exit IP changes, until the new IP is confirmed on its overview; Overseas otherwise.
+  # Other sites are not affected.
   - name: "Claude"
+    type: select
+    proxies:
+      - "Overseas"
+      - REJECT
+  - name: "ChatGPT"
+    type: select
+    proxies:
+      - "Overseas"
+      - REJECT
+  - name: "Gemini"
     type: select
     proxies:
       - "Overseas"
@@ -60,6 +71,20 @@ rules:
   - DOMAIN-SUFFIX,anthropic.com,Claude
   - DOMAIN-SUFFIX,claudeusercontent.com,Claude
   - DOMAIN-SUFFIX,claudemcpclient.com,Claude
+  - DOMAIN-SUFFIX,openai.com,ChatGPT
+  - DOMAIN-SUFFIX,chatgpt.com,ChatGPT
+  - DOMAIN-SUFFIX,chat.com,ChatGPT
+  - DOMAIN-SUFFIX,oaistatic.com,ChatGPT
+  - DOMAIN-SUFFIX,oaiusercontent.com,ChatGPT
+  - DOMAIN-SUFFIX,sora.com,ChatGPT
+  - DOMAIN-SUFFIX,gemini.google.com,Gemini
+  - DOMAIN-SUFFIX,gemini.google,Gemini
+  - DOMAIN-SUFFIX,aistudio.google.com,Gemini
+  - DOMAIN-SUFFIX,generativelanguage.googleapis.com,Gemini
+  - DOMAIN-SUFFIX,makersuite.google.com,Gemini
+  - DOMAIN-SUFFIX,alkalimakersuite-pa.clients6.google.com,Gemini
+  - DOMAIN-SUFFIX,proactivebackend-pa.googleapis.com,Gemini
+  - DOMAIN-SUFFIX,bard.google.com,Gemini
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
   - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve

@@ -94,15 +94,80 @@ function Invoke-StunQuery {
                 if ((Get-Date) -ge $deadline) { $r.Error = 'timeout'; break }
             }
         } finally { $s.Close() }
-    } catch {
-        $e = $_.Exception.GetBaseException()
-        if ($e -is [System.Net.Sockets.SocketException]) {
-            $r.Error = switch ($e.SocketErrorCode) {
-                'TimedOut' { 'timeout' }
-                'ConnectionReset' { 'refused' } # ICMP port unreachable
-                default { [string]$e.SocketErrorCode }
-            }
-        } else { $r.Error = $e.GetType().Name }
-    }
+    } catch { $r.Error = Get-StunError $_.Exception }
     return $r
+}
+
+# Why a query got no answer: timeout, refused (ICMP port unreachable), AccessDenied, ...
+function Get-StunError([Exception]$Exception) {
+    $e = $Exception.GetBaseException()
+    if ($e -is [System.Net.Sockets.SocketException]) {
+        switch ($e.SocketErrorCode) {
+            'TimedOut' { return 'timeout' }
+            'ConnectionReset' { return 'refused' }
+            default { return [string]$e.SocketErrorCode }
+        }
+    }
+    return $e.GetType().Name
+}
+
+<#
+  Several queries at once, each as Invoke-StunQuery would make it: a spec (hashtable) holds Server, or
+  Address and Port, and may hold Bind, IfIndex and Via (copied to its result). Every request goes out
+  first, then the answers are read as they come, until each query has its answer or an error, or
+  TimeoutMs has passed for all of them together. Results in the order of the specs.
+#>
+function Invoke-StunBatch([object[]]$Specs, [int]$TimeoutMs = 2500) {
+    $rand = New-Object System.Random
+    $items = @()
+    foreach ($q in $Specs) {
+        $it = [pscustomobject]@{ R = [pscustomobject]@{ Server = [string]$q.Server; Mapped = ''; Error = ''; Via = [string]$q.Via }; S = $null; Txn = $null; Done = $false }
+        $items += $it
+        try {
+            $address = $q.Address
+            $port = [int]$q.Port
+            if (-not $address) {
+                $i = $it.R.Server.LastIndexOf(':')
+                $port = [int]$it.R.Server.Substring($i + 1)
+                $address = @([System.Net.Dns]::GetHostAddresses($it.R.Server.Substring(0, $i)) |
+                    Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork })[0]
+                if (-not $address) { $it.R.Error = 'no-address'; $it.Done = $true; continue }
+            }
+            if (-not $it.R.Server) { $it.R.Server = $address.ToString() + ':' + $port }
+            $s = New-Object System.Net.Sockets.Socket($address.AddressFamily, [System.Net.Sockets.SocketType]::Dgram, [System.Net.Sockets.ProtocolType]::Udp)
+            $it.S = $s
+            if ([int]$q.IfIndex -gt 0) {
+                $opt = [BitConverter]::GetBytes([System.Net.IPAddress]::HostToNetworkOrder([int]$q.IfIndex))
+                $s.SetSocketOption([System.Net.Sockets.SocketOptionLevel]::IP, [Enum]::ToObject([System.Net.Sockets.SocketOptionName], 31), $opt)
+            }
+            if ($q.Bind) { $s.Bind((New-Object System.Net.IPEndPoint($q.Bind, 0))) }
+            $it.Txn = New-Object byte[] 12
+            $rand.NextBytes($it.Txn)
+            [void]$s.SendTo((New-StunRequest $it.Txn), (New-Object System.Net.IPEndPoint($address, $port)))
+        } catch { $it.R.Error = Get-StunError $_.Exception; $it.Done = $true }
+    }
+    $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
+    $buf = New-Object byte[] 2048
+    try {
+        while ($true) {
+            $open = @($items | Where-Object { -not $_.Done })
+            if ($open.Count -eq 0) { break }
+            $left = ($deadline - (Get-Date)).TotalMilliseconds
+            if ($left -le 0) { foreach ($it in $open) { $it.R.Error = 'timeout'; $it.Done = $true }; break }
+            $ready = New-Object System.Collections.ArrayList
+            foreach ($it in $open) { [void]$ready.Add($it.S) }
+            [System.Net.Sockets.Socket]::Select($ready, $null, $null, [int]($left * 1000))
+            foreach ($it in $open) {
+                if (-not $ready.Contains($it.S)) { continue }
+                try {
+                    $n = $it.S.Receive($buf)
+                    $d = New-Object byte[] $n
+                    [Array]::Copy($buf, $d, $n)
+                    $m = Read-StunMapped $d $it.Txn
+                    if ($m) { $it.R.Mapped = $m; $it.Done = $true }
+                } catch { $it.R.Error = Get-StunError $_.Exception; $it.Done = $true }
+            }
+        }
+    } finally { foreach ($it in $items) { if ($it.S) { $it.S.Close() } } }
+    return @($items | ForEach-Object { $_.R })
 }

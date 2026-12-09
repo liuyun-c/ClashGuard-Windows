@@ -61,12 +61,19 @@ namespace ClashGuard
         readonly Callout _lbStatus;
         readonly Panel _bottom;
         readonly FlowLayoutPanel _body;
-        readonly Control _jumpListRow, _modeRow;
+        readonly Control _modeRow, _autoBox;
+        readonly ToggleSwitch _tgAuto;    // 跳板自动切换
+        readonly ToolTip _tips = new ToolTip();
+        // The add boxes of the jump, residential and route cards (shown by 添加 in the card's header),
+        // the header buttons, the boxes; and the residential 更换 puts a new address in for (null: 添加).
+        readonly Control[] _inputs = new Control[3];
+        readonly FlatButton[] _openers = new FlatButton[3];
+        string _replaceExit;
         readonly EntryList _lstJumps, _lstExits, _lstRoutes;
-        readonly TextBox _tbJump, _tbExit, _tbRoute, _tbExpiry, _tbQuota;
+        readonly TextBox _tbJump, _tbExit, _tbRoute;
         readonly ToggleSwitch _tgSaver;   // 省流: heavy sites through the jump only
         readonly Control _saverRow;
-        readonly Label _lbPath, _lbAfter, _lbRouteHelp, _lbJumpHelp, _lbJumpAdd, _lbModeTitle, _lbExitHelp;
+        readonly Label _lbPath, _lbAfter, _lbRouteHelp, _lbJumpHelp, _lbModeTitle, _lbExitHelp;
         readonly RouteView _routeNow, _routeAfter;
         readonly Section _secJump, _secExit;
         // 直连 is picked (in use, or waiting for 保存并生效): the jumps are the exits themselves,
@@ -74,8 +81,7 @@ namespace ClashGuard
         bool _directView;
         readonly StatusLine _hintMode, _hintJump, _hintExit, _hintRoute;
         readonly ChoiceCard _rbVia, _rbOnly;
-        readonly FlatButton _btnUseJump, _btnRemoveJump, _btnAddJump, _btnUseExit, _btnRemoveExit, _btnAddExit, _btnExit,
-                        _btnRemoveRoute, _btnAddRoute, _btnSave, _btnUndo, _btnClose, _btnTestJumps, _btnTestExits, _btnExpiry, _btnQuota;
+        readonly FlatButton _btnAddJump, _btnAddExit, _btnAddRoute, _btnSave, _btnUndo, _btnClose, _btnTestJumps, _btnTestExits;
 
         /// <summary>A 测速 result for one node, shown in its row.</summary>
         sealed class DelayResult
@@ -144,85 +150,72 @@ namespace ClashGuard
             _tgSaver = new ToggleSwitch();
             _tgSaver.Click += (s, e) => ToggleSaver();
             _saverRow = SwitchRow(mw, L.T("省流", "Save traffic"),
-                L.T("视频和下载网站（YouTube、Netflix、Steam、GitHub 下载等）只经过跳板、不经过住宅，以节省住宅流量；这些网站看到的是跳板的 IP。Claude 和其他网站不受影响。仅链式代理时可用。",
-                    "Video and download sites (YouTube, Netflix, Steam, GitHub downloads and the like) go through the jump only, not the residential, to save its traffic; they see the jump's IP. Claude and other sites are not affected. Chained only."),
+                L.T("视频和下载网站（YouTube、Netflix、Steam 等）只经过跳板，看到的是跳板的 IP；AI 服务等其他网站仍经过住宅。仅链式代理可用。",
+                    "Video and download sites (YouTube, Netflix, Steam and the like) go through the jump only and see its IP; AI services and other sites still go through the residential. Chained only."),
                 _tgSaver);
             mode.Add(_saverRow);
             _hintMode = Hint(mw, false);
             mode.Add(_hintMode);
             _body.Controls.Add(mode);
 
-            // 2. jumps (chain mode), or the way to switch to chain (direct mode)
-            var jump = _secJump = new Section(cw, L.T("跳板节点", "Jump nodes"));
+            // 2. jumps (chain mode), or the way to switch to chain (direct mode). The row under the
+            // mouse shows its buttons (使用, 删除); rows are dragged into the order 自动切换 tries them in.
+            Theme.Tips(_tips);
+            _tgAuto = new ToggleSwitch();
+            _tgAuto.Click += (s, e) => ToggleAuto();
+            _autoBox = Labeled(L.T("自动切换", "Auto switch"), _tgAuto);
+            _btnTestJumps = Btn(L.T("测速", "Test speed"), (s, e) => TestDelays(true), ButtonKind.Secondary, Theme.GlyphSpeed);
+            _openers[0] = Opener(0);
+            var jump = _secJump = new Section(cw, L.T("跳板节点", "Jump nodes"), null, _autoBox, _btnTestJumps, _openers[0]);
             int jw = jump.ContentWidth;
             _lbJumpHelp = Ui.Text("", jw, Theme.Muted, Ui.Pad(0, 0, 0, 8));
             jump.Add(_lbJumpHelp);
             _lstJumps = List(jw, 3, L.T("尚未添加跳板", "No jumps yet"));
             jump.Add(_lstJumps);
-            _btnUseJump = Btn(L.T("使用", "Use this"), (s, e) => UseJump(), ButtonKind.Primary, Theme.GlyphCheck);
-            _btnRemoveJump = Btn(L.T("删除", "Delete"), (s, e) => RemoveJump(), ButtonKind.Danger, Theme.GlyphDelete);
-            _btnTestJumps = Btn(L.T("测速", "Test speed"), (s, e) => TestDelays(true), ButtonKind.Secondary, Theme.GlyphSpeed);
-            _jumpListRow = Row(_btnUseJump, _btnRemoveJump, _btnTestJumps);
-            jump.Add(_jumpListRow);
-            _lbJumpAdd = Ui.Text("", jw, Theme.Muted, Ui.Pad(0, 10, 0, 4), Theme.Small);
-            jump.Add(_lbJumpAdd);
-            _btnAddJump = Btn(L.T("添加", "Add"), (s, e) => AddJump(), ButtonKind.Secondary, Theme.GlyphAdd);
+            _btnAddJump = Btn(L.T("添加", "Add"), (s, e) => AddJump(), ButtonKind.Primary, Theme.GlyphAdd);
             _btnAddJump.MinimumSize = new Size(Ui.Px(130), 0);
-            _tbJump = Input(jump, L.T("粘贴分享链接：hysteria2:// vless:// trojan:// ss:// vmess://", "Paste a share link: hysteria2:// vless:// trojan:// ss:// vmess://"), _btnAddJump);
+            _tbJump = Input(jump, L.T("hysteria2://、vless:// 等分享链接，或 https:// 订阅地址", "hysteria2://, vless:// … link or https:// subscription"), out _inputs[0], _btnAddJump);
             _hintJump = Hint(jw);
             jump.Add(_hintJump);
             _body.Controls.Add(jump);
 
             // 3. residential exits (through the jump); one in use
-            var exit = _secExit = new Section(cw, L.T("住宅出口", "Residential exits"));
+            _btnTestExits = Btn(L.T("测速", "Test speed"), (s, e) => TestDelays(false), ButtonKind.Secondary, Theme.GlyphSpeed);
+            _openers[1] = Opener(1);
+            var exit = _secExit = new Section(cw, L.T("住宅出口", "Residential exits"), null, _btnTestExits, _openers[1]);
             int xw = exit.ContentWidth;
             // one line in both modes (in 直连 the card stays, so the page does not jump when switching)
             _lbExitHelp = Ui.Text("", xw, Theme.Muted, Ui.Pad(0, 0, 0, 8));
             exit.Add(_lbExitHelp);
             _lstExits = List(xw, 3, L.T("尚未添加住宅出口", "No residential exits yet"));
             exit.Add(_lstExits);
-            _btnUseExit = Btn(L.T("使用", "Use this"), (s, e) => UseExit(), ButtonKind.Primary, Theme.GlyphCheck);
-            _btnRemoveExit = Btn(L.T("删除", "Delete"), (s, e) => RemoveExit(), ButtonKind.Danger, Theme.GlyphDelete);
-            _btnTestExits = Btn(L.T("测速", "Test speed"), (s, e) => TestDelays(false), ButtonKind.Secondary, Theme.GlyphSpeed);
-            exit.Add(Row(_btnUseExit, _btnRemoveExit, _btnTestExits));
-            // the selected residential's service end: a tray reminder 3 days before (kept by ClashGuard, not in the profile)
-            exit.Add(Ui.Text(L.T("选中住宅的到期日：到期前 3 天在托盘提醒，留空则不提醒", "The selected residential's expiry date: a tray reminder 3 days before; leave empty for none"), xw, Theme.Muted, Ui.Pad(0, 10, 0, 4), Theme.Small));
-            _btnExpiry = Btn(L.T("记录到期日", "Save the date"), (s, e) => SaveExpiry(), ButtonKind.Secondary, Theme.GlyphCalendar);
-            var expiryBox = new InputBox(Ui.Px(240), L.T("例如 2027-01-15 或 30 天", "e.g. 2027-01-15 or 30 days")) { Margin = Padding.Empty };
-            _tbExpiry = expiryBox.Box;
-            _btnExpiry.Margin = Ui.Pad(8, 1, 0, 0);
-            exit.Add(Row(expiryBox, _btnExpiry));
-            // and its traffic quota: reminders at 80% and 100% of what went through it since (Traffic counts it)
-            exit.Add(Ui.Text(L.T("选中住宅的流量额度：用量达到 80% 和 100% 时在托盘提醒，留空则不提醒", "The selected residential's traffic quota: tray reminders at 80% and 100% of it; leave empty for none"), xw, Theme.Muted, Ui.Pad(0, 10, 0, 4), Theme.Small));
-            _btnQuota = Btn(L.T("记录额度", "Save the quota"), (s, e) => SaveQuota(), ButtonKind.Secondary, Theme.GlyphChart);
-            var quotaBox = new InputBox(Ui.Px(240), L.T("例如 50 GB，留空则不提醒", "e.g. 50 GB; empty for none")) { Margin = Padding.Empty };
-            _tbQuota = quotaBox.Box;
-            _btnQuota.Margin = Ui.Pad(8, 1, 0, 0);
-            exit.Add(Row(quotaBox, _btnQuota));
-            exit.Add(Ui.Text(L.T("添加或更换：host:端口:用户名:密码，或 socks5:// 链接", "Add or replace: host:port:username:password, or a socks5:// link"), xw, Theme.Muted, Ui.Pad(0, 10, 0, 4), Theme.Small));
-            _btnAddExit = Btn(L.T("添加为新出口", "Add as new exit"), (s, e) => AddExit(), ButtonKind.Secondary, Theme.GlyphAdd);
-            _btnExit = Btn(L.T("更换选中的", "Replace selected"), (s, e) => ReplaceExit(), ButtonKind.Secondary, Theme.GlyphSwitch);
-            _tbExit = Input(exit, L.T("host:端口:用户名:密码", "host:port:username:password"), _btnAddExit, _btnExit);
+            // 添加, or 更换 of a row: the same box ("更换" fits the button too)
+            _btnAddExit = Btn(L.T("更换", "Replace"), (s, e) => { if (_replaceExit != null) ReplaceExit(); else AddExit(); }, ButtonKind.Primary, Theme.GlyphSwitch);
+            _btnAddExit.MinimumSize = new Size(Math.Max(Ui.Px(130), _btnAddExit.Width), 0);
+            _btnAddExit.Text = L.T("添加", "Add");
+            _btnAddExit.Glyph = Theme.GlyphAdd;
+            _tbExit = Input(exit, L.T("host:端口:用户名:密码，或 socks5:// 链接", "host:port:username:password, or a socks5:// link"), out _inputs[1], _btnAddExit);
             _hintExit = Hint(xw);
             exit.Add(_hintExit);
             _body.Controls.Add(exit);
 
             // 4. routes
-            var routes = new Section(cw, L.T("指纹浏览器用的住宅", "Residentials used by antidetect browsers"));
+            _openers[2] = Opener(2);
+            var routes = new Section(cw, L.T("指纹浏览器用的住宅", "Residentials used by antidetect browsers"), null, _openers[2]);
             int rw = routes.ContentWidth;
             _lbRouteHelp = Ui.Text("", rw, Theme.Muted, Ui.Pad(0, 0, 0, 8));
             routes.Add(_lbRouteHelp);
             _lstRoutes = List(rw, 2, L.T("无", "None"));
             routes.Add(_lstRoutes);
-            _btnRemoveRoute = Btn(L.T("删除选中的地址", "Delete the selected address"), (s, e) => RemoveRoute(), ButtonKind.Danger, Theme.GlyphDelete);
-            routes.Add(Row(_btnRemoveRoute));
-            routes.Add(Ui.Text(L.T("添加：住宅的 IP 或域名", "Add: the residential's IP or domain"), rw, Theme.Muted, Ui.Pad(0, 10, 0, 4), Theme.Small));
-            _btnAddRoute = Btn(L.T("添加", "Add"), (s, e) => AddRoute(), ButtonKind.Secondary, Theme.GlyphAdd);
-            _btnAddRoute.MinimumSize = new Size(Ui.Px(120), 0);
-            _tbRoute = Input(routes, L.T("例如 203.0.113.7 或 res.example.com", "For example 203.0.113.7 or res.example.com"), _btnAddRoute);
+            _btnAddRoute = Btn(L.T("添加", "Add"), (s, e) => AddRoute(), ButtonKind.Primary, Theme.GlyphAdd);
+            _btnAddRoute.MinimumSize = new Size(Ui.Px(130), 0);
+            _tbRoute = Input(routes, L.T("住宅的 IP 或域名，例如 203.0.113.7 或 res.example.com", "The residential's IP or domain, e.g. 203.0.113.7 or res.example.com"), out _inputs[2], _btnAddRoute);
             _hintRoute = Hint(rw);
             routes.Add(_hintRoute);
             _body.Controls.Add(routes);
+            // The body's scroll range leaves its own padding out (a FlowLayoutPanel's): scrolled to
+            // the end, the last card's bottom edge stayed under the bar. This room puts it back.
+            _body.Controls.Add(new Panel { Width = 1, Height = Ui.Px(16) + Ui.Px(4), Margin = Padding.Empty });
 
             // bottom: what 保存并生效 will do (or the result), and the buttons
             _bottom = new Panel { Dock = DockStyle.Bottom, Height = Ui.Px(120), BackColor = Theme.Rail };
@@ -246,13 +239,21 @@ namespace ClashGuard
             _tbJump.TextChanged += (s, e) => PreviewJump();
             _tbExit.TextChanged += (s, e) => PreviewExit();
             _tbRoute.TextChanged += (s, e) => PreviewRoute();
-            _tbJump.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; AddJump(); } };
-            _tbRoute.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; AddRoute(); } };
-            _tbExpiry.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SaveExpiry(); } };
-            _tbQuota.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SaveQuota(); } };
+            _tbJump.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; AddJump(); } else if (e.KeyCode == Keys.Escape && _ed != null && _ed.Chain) { e.SuppressKeyPress = true; ShowInput(0, false); } };
+            _tbExit.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; _btnAddExit.PerformClick(); } else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; ShowInput(1, false); } };
+            _tbRoute.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; AddRoute(); } else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; ShowInput(2, false); } };
             _lstJumps.SelectedIndexChanged += (s, e) => UpdateButtons();
-            _lstExits.SelectedIndexChanged += (s, e) => { UpdateButtons(); ShowExpiry(); ShowQuota(); };
+            _lstExits.SelectedIndexChanged += (s, e) => UpdateButtons();
             _lstRoutes.SelectedIndexChanged += (s, e) => UpdateButtons();
+            _lstJumps.ActionClick += (i, id) => { if (id == "use") UseJump(); else if (id == "remove") RemoveJump(); };
+            _lstExits.ActionClick += (i, id) => { if (id == "use") UseExit(); else if (id == "replace") OpenReplace(); else if (id == "remove") RemoveExit(); };
+            _lstRoutes.ActionClick += (i, id) => { if (id == "remove") RemoveRoute(); };
+            _lstJumps.RowDoubleClick += i => UseJump();
+            _lstExits.RowDoubleClick += i => UseExit();
+            _lstJumps.Reordered += MoveJump;
+            _lstJumps.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) RemoveJump(); else if (e.KeyCode == Keys.Enter) UseJump(); };
+            _lstExits.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) RemoveExit(); else if (e.KeyCode == Keys.Enter) UseExit(); };
+            _lstRoutes.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) RemoveRoute(); };
             _clipTimer.Tick += (s, e) => CheckClipboard();
             _clipTimer.Start();
             _liveRetry.Tick += (s, e) =>
@@ -262,6 +263,8 @@ namespace ClashGuard
                 else if (_liveState != 2) _liveRetry.Stop();
             };
 
+            // the add boxes open with 添加 (the jump box stays open while there is no jump: Render)
+            foreach (Control c in _inputs) c.Visible = false;
             Reload();
             Center();
             LayoutBottom();
@@ -370,57 +373,71 @@ namespace ClashGuard
         EntryRow Describe(object o)
         {
             var j = o as JumpEntry;
-            if (j != null && j.Auto) return DescribeAuto(j);
             if (j != null)
+            {
+                var acts = new List<RowAction>();
+                if (CanUseJump(j)) acts.Add(new RowAction("use", Theme.GlyphCheck, L.T("使用", "Use")));
+                if (CanRemoveJump(j)) acts.Add(new RowAction("remove", Theme.GlyphDelete, L.T("删除", "Delete"), true));
                 return WithDelay(new EntryRow
                 {
                     Title = j.Name,
-                    Detail = j.Dead ? L.T("验收测试 9 使用的失效节点，不会被选用，不可删除", "The dead node for acceptance check 9: never picked, cannot be deleted") : !j.IsProxy ? L.T("代理组", "A group") :
-                             j.Type + " · " + j.Server + ":" + j.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Detail = !j.IsProxy ? L.T("代理组", "A group") : j.Type + " · " + j.Server + ":" + j.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     Badge = j.InUse ? L.T("使用中", "In use") : j.Pending ? L.T("保存后使用", "After saving") : null,
                     BadgeMark = j.InUse ? Mark.Ok : Mark.Info,
-                    Dim = j.Dead,
+                    Actions = acts,
+                    Draggable = JumpsEditable && !_directView && _lstJumps.Items.Count > 1,
                 }, j.Name);
+            }
             var x = o as ExitEntry;
             if (x != null)
+            {
+                bool ok = !_busy && _ed != null && _ed.Problem == null;
+                var acts = new List<RowAction>();
+                if (ok && AfterExit != x.Name) acts.Add(new RowAction("use", Theme.GlyphCheck, L.T("使用", "Use")));
+                if (ok) acts.Add(new RowAction("replace", Theme.GlyphSwitch, L.T("更换地址", "Replace the address")));
+                if (ok && (_ed.Exits.Count > 1 || _ed.JumpOnlyOption)) acts.Add(new RowAction("remove", Theme.GlyphDelete, L.T("删除", "Delete"), true));
                 return WithDelay(new EntryRow
                 {
                     Title = x.Name,
                     Detail = L.T("住宅 SOCKS5 · ", "Residential SOCKS5 · ") + x.Host + ":" + x.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                             (x.User.Length > 0 ? L.T(" · 账号 ", " · user ") + x.User : L.T(" · 无账号", " · no user")) + ExpiryNote(x),
+                             (x.User.Length > 0 ? L.T(" · 账号 ", " · user ") + x.User : L.T(" · 无账号", " · no user")),
                     Badge = x.InUse ? L.T("使用中", "In use") : x.Pending ? L.T("保存后使用", "After saving") : null,
                     BadgeMark = x.InUse ? Mark.Ok : Mark.Info,
+                    Actions = acts,
                 }, x.Name);
+            }
             var r = o as RouteEntry;
             if (r != null)
-                return new EntryRow { Title = r.Host, Detail = r.IsExit ? L.T("住宅出口的地址，不可删除", "A residential exit's address: cannot be deleted") : L.T("经跳板连接", "Goes through the jump to reach it"), Badge = r.IsExit ? L.T("出口", "Exit") : null, BadgeMark = Mark.None };
+                return new EntryRow
+                {
+                    Title = r.Host, Detail = r.IsExit ? L.T("住宅出口的地址", "A residential exit's address") : L.T("经跳板连接", "Goes through the jump to reach it"),
+                    Badge = r.IsExit ? L.T("出口", "Exit") : null, BadgeMark = Mark.None,
+                    Actions = !_busy && !r.IsExit ? new List<RowAction> { new RowAction("remove", Theme.GlyphDelete, L.T("删除", "Delete"), true) } : null,
+                };
             return null;
         }
 
         /// <summary>The real jump nodes of the jump group (not the dead node, not 自动切换).</summary>
         int RealJumps { get { return _ed == null ? 0 : _ed.Jumps.Count(x => x.IsProxy && !x.Dead && !x.Auto); } }
 
-        /// <summary>
-        /// 跳板自动切换 in the jump list: shown in 链式代理 even before the profile has it (使用
-        /// adds it), dimmed in 直连, where the jump is the exit and switching would change its IP.
-        /// </summary>
-        EntryRow DescribeAuto(JumpEntry j)
-        {
-            string how = L.T("跳板失效时按顺序换用下一个，住宅出口 IP 不变", "When a jump fails, the next one is used in order; the residential exit IP stays");
-            string detail =
-                _directView ? L.T("直连模式下不可用：自动切换会改变出口 IP", "Not in Direct: switching would change the exit IP") :
-                j.Virtual && RealJumps < 2 ? L.T("添加第二个跳板后可用", "Available once there are two jumps") :
-                j.InUse && j.AutoNow != null ? L.T("当前经过「", "Now through \"") + j.AutoNow + L.T("」；", "\"; ") + how :
-                how;
-            return new EntryRow
-            {
-                Title = L.T("自动切换", "Automatic"),
-                Detail = detail,
-                Badge = j.InUse ? L.T("使用中", "In use") : j.Pending ? L.T("保存后使用", "After saving") : null,
-                BadgeMark = j.InUse ? Mark.Ok : Mark.Info,
-                Dim = _directView || (j.Virtual && RealJumps < 2),
-            };
-        }
+        /// <summary>Jumps can be picked, added, removed and moved now.</summary>
+        bool JumpsEditable { get { return !_busy && _ed != null && _ed.Problem == null && _ed.Chain && _ed.JumpProblem == null; } }
+
+        /// <summary>The jump-group member in use after 保存并生效 (the pick, else the one in use; null when unknown).</summary>
+        string AfterJump { get { return _switchJumpAfterSave ?? (_liveState == 1 ? _liveJumpNow : null); } }
+
+        /// <summary>The exit-group member in use after 保存并生效 (the pick, else the one in use; null when unknown).</summary>
+        string AfterExit { get { return _switchExitAfterSave ?? (_liveState == 1 ? _liveNow : null); } }
+
+        /// <summary>跳板自动切换 is used after 保存并生效.</summary>
+        bool AutoAfter { get { return _ed != null && _ed.AutoJumpGroup != null && AfterJump == _ed.AutoJumpGroup; } }
+
+        /// <summary>跳板自动切换 is in use now.</summary>
+        bool AutoLive { get { return _liveState == 1 && _ed != null && _ed.AutoJumpGroup != null && _liveJumpNow == _ed.AutoJumpGroup; } }
+
+        bool CanUseJump(JumpEntry j) { return JumpsEditable && j != null && !j.Dead && !j.Auto && AfterJump != j.Name; }
+
+        bool CanRemoveJump(JumpEntry j) { return JumpsEditable && j != null && !j.Dead && !j.Auto && _ed.JumpOrder.Count > 1; }
 
         EntryRow WithDelay(EntryRow row, string name)
         {
@@ -440,7 +457,7 @@ namespace ClashGuard
             StatusLine hint = jumps ? _hintJump : _hintExit;
             if (_preview) { SetHint(hint, null, L.T("预览模式不测速。", "No speed tests in preview mode.")); return; }
             if (_liveState == 0) { SetHint(hint, null, L.T("正在读取当前线路，请稍后再测速。", "Reading the current route; test speed in a moment.")); return; }
-            if (_liveState != 1) { SetHint(hint, false, L.T("无法连接 Clash 内核，暂时无法测速，请确认 Clash Verge 已启动。", "Cannot reach the Clash core, so speed tests cannot run. Make sure Clash Verge is running.")); return; }
+            if (_liveState != 1) { SetHint(hint, false, L.T("无法连接内核，暂时无法测速", "Cannot reach the core, so speed tests cannot run")); return; }
             List<string> names = jumps ? _ed.Jumps.Where(j => !j.Dead && j.IsProxy).Select(j => j.Name).ToList()
                                        : _ed.Exits.Select(x => x.Name).ToList();
             List<string> live = jumps ? _liveJumps : _liveExits;
@@ -472,9 +489,7 @@ namespace ClashGuard
                     });
                 });
             }
-            SetHint(hint, null, started == 0 ? L.T("没有可测速的节点（新添加的节点需先「保存并生效」）。", "No node to test (new ones need Save and apply first).") :
-                jumps ? L.T("测量经该跳板访问网站的耗时，仅测速，不切换线路。", "Measures how long a site takes to open through this jump. It only tests and does not switch the jump in use.")
-                      : L.T("测量经当前跳板和该住宅访问网站的耗时，仅测速，不切换线路。", "Measures how long a site takes to open through the current jump and then this residential. It only tests and does not switch the residential in use."));
+            SetHint(hint, null, started == 0 ? L.T("没有可测速的节点（新添加的节点需先保存）", "No node to test (new ones need saving first)") : "");
             _lstJumps.Invalidate();
             _lstExits.Invalidate();
             UpdateButtons();
@@ -483,14 +498,82 @@ namespace ClashGuard
         /// <summary>A text box with its buttons on the right, filling the section width.</summary>
         static TextBox Input(Section s, string placeholder, params FlatButton[] buttons)
         {
+            Control row;
+            return Input(s, placeholder, out row, buttons);
+        }
+
+        /// <summary>The same, and the row they are in.</summary>
+        static TextBox Input(Section s, string placeholder, out Control row, params FlatButton[] buttons)
+        {
             int bw = 0;
             foreach (FlatButton b in buttons) bw += b.Width + Ui.Px(8);
             var box = new InputBox(s.ContentWidth - bw, placeholder) { Margin = Padding.Empty };
-            var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 0, 0, 2) };
-            row.Controls.Add(box);
-            foreach (FlatButton b in buttons) { b.Margin = Ui.Pad(8, 1, 0, 0); row.Controls.Add(b); }
-            s.Add(row);
+            var r = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 0, 0, 2) };
+            r.Controls.Add(box);
+            foreach (FlatButton b in buttons) { b.Margin = Ui.Pad(8, 1, 0, 0); r.Controls.Add(b); }
+            s.Add(r);
+            row = r;
             return box.Box;
+        }
+
+        /// <summary>A label with a switch after it, for a card's header.</summary>
+        static Control Labeled(string text, ToggleSwitch toggle)
+        {
+            var l = new Label { Text = text, AutoSize = true, Font = Theme.Body, ForeColor = Theme.Muted, UseMnemonic = false };
+            int h = Ui.Px(32);
+            var p = new Panel { Height = h };
+            p.Controls.Add(l);
+            p.Controls.Add(toggle);
+            Size ls = l.PreferredSize;
+            l.Location = new Point(0, (h - ls.Height) / 2);
+            toggle.Location = new Point(ls.Width + Ui.Px(8), (h - toggle.Height) / 2);
+            p.Width = toggle.Right + Ui.Px(8);
+            l.Click += (s, e) => { if (toggle.Enabled) toggle.Focus(); };
+            return p;
+        }
+
+        /// <summary>The 添加 button in a card's header: shows the card's box, or (取消) hides it.</summary>
+        FlatButton Opener(int k)
+        {
+            var b = Btn(L.T("取消", "Cancel"), (s, e) =>
+            {
+                bool open = _openers[k].Glyph == Theme.GlyphCancel;
+                if (!open && k == 1) _replaceExit = null;
+                ShowInput(k, !open);
+            }, ButtonKind.Secondary, Theme.GlyphCancel);
+            b.MinimumSize = new Size(b.Width, 0); // as wide as 取消 and 添加 both: the header does not move
+            b.Text = L.T("添加", "Add");
+            b.Glyph = Theme.GlyphAdd;
+            return b;
+        }
+
+        /// <summary>
+        /// Shows or hides the box of card <paramref name="k"/> (0 jumps, 1 residentials, 2 routes).
+        /// Hidden, it is emptied; the residential box goes back to 添加 (from 更换).
+        /// </summary>
+        void ShowInput(int k, bool show)
+        {
+            Control row = _inputs[k];
+            if (row == null) return;
+            bool always = k == 0 && _ed != null && _ed.Problem == null && !_ed.Chain; // 只用住宅: the box is how a jump comes in
+            if (!show && !always)
+            {
+                TextBox box = k == 0 ? _tbJump : k == 1 ? _tbExit : _tbRoute;
+                if (box.Text.Length > 0) box.Clear();
+                if (k == 1) _replaceExit = null;
+                SetHint(k == 0 ? _hintJump : k == 1 ? _hintExit : _hintRoute, null, "");
+            }
+            if (k == 1 && show && _replaceExit == null) { _btnAddExit.Text = L.T("添加", "Add"); _btnAddExit.Glyph = Theme.GlyphAdd; }
+            row.Visible = show || always;
+            _openers[k].Text = show ? L.T("取消", "Cancel") : L.T("添加", "Add");
+            _openers[k].Glyph = show ? Theme.GlyphCancel : Theme.GlyphAdd;
+            _body.PerformLayout();
+            _body.Invalidate(true);
+            if (show)
+            {
+                _body.ScrollControlIntoView(row);
+                (k == 0 ? _tbJump : k == 1 ? _tbExit : _tbRoute).Focus();
+            }
         }
 
         static FlatButton Btn(string text, EventHandler click, ButtonKind kind = ButtonKind.Secondary, char glyph = '\0')
@@ -553,12 +636,12 @@ namespace ClashGuard
                 try { _ed.AddUdpGuard(); }
                 catch (Exception e) { App.Log("udp guard: " + e.Message); }
             }
-            // Claude 闸门 is on but Claude's rules go straight to the exit group: add the group it
-            // switches (pending too; Claude keeps going through the same exit until it acts).
-            if (_ed != null && _ed.Problem == null && ClaudeGate.Enabled && _ed.ClaudeGateMissing)
+            // AI 闸门 is on but a service's rules go straight to the exit group, or it has none yet: add
+            // the groups it switches (pending too; the services keep going through the same exit until it acts).
+            if (_ed != null && _ed.Problem == null && AiGate.Enabled && _ed.AiGateMissing)
             {
-                try { _ed.AddClaudeGate(); }
-                catch (Exception e) { App.Log("claude gate group: " + e.Message); }
+                try { _ed.AddAiGates(); }
+                catch (Exception e) { App.Log("ai gate groups: " + e.Message); }
             }
             SetHint(_hintJump, null, "");
             SetHint(_hintExit, null, "");
@@ -638,7 +721,9 @@ namespace ClashGuard
         List<string> PendingItems()
         {
             var items = _ed != null ? new List<string>(_ed.Changes) : new List<string>();
-            if (_switchJumpAfterSave != null) items.Add(L.T("切换到", "Switch to ") + JumpLabel(_switchJumpAfterSave));
+            // (turning 自动切换 on when it was just added is that one change)
+            if (_switchJumpAfterSave != null && !(_switchJumpAfterSave == _ed.AutoJumpGroup && _ed.AutoJumpAddedNow))
+                items.Add(SwitchJumpText(_switchJumpAfterSave));
             if (_switchExitAfterSave != null) items.Add(L.T("切换到", "Switch to ") + ExitLabel(_switchExitAfterSave));
             return items;
         }
@@ -658,6 +743,14 @@ namespace ClashGuard
                 if (n == 1 || _lbStatus.Fits(t, 2)) return t;
             }
             return head + L.T(items.Count + " 项", items.Count + " changes");
+        }
+
+        /// <summary>The result of 保存并生效: what it did, on one line, or one line each.</summary>
+        static string Applied(List<string> items)
+        {
+            if (items.Count == 0) return L.T("已生效", "Applied");
+            if (items.Count == 1) return L.T("已生效：", "Applied: ") + items[0];
+            return L.T("已生效：\n• ", "Applied:\n• ") + string.Join("\n• ", items);
         }
 
         /// <summary>A way out as a path: through <paramref name="jump"/> (null: unknown) to the exit-group member.</summary>
@@ -710,10 +803,10 @@ namespace ClashGuard
         {
             known = false;
             if (_ed == null || _ed.Problem != null) return "";
-            if (_preview && _liveState != 1) return L.T("预览模式，不读取 Clash 内核", "Preview mode: the Clash core is not read");
+            if (_preview && _liveState != 1) return L.T("预览模式，不读取内核", "Preview mode: the core is not read");
             if (_liveState == 0) return L.T("正在读取…", "Reading…");
-            if (_liveState == 2) return L.T("无法连接 Clash 内核，连接恢复后自动刷新", "Cannot reach the Clash core; refreshes once it connects");
-            if (_liveNow == null) return L.T("Clash 内核未返回正在使用的节点", "The Clash core did not return the node in use");
+            if (_liveState == 2) return L.T("无法连接内核，连接恢复后自动刷新", "Cannot reach the core; refreshes once it connects");
+            if (_liveNow == null) return L.T("内核未返回正在使用的节点", "The core did not return the node in use");
             known = true;
             return "";
         }
@@ -740,7 +833,11 @@ namespace ClashGuard
             _body.Enabled = ok;
 
             _lstJumps.Visible = !direct;
-            _jumpListRow.Visible = !direct;
+            _autoBox.Visible = !direct && !_directView;
+            _btnTestJumps.Visible = _openers[0].Visible = !direct;
+            if (direct && !_inputs[0].Visible) _inputs[0].Visible = true; // 只用住宅: the box is how a jump comes in
+            else if (!direct && _inputs[0].Visible && _openers[0].Glyph != Theme.GlyphCancel) _inputs[0].Visible = false;
+            _tgAuto.Checked = AutoAfter;
             _secJump.Title = _directView ? L.T("直连节点", "Direct nodes") : L.T("跳板节点", "Jump nodes");
             // The residential card stays in 直连 too (only its line changes): the page keeps its shape.
             _lbExitHelp.Text = _directView ? L.T("直连模式不使用住宅出口。选择「链式代理」后生效。", "Direct does not use a residential exit. They apply once Chained is picked.")
@@ -769,17 +866,16 @@ namespace ClashGuard
             _lstJumps.Items.Clear();
             if (chain)
             {
-                // 自动切换 not in the profile yet: offered in its place, before the dead node.
-                bool virt = jumpsOk && _ed.AutoJumpGroup == null;
+                // The jumps in their order (the dead node and 自动切换 are not listed: 自动切换 is the
+                // switch above, and the jump it uses now is the one in use).
+                bool autoLive = AutoLive;
                 foreach (JumpEntry j in _ed.Jumps)
                 {
-                    if (virt && j.Dead) { _lstJumps.Items.Add(new JumpEntry { Auto = true, Virtual = true }); virt = false; }
-                    j.InUse = _liveState == 1 && _liveJumpNow != null && j.Name == _liveJumpNow;
+                    if (j.Dead || j.Auto) continue;
+                    j.InUse = _liveState == 1 && _liveJumpNow != null && (j.Name == _liveJumpNow || (autoLive && j.Name == _liveAutoNow));
                     j.Pending = j.Name == _switchJumpAfterSave;
-                    if (j.Auto) j.AutoNow = _liveAutoNow;
                     _lstJumps.Items.Add(j);
                 }
-                if (virt) _lstJumps.Items.Add(new JumpEntry { Auto = true, Virtual = true });
             }
             if (jsel >= 0 && jsel < _lstJumps.Items.Count) _lstJumps.SelectedIndex = jsel;
             _lstJumps.EndUpdate();
@@ -787,7 +883,6 @@ namespace ClashGuard
             {
                 _lbJumpHelp.Text = L.T("当前没有跳板。粘贴跳板的分享链接，点击「改成链式代理」并保存后，线路变为 本机 → 跳板 → 住宅。", "There is no jump now. Paste a jump's share link, click Switch to Chained and save, and it becomes PC → jump → residential.");
                 _lbJumpHelp.ForeColor = Theme.Muted;
-                _lbJumpAdd.Text = L.T("跳板分享链接", "Jump share link");
                 _btnAddJump.Text = L.T("改成链式代理", "Switch to Chained");
             }
             else
@@ -796,7 +891,6 @@ namespace ClashGuard
                 // list): the route rows and 「使用中」 say the rest.
                 _lbJumpHelp.Text = ok && _ed.JumpProblem != null ? _ed.JumpProblem : "";
                 _lbJumpHelp.ForeColor = Theme.BadText;
-                _lbJumpAdd.Text = _directView ? L.T("添加节点：粘贴分享链接", "Add a node: paste a share link") : L.T("添加跳板：粘贴分享链接", "Add a jump: paste a share link");
                 _btnAddJump.Text = L.T("添加", "Add");
             }
             _lbJumpHelp.Visible = _lbJumpHelp.Text.Length > 0;
@@ -813,14 +907,14 @@ namespace ClashGuard
                 }
             if (sel >= 0 && sel < _lstExits.Items.Count) _lstExits.SelectedIndex = sel;
             else if (_lstExits.Items.Count == 1) _lstExits.SelectedIndex = 0;
-            _lstExits.EmptyText = ok && _ed.JumpOnlyOption ? L.T("尚未添加住宅出口。在下方粘贴住宅地址后点击「添加为新出口」", "No residential exit yet. Paste a residential below and click Add as new exit") : L.T("尚未添加住宅出口", "No residential exits yet");
+            _lstExits.EmptyText = ok && _ed.JumpOnlyOption ? L.T("尚未添加住宅出口，点击右上角「添加」", "No residential exit yet: click Add above") : L.T("尚未添加住宅出口", "No residential exits yet");
             _lstExits.EndUpdate();
 
             _lstRoutes.BeginUpdate();
             _lstRoutes.Items.Clear();
             if (ok) foreach (RouteEntry r in _ed.Routes) _lstRoutes.Items.Add(r);
             _lstRoutes.EndUpdate();
-            _lbRouteHelp.Text = L.T("AdsPower 等指纹浏览器中直接配置了住宅代理时，在此添加该住宅的地址，浏览器连接它时将先经过跳板。","If a browser like AdsPower has a residential proxy filled in directly, add that residential's address here, and the browser goes through the jump to reach it.");
+            _lbRouteHelp.Text = L.T("AdsPower 等指纹浏览器中直接填写的住宅地址，连接时先经过跳板。", "Residential addresses filled in directly in a browser like AdsPower; they are reached through the jump.");
 
             if (Pending)
             {
@@ -843,28 +937,19 @@ namespace ClashGuard
         {
             bool ok = !_busy && _ed != null && _ed.Problem == null;
             bool jumps = ok && _ed.Chain && _ed.JumpProblem == null;
-            var j = _lstJumps.SelectedItem as JumpEntry;
             var x = _lstExits.SelectedItem as ExitEntry;
-            var r = _lstRoutes.SelectedItem as RouteEntry;
-            // 用这个 on the one in use takes back a pending switch.
-            _btnUseJump.Enabled = jumps && j != null && !j.Dead &&
-                                  (j.Auto ? !_directView && (j.Virtual ? RealJumps >= 2 : true) : true) &&
-                                  (j.InUse ? _switchJumpAfterSave != null : j.Virtual || j.Name != _switchJumpAfterSave);
-            _btnRemoveJump.Enabled = jumps && j != null && !j.Dead && !j.Virtual;
             _btnAddJump.Enabled = jumps || (ok && !_ed.Chain);
+            _openers[0].Enabled = _btnAddJump.Enabled;
+            // 自动切换: needs two jumps to switch between (it can always be turned off)
+            _tgAuto.Enabled = jumps && !_directView && (AutoAfter || RealJumps >= 2);
+            _tips.SetToolTip(_autoBox, _tgAuto.Enabled || !jumps ? L.T("跳板失效时按列表顺序换用下一个，住宅出口 IP 不变。拖动跳板可调整顺序。", "When a jump fails, the next one in the list is used; the residential exit IP stays. Drag the jumps to change the order.")
+                                                              : L.T("添加第二个跳板后可用", "Available once there are two jumps"));
             _tbJump.Enabled = _btnAddJump.Enabled;
             _rbOnly.Enabled = jumps;
             _rbVia.Enabled = jumps && _ed.Exits.Count > 0;
-            _btnUseExit.Enabled = ok && x != null && (x.InUse ? _switchExitAfterSave != null : x.Name != _switchExitAfterSave);
-            // The last residential may go when 「只用跳板」 is there to fall back on.
-            _btnRemoveExit.Enabled = ok && x != null && (_ed.Exits.Count > 1 || _ed.JumpOnlyOption);
-            _btnAddExit.Enabled = ok;
-            _btnExit.Enabled = ok && (x != null || _ed.Exits.Count == 1);
-            _btnExpiry.Enabled = _tbExpiry.Enabled = ok && x != null;
-            _btnQuota.Enabled = _tbQuota.Enabled = ok && x != null;
+            _btnAddExit.Enabled = _openers[1].Enabled = ok;
             _tgSaver.Enabled = jumps && !_directView;
-            _btnRemoveRoute.Enabled = ok && r != null && !r.IsExit;
-            _btnAddRoute.Enabled = ok;
+            _btnAddRoute.Enabled = _openers[2].Enabled = ok;
             _btnTestJumps.Enabled = jumps && _testsRunning == 0;
             _btnTestExits.Enabled = ok && _testsRunning == 0 && _ed.Exits.Count > 0;
             _btnTestJumps.Text = _btnTestExits.Text = _testsRunning > 0 ? L.T("测速中…", "Testing…") : L.T("测速", "Test speed");
@@ -879,6 +964,11 @@ namespace ClashGuard
         {
             string t = _tbJump.Text.Trim();
             if (t.Length == 0) { SetHint(_hintJump, null, ""); return; }
+            if (Subscription.IsUrl(t))
+            {
+                SetHint(_hintJump, true, L.T("订阅地址：点击「添加」下载，再勾选要添加的节点", "A subscription address: click Add to download it, then tick the nodes to add"));
+                return;
+            }
             try
             {
                 JumpNode n = LinkParser.ParseJump(t);
@@ -890,6 +980,7 @@ namespace ClashGuard
         void AddJump()
         {
             if (!_btnAddJump.Enabled) return;
+            if (Subscription.IsUrl(_tbJump.Text)) { ImportSubscription(_tbJump.Text.Trim()); return; }
             try
             {
                 JumpNode n = LinkParser.ParseJump(_tbJump.Text);
@@ -898,39 +989,154 @@ namespace ClashGuard
                 if (toChain) _ed.SwitchToChain(new[] { n });
                 else sameServer = _ed.AddJump(n);
                 _addedJumps.Add(n.Name);
-                _tbJump.Clear();
+                ShowInput(0, false);
                 SetHint(_hintJump, true, toChain
-                    ? L.T("将改为链式代理（跳板「", "Switches to Chained (jump \"") + n.Name + L.T("」），点击「保存并生效」后写入配置", "\"); click Save and apply to write it")
-                    : L.T("已加入「", "Added \"") + n.Name + L.T("」", "\"") + (sameServer != null ? L.T("（与「", " (on the same server as \"") + sameServer + L.T("」为同一服务器、不同账号）", "\" with another account)") : "") +
-                      L.T("，点击「保存并生效」后写入配置", "; click Save and apply to write it"));
+                    ? L.T("将改为链式代理（跳板「", "Switches to Chained (jump \"") + n.Name + L.T("」）", "\")")
+                    : L.T("已加入「", "Added \"") + n.Name + L.T("」", "\"") + (sameServer != null ? L.T("（与「", " (on the same server as \"") + sameServer + L.T("」为同一服务器、不同账号）", "\" with another account)") : ""));
             }
             catch (FormatException e) { SetHint(_hintJump, false, L.T("无法识别：", "Not recognized: ") + e.Message); }
             catch (Exception e) { SetHint(_hintJump, false, e.Message); }
             Render();
         }
 
+        bool _fetching;
+
+        /// <summary>A subscription address in the jump box: downloaded, then the nodes ticked are added as jumps.</summary>
+        void ImportSubscription(string url)
+        {
+            if (_fetching) return;
+            _fetching = true;
+            _btnAddJump.Enabled = false;
+            SetHint(_hintJump, null, L.T("正在下载订阅…", "Downloading the subscription…"));
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                List<JumpNode> nodes = null;
+                int unknown = 0;
+                string err = null;
+                try { nodes = Subscription.Parse(Subscription.Fetch(url), out unknown); }
+                catch (Exception e) { err = Updater.Explain(e); App.Log("subscription: " + e.Message); }
+                if (IsDisposed) return;
+                try { BeginInvoke((Action)(() => AfterFetch(url, nodes, unknown, err))); } catch (InvalidOperationException) { }
+            });
+        }
+
+        void AfterFetch(string url, List<JumpNode> nodes, int unknown, string err)
+        {
+            _fetching = false;
+            Render();
+            if (err != null) { SetHint(_hintJump, false, L.T("无法下载订阅：", "Could not download the subscription: ") + err); return; }
+            if (nodes.Count == 0)
+            {
+                SetHint(_hintJump, false, L.T("订阅中没有可识别的节点", "No node in the subscription was recognized") + (unknown > 0 ? L.T("（", " (") + unknown + L.T(" 条无法识别）", " not understood)") : ""));
+                return;
+            }
+            string host = url;
+            try { host = new Uri(url).Host; } catch { }
+            List<JumpNode> picked = SubscriptionPicker.Pick(FindForm(), nodes, L.T("订阅：", "Subscription: ") + host);
+            if (picked == null || picked.Count == 0) { SetHint(_hintJump, null, ""); return; }
+            int added = 0, known = 0;
+            bool toChain = !_ed.Chain;
+            foreach (JumpNode n in picked)
+            {
+                try
+                {
+                    if (toChain && added == 0) _ed.SwitchToChain(new[] { n });
+                    else _ed.AddJump(n);
+                    _addedJumps.Add(n.Name);
+                    added++;
+                }
+                catch (InvalidOperationException) { known++; }
+                catch (Exception e) { App.Log("subscription node " + n.Name + ": " + e.Message); known++; }
+            }
+            if (added > 0) ShowInput(0, false);
+            SetHint(_hintJump, added > 0,
+                added == 0 ? L.T("所选节点均已在列表中", "The ticked nodes are on the list already")
+                : (toChain ? L.T("将改为链式代理，", "Switches to Chained; ") : "") + L.T("已加入 ", "added ") + added + L.T(" 个节点", added == 1 ? " node" : " nodes") +
+                  (known > 0 ? L.T("（", " (") + known + L.T(" 个已在列表中）", " already on the list)") : ""));
+            Render();
+        }
+
         void RemoveJump()
         {
             var j = _lstJumps.SelectedItem as JumpEntry;
-            if (j == null || !_btnRemoveJump.Enabled) return;
-            if (j.Auto) { RemoveAuto(j); return; }
+            if (!CanRemoveJump(j)) return;
             try
             {
+                bool direct = _liveState == 1 && j.Name == _liveJumpNow && _switchJumpAfterSave == null; // in use itself, not through 自动切换
                 _ed.RemoveJump(j.Name);
                 _addedJumps.Remove(j.Name);
                 if (_switchJumpAfterSave == j.Name) _switchJumpAfterSave = null;
-                JumpEntry next = _ed.Jumps.FirstOrDefault(x => !x.Dead);
-                SetHint(_hintJump, true, L.T("已删除「", "Deleted \"") + j.Name + L.T("」，点击「保存并生效」后写入配置", "\"; click Save and apply to write it") +
-                    (j.InUse && next != null && _switchJumpAfterSave == null ? L.T("（保存后改用", " (after saving, uses ") + JumpLabel(next.Name) + L.T("）", ")") : ""));
+                JumpEntry next = _ed.Jumps.FirstOrDefault(x => !x.Dead && !x.Auto);
+                SetHint(_hintJump, true, L.T("已删除「", "Deleted \"") + j.Name + L.T("」", "\"") +
+                    (direct && next != null ? L.T("，保存后改用", "; after saving, uses ") + JumpLabel(next.Name) : ""));
             }
             catch (Exception e) { SetHint(_hintJump, false, e.Message); }
             Render();
         }
 
+        /// <summary>A jump dragged to another place in the list: the order 自动切换 tries them in.</summary>
+        void MoveJump(int from, int to)
+        {
+            var j = from >= 0 && from < _lstJumps.Items.Count ? _lstJumps.Items[from] as JumpEntry : null;
+            if (j == null || !JumpsEditable) return;
+            try { _ed.MoveJump(j.Name, to); }
+            catch (Exception e) { SetHint(_hintJump, false, e.Message); }
+            Render();
+            int at = _ed.JumpOrder.IndexOf(j.Name);
+            if (at >= 0 && at < _lstJumps.Items.Count) _lstJumps.SelectedIndex = at;
+        }
+
+        /// <summary>
+        /// The 自动切换 switch: on, the jump group uses the fallback group of the jumps (added to the
+        /// profile the first time); off, the jump it uses now (or the one in use before) stays.
+        /// </summary>
+        void ToggleAuto()
+        {
+            if (!JumpsEditable || _directView || !_tgAuto.Enabled) return;
+            if (!AutoAfter)
+            {
+                string name = _ed.AutoJumpGroup;
+                if (name == null)
+                {
+                    try { name = _ed.AddAutoJump(); }
+                    catch (Exception e) { SetHint(_hintJump, false, e.Message); Render(); return; }
+                }
+                _switchJumpAfterSave = _liveState == 1 && _liveJumpNow == name ? null : name;
+                // with an IP-whitelisted residential, every jump's IP must be on its list
+                bool whitelist = _ed.Exits.Any(x => x.User.Length == 0);
+                SetHint(_hintJump, null, L.T("跳板失效时按列表顺序换用下一个，可拖动调整顺序", "A failed jump gives way to the next in the list; drag to change the order") +
+                    (whitelist ? L.T("；住宅使用 IP 白名单时，需将所有跳板的 IP 加入白名单", "; with an IP-whitelisted residential, every jump's IP must be on the list") : ""));
+            }
+            else
+            {
+                string live = _liveState == 1 ? _liveJumpNow : null;
+                string keep = live != null && live != _ed.AutoJumpGroup ? live : ConcreteJump();
+                _switchJumpAfterSave = keep == null || keep == live ? null : keep;
+                DropUnusedAuto();
+                SetHint(_hintJump, null, "");
+            }
+            Render();
+        }
+
+        /// <summary>跳板自动切换 added in this session but no longer picked: taken out again, so it is no change.</summary>
+        void DropUnusedAuto()
+        {
+            if (_ed == null || !_ed.AutoJumpAddedNow || AfterJump == _ed.AutoJumpGroup) return;
+            try { _ed.RemoveAutoJump(); }
+            catch (Exception e) { App.Log("auto jump: " + e.Message); }
+        }
+
         string JumpLabel(string name)
         {
-            if (name != null && _ed != null && name == _ed.AutoJumpGroup) return L.T("「跳板自动切换」", "\"automatic jump switching\"");
+            if (name != null && _ed != null && name == _ed.AutoJumpGroup) return L.T("跳板自动切换", "automatic jump switching");
             return (_directView ? L.T("节点「", "node \"") : L.T("跳板「", "jump \"")) + name + L.T("」", "\"");
+        }
+
+        /// <summary>A jump switch as one pending change.</summary>
+        string SwitchJumpText(string name)
+        {
+            if (_ed != null && name == _ed.AutoJumpGroup) return ProfileEditor.AutoOnText;
+            return (AutoLive ? L.T("关闭跳板自动切换，改用", "Turn automatic jump switching off and use ") : L.T("切换到", "Switch to ")) + JumpLabel(name);
         }
 
         /// <summary>The first real jump: what 自动切换 uses now when known, else the first in the list.</summary>
@@ -942,54 +1148,15 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// 使用 on 自动切换: the first time it adds the fallback group to the profile (pending, like
-        /// every edit); then it is picked like a jump. With an IP-whitelisted residential, every
-        /// jump's IP must be on the list: said in the hint.
-        /// </summary>
-        void UseAuto(JumpEntry j)
-        {
-            if (_directView) { SetHint(_hintJump, false, L.T("直连模式下不可使用自动切换：节点即出口，切换会改变出口 IP", "Not in Direct: the node is the exit, so switching would change the exit IP")); return; }
-            string name = j.Name;
-            if (j.Virtual)
-            {
-                try { name = _ed.AddAutoJump(); }
-                catch (Exception e) { SetHint(_hintJump, false, e.Message); Render(); return; }
-            }
-            _switchJumpAfterSave = j.InUse ? null : name;
-            bool whitelist = _ed.Exits.Any(x => x.User.Length == 0);
-            SetHint(_hintJump, true, j.InUse ? "" :
-                L.T("保存并生效后，跳板失效时按顺序自动换用下一个，住宅出口 IP 不变", "After Save and apply, a failed jump is replaced by the next one in order; the residential exit IP stays") +
-                (whitelist ? L.T("；住宅使用 IP 白名单时，需将所有跳板的 IP 加入白名单", "; with an IP-whitelisted residential, every jump's IP must be on the list") : ""));
-            Render();
-        }
-
-        /// <summary>删除 on 自动切换: its group leaves the profile; if it was in use, the jump it used stays in use.</summary>
-        void RemoveAuto(JumpEntry j)
-        {
-            try
-            {
-                _ed.RemoveAutoJump();
-                if (_switchJumpAfterSave == j.Name) _switchJumpAfterSave = null;
-                string keep = j.InUse ? ConcreteJump() : null;
-                if (keep != null) _switchJumpAfterSave = keep;
-                SetHint(_hintJump, true, L.T("已移除跳板自动切换", "Automatic jump switching removed") +
-                    (keep != null ? L.T("，保存后固定使用", "; after saving it stays on ") + JumpLabel(keep) : "") +
-                    (_ed.Dirty ? L.T("，点击「保存并生效」后写入配置", "; click Save and apply to write it") : ""));
-            }
-            catch (Exception e) { SetHint(_hintJump, false, e.Message); }
-            Render();
-        }
-
-        /// <summary>
-        /// 「用这个」 on a jump: the jump the residentials (and 只用跳板) go through. It waits
-        /// for 保存并生效; the one in use takes back a pending switch.
+        /// 使用 on a jump: the jump the residentials (and 直连) go through, after 保存并生效; on the
+        /// one in use it takes back a pending switch. 自动切换 then is off.
         /// </summary>
         void UseJump()
         {
             var j = _lstJumps.SelectedItem as JumpEntry;
-            if (j == null || !_btnUseJump.Enabled) return;
-            if (j.Auto) { UseAuto(j); return; }
-            _switchJumpAfterSave = j.InUse ? null : j.Name;
+            if (!CanUseJump(j)) return;
+            _switchJumpAfterSave = _liveState == 1 && j.Name == _liveJumpNow ? null : j.Name;
+            DropUnusedAuto();
             SetHint(_hintJump, null, "");
             Render();
         }
@@ -1034,6 +1201,7 @@ namespace ClashGuard
             string jp = _switchJumpAfterSave ?? (_liveState == 1 ? _liveJumpNow : null);
             string fixedJump = jp != null && jp == _ed.AutoJumpGroup ? ConcreteJump() : null;
             if (fixedJump != null) _switchJumpAfterSave = fixedJump == _liveJumpNow ? null : fixedJump;
+            DropUnusedAuto();
             PickExit(_ed.JumpGroup);
             if (fixedJump != null)
                 SetHint(_hintMode, null, L.T("直连模式不使用跳板自动切换，保存后固定使用", "Direct does not use automatic jump switching; after saving it stays on ") + JumpLabel(fixedJump));
@@ -1076,19 +1244,30 @@ namespace ClashGuard
             return x;
         }
 
+        /// <summary>更换 on a residential row: the box below the list takes its new address.</summary>
+        void OpenReplace()
+        {
+            var x = _lstExits.SelectedItem as ExitEntry;
+            if (x == null || _busy) return;
+            _replaceExit = x.Name;
+            _btnAddExit.Text = L.T("更换", "Replace");
+            _btnAddExit.Glyph = Theme.GlyphSwitch;
+            ShowInput(1, true);
+            SetHint(_hintExit, null, L.T("更换「", "Replace \"") + x.Name + L.T("」的地址", "\" with a new address"));
+        }
+
         void ReplaceExit()
         {
-            if (!_btnExit.Enabled) return;
-            ExitEntry x = TargetExit();
+            if (!_btnAddExit.Enabled) return;
+            ExitEntry x = _replaceExit != null ? _ed.Exits.FirstOrDefault(e => e.Name == _replaceExit) : TargetExit();
             if (x == null) { SetHint(_hintExit, false, L.T("请先在上方列表中选中要更换的住宅出口", "First select the residential exit to replace in the list above")); return; }
             if (IsJumpLink(_tbExit.Text.Trim())) { SetHint(_hintExit, false, JumpLinkHere); return; }
             try
             {
                 Residential r = LinkParser.ParseResidential(_tbExit.Text);
                 _ed.ReplaceExit(x.Name, r);
-                _tbExit.Clear();
-                SetHint(_hintExit, true, (_ed.Exits.Count > 1 ? L.T("「", "\"") + x.Name + L.T("」", "\"") : L.T("住宅出口", "The residential exit")) + L.T("将更换为 ", " becomes ") + r.Host + ":" + r.Port +
-                    L.T("，点击「保存并生效」后写入配置", "; click Save and apply to write it"));
+                ShowInput(1, false);
+                SetHint(_hintExit, true, (_ed.Exits.Count > 1 ? L.T("「", "\"") + x.Name + L.T("」", "\"") : L.T("住宅出口", "The residential exit")) + L.T("将更换为 ", " becomes ") + r.Host + ":" + r.Port);
             }
             catch (FormatException e) { SetHint(_hintExit, false, L.T("无法识别：", "Not recognized: ") + e.Message); }
             catch (Exception e) { SetHint(_hintExit, false, e.Message); }
@@ -1105,12 +1284,12 @@ namespace ClashGuard
                 bool first = _ed.Exits.Count == 0;
                 string name = _ed.AddExit(r);
                 _addedExits.Add(name);
-                _tbExit.Clear();
+                ShowInput(1, false);
                 // The first residential of a 「只用跳板」 deploy is what it was added for: use it
                 // after the save (picking 「只用跳板」 again takes that back).
                 if (first) _switchExitAfterSave = name;
-                SetHint(_hintExit, true, L.T("已加入「", "Added \"") + name + L.T("」，点击「保存并生效」后写入配置", "\"; click Save and apply to write it") +
-                    (first ? L.T("，保存后改为链式代理（本机 → 跳板 → 住宅 → 网站）", "; after saving it switches to Chained (PC → jump → residential → site)") : ""));
+                SetHint(_hintExit, true, L.T("已加入「", "Added \"") + name + L.T("」", "\"") +
+                    (first ? L.T("，保存后改为链式代理", "; after saving it switches to Chained") : ""));
             }
             catch (FormatException e) { SetHint(_hintExit, false, L.T("无法识别：", "Not recognized: ") + e.Message); }
             catch (Exception e) { SetHint(_hintExit, false, e.Message); }
@@ -1120,15 +1299,16 @@ namespace ClashGuard
         void RemoveExit()
         {
             var x = _lstExits.SelectedItem as ExitEntry;
-            if (x == null || !_btnRemoveExit.Enabled) return;
+            if (x == null || _busy || _ed == null || !(_ed.Exits.Count > 1 || _ed.JumpOnlyOption)) return;
             try
             {
                 bool inUse = x.InUse;
                 _ed.RemoveExit(x.Name);
                 _addedExits.Remove(x.Name);
                 if (_switchExitAfterSave == x.Name) _switchExitAfterSave = null;
-                SetHint(_hintExit, true, L.T("已删除「", "Deleted \"") + x.Name + L.T("」，点击「保存并生效」后写入配置", "\"; click Save and apply to write it") +
-                    (!inUse ? "" : _ed.Exits.Count > 0 ? L.T("（保存后改用「", " (after saving, uses \"") + _ed.Exits[0].Name + L.T("」）", "\")") : L.T("（保存后改为直连）", " (after saving, switches to Direct)")));
+                if (_replaceExit == x.Name) ShowInput(1, false);
+                SetHint(_hintExit, true, L.T("已删除「", "Deleted \"") + x.Name + L.T("」", "\"") +
+                    (!inUse ? "" : _ed.Exits.Count > 0 ? L.T("，保存后改用「", "; after saving, uses \"") + _ed.Exits[0].Name + L.T("」", "\"") : L.T("，保存后改为直连", "; after saving, switches to Direct")));
             }
             catch (Exception e) { SetHint(_hintExit, false, e.Message); }
             Render();
@@ -1138,7 +1318,7 @@ namespace ClashGuard
         void UseExit()
         {
             var x = _lstExits.SelectedItem as ExitEntry;
-            if (x == null || !_btnUseExit.Enabled) return;
+            if (x == null || _busy || _ed == null || _ed.Problem != null || AfterExit == x.Name) return;
             PickExit(x.Name);
         }
 
@@ -1151,10 +1331,10 @@ namespace ClashGuard
         void ApplySwitches()
         {
             if (_liveState == 0) { Status(L.T("正在读取当前线路，请稍后再点击「保存并生效」。", "Reading the current route; click Save and apply in a moment.")); return; }
-            if (_liveState != 1 || _liveExits == null) { Status(L.T("无法连接 Clash 内核，暂时无法切换线路，请确认 Clash Verge 已启动后重试。", "Cannot reach the Clash core, so the route cannot be switched. Make sure Clash Verge is running and try again."), false); QueryLive(); return; }
+            if (_liveState != 1 || _liveExits == null) { Status(L.T("无法连接内核，暂时无法切换线路，请稍后重试。", "Cannot reach the core, so the route cannot be switched. Try again in a moment."), false); QueryLive(); return; }
             string jumpGroup = _ed.JumpGroup, exitGroup = _ed.ExitGroup;
             string jump = _switchJumpAfterSave, exit = _switchExitAfterSave;
-            string reload = L.T("尚未加载到 Clash：Clash Verge 可能仍在使用旧配置，请重启 Clash Verge 后重试", "Not loaded into Clash yet: Clash Verge may still use the old profile. Restart it and try again");
+            string reload = L.T("：内核尚未加载，请稍后重试", ": the core has not loaded it yet; try again in a moment");
             if (jump != null && (_liveJumps == null || !_liveJumps.Contains(jump))) { Status(JumpLabel(jump) + reload, false); return; }
             if (exit != null && !_liveExits.Contains(exit)) { Status(ExitLabel(exit) + reload, false); return; }
 
@@ -1163,7 +1343,7 @@ namespace ClashGuard
             if (exit != null) picks.Add(new KeyValuePair<string, string>(exitGroup, exit));
             List<string> residentials = _ed.Exits.Select(x => x.Name).ToList();
             string exitAfter = exit ?? _liveNow;
-            string done = (exitAfter != null ? L.T("已切换：", "Switched: ") + Route(exitAfter, jump ?? _liveJumpNow) : L.T("已切换到", "Switched to ") + JumpLabel(jump)) + "\n";
+            string done = Applied(PendingItems()) + "\n";
             string unreachable = L.T("海外出口测试未通过：", "The overseas exit did not test through: ") +
                 (jump != null || IsJumpOnly(exitAfter) ? L.T("该跳板可能无法连接", "this jump may be unreachable") : L.T("该住宅可能无法连接（账号密码错误或已过期）", "this residential may be unreachable (wrong or expired username and password)")) +
                 L.T("，建议切换回原线路。断网保护已开启，真实 IP 不会泄漏。", ". Try switching back to the previous route. Protection is on, so the real IP does not leak.");
@@ -1199,14 +1379,14 @@ namespace ClashGuard
                 // starts; when that record disagrees, drop it (Clash Verge stopped meanwhile).
                 string note = "";
                 var stale = new List<KeyValuePair<string, string>>();
-                foreach (var p in picks)
+                foreach (var p in CoreHost.Current.IsVerge ? picks : new List<KeyValuePair<string, string>>()) // (the built-in core keeps the choice itself)
                 {
                     bool unknown;
                     string rec = Verge.RecordedSelection(p.Key, out unknown);
                     if (unknown) note = L.T("\n注意：无法识别 Clash Verge 的 profiles.yaml 格式，", "\nNote: Clash Verge's profiles.yaml has an unknown format, so ") + Redo(picks);
                     else if (rec != null && rec != p.Value) stale.Add(p);
                 }
-                if (stale.Count > 0)
+                if (stale.Count > 0 && CoreHost.Current.IsVerge)
                 {
                     OnUi(() => Status(L.T("已切换。Clash Verge 仍记录着原来的选择，正在清除（将重启 Clash Verge，断网保护不受影响）…", "Switched. Clash Verge still remembers the old choice; clearing it (Clash Verge restarts; protection is not affected)…")));
                     int forgot = 0;
@@ -1235,7 +1415,7 @@ namespace ClashGuard
                     ? L.T("海外出口：", "Overseas exit: ") + xs.Overseas.Country + " " + xs.Overseas.Ip + (Probe.IsLeak(xs) ? L.T("  ✗ 疑似国内 IP，请检查", "  ✗ looks like a domestic IP: check it!") : "")
                     : unreachable;
                 string msg = done + ip +
-                    (closed > 0 ? L.T("\n旧连接已断开，刷新网页即可使用新线路。", "\nOld connections were dropped; reload the page to use the new route.") : "") + note;
+                    (closed > 0 ? L.T("\n旧连接已断开，刷新网页即可", "\nOld connections were dropped; reload the page") : "") + note;
                 OnUi(() =>
                 {
                     _switchJumpAfterSave = _switchExitAfterSave = null;
@@ -1268,8 +1448,8 @@ namespace ClashGuard
             try
             {
                 string host = _ed.AddRoute(_tbRoute.Text);
-                _tbRoute.Clear();
-                SetHint(_hintRoute, true, L.T("已加入 ", "Added ") + host + L.T("，点击「保存并生效」后写入配置", "; click Save and apply to write it"));
+                ShowInput(2, false);
+                SetHint(_hintRoute, true, L.T("已加入 ", "Added ") + host);
             }
             catch (Exception e) { SetHint(_hintRoute, false, e.Message); }
             Render();
@@ -1278,11 +1458,11 @@ namespace ClashGuard
         void RemoveRoute()
         {
             var r = _lstRoutes.SelectedItem as RouteEntry;
-            if (r == null) return;
+            if (r == null || r.IsExit || _busy) return;
             try
             {
                 _ed.RemoveRoute(r.Host);
-                SetHint(_hintRoute, true, L.T("已删除 ", "Deleted ") + r.Host + L.T("，点击「保存并生效」后写入配置", "; click Save and apply to write it"));
+                SetHint(_hintRoute, true, L.T("已删除 ", "Deleted ") + r.Host);
             }
             catch (Exception e) { SetHint(_hintRoute, false, e.Message); }
             Render();
@@ -1340,7 +1520,7 @@ namespace ClashGuard
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { _liveRetry.Dispose(); _clipTimer.Dispose(); }
+            if (disposing) { _liveRetry.Dispose(); _clipTimer.Dispose(); _tips.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -1386,6 +1566,7 @@ namespace ClashGuard
                 if (_ed.Jumps.Any(j => j.IsProxy && string.Equals(j.Server, n.Host, StringComparison.OrdinalIgnoreCase) && j.Port == n.Port && j.Name == n.Name)) return;
                 if (!_tbJump.Enabled || (_tbJump.Text.Trim().Length > 0 && _tbJump.Text != _clipFilled)) return;
                 _clipFilled = t;
+                if (!_inputs[0].Visible) ShowInput(0, true);
                 _tbJump.Text = t; // (its preview line says what it is)
                 SetHint(_hintJump, true, L.T("已从剪贴板填入：", "From the clipboard: ") + n.Summary + (n.Name.Length > 0 ? " · " + n.Name : ""));
                 _body.ScrollControlIntoView(_tbJump.Parent ?? _tbJump);
@@ -1400,6 +1581,7 @@ namespace ClashGuard
             if (_ed.Exits.Any(x => string.Equals(x.Host, r.Host, StringComparison.OrdinalIgnoreCase) && x.Port == r.Port && x.User == r.Username)) return;
             if (!_tbExit.Enabled || (_tbExit.Text.Trim().Length > 0 && _tbExit.Text != _clipFilled)) return;
             _clipFilled = t;
+            if (!_inputs[1].Visible || _replaceExit != null) { _replaceExit = null; ShowInput(1, true); }
             _tbExit.Text = t;
             SetHint(_hintExit, true, L.T("已从剪贴板填入：", "From the clipboard: ") + r.Summary);
             _body.ScrollControlIntoView(_tbExit.Parent ?? _tbExit);
@@ -1425,13 +1607,13 @@ namespace ClashGuard
             if (_ed.ChangedOnDisk())
             {
                 Dialog.Show(this,
-                    L.T("配置文件刚被其他程序修改过（例如在 Clash Verge 中编辑）。\n为避免覆盖这些修改，本次未保存。\n\n请点击「撤销改动」重新读取配置后再修改。", "The profile was just changed by another program (edited in Clash Verge, for example).\nTo avoid overwriting that, nothing was saved.\n\nClick Undo changes to read the profile again, then make your changes once more."),
+                    L.T("配置文件刚被其他程序修改过，本次未保存。\n\n请点击「撤销改动」重新读取后再修改。", "The profile was just changed by another program, so nothing was saved.\n\nClick Undo changes to read it again, then make your changes once more."),
                     "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             if (_app != null) _app.ExpectExitChange();
             SetBusy(true);
-            Status(L.T("正在使用 Clash Verge 内核校验新配置…", "Checking the new profile with Clash Verge's core…"));
+            Status(L.T("正在校验新配置…", "Checking the new profile…"));
             byte[] next = _ed.ToBytes(), prev = _ed.OriginalBytes;
             List<string> needles = _ed.Needles();
             List<string> added = new List<string>(_addedJumps);
@@ -1449,7 +1631,7 @@ namespace ClashGuard
             var expect = new Dictionary<string, List<string>> { { exitGroup, exits } };
             if (expectMembers != null) expect[_ed.JumpGroup] = expectMembers;
             bool exitChanged = _ed.Changes.Any(c => c.StartsWith(L.T("住宅出口", "Residential exit"), StringComparison.Ordinal));
-            string summary = string.Join("\n• ", _ed.Changes);
+            string applied = Applied(PendingItems());
             int changeCount = _ed.Changes.Count;
 
             ThreadPool.QueueUserWorkItem(_ =>
@@ -1474,7 +1656,7 @@ namespace ClashGuard
                     return;
                 }
 
-                // 2. Back up, write, restart Clash Verge.
+                // 2. Back up, write, load it into the core (Clash Verge restarts; the built-in core reloads).
                 string backup = _path + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
                 DateTime t0 = DateTime.Now;
                 try
@@ -1487,8 +1669,8 @@ namespace ClashGuard
                     OnUi(() => { SetBusy(false); Render(); Status(L.T("写入配置失败（未作更改）：", "Writing the profile failed (nothing changed): ") + e.Message, false); });
                     return;
                 }
-                App.Log("nodes: profile written (" + changeCount + " changes), restarting Clash Verge");
-                OnUi(() => Status((skipped != null ? L.T("（未进行内核校验：", "(no core check: ") + skipped + L.T("）\n", ")\n") : L.T("内核校验通过，已写入。", "The core check passed; written.")) + L.T("正在重启 Clash Verge 加载新配置…", "Restarting Clash Verge to load the new profile…")));
+                App.Log("nodes: profile written (" + changeCount + " changes), loading it into " + CoreHost.Current.Name);
+                OnUi(() => Status((skipped != null ? L.T("（未进行内核校验：", "(no core check: ") + skipped + L.T("）\n", ")\n") : "") + L.T("正在加载新配置…", "Loading the new profile…")));
                 // A queued switch: drop Clash Verge's record of that group while it is stopped,
                 // when it names another member (it would put that one back on every start).
                 Action whileStopped = null;
@@ -1507,7 +1689,7 @@ namespace ClashGuard
                             catch (Exception e) { App.Log("forget selection: " + e.Message); }
                         }
                     };
-                string restartErr = Verge.Restart(whileStopped, m => OnUi(() => Status(m)));
+                string restartErr = CoreHost.ApplyProfile(_path, whileStopped, m => OnUi(() => Status(m)));
                 if (restartErr != null)
                 {
                     OnUi(() => Done(false, L.T("配置已写入（旧配置备份在 ", "The profile is written (the old one is backed up at ") + Path.GetFileName(backup) + L.T("），但：", "), but: ") + restartErr));
@@ -1515,7 +1697,7 @@ namespace ClashGuard
                 }
 
                 // 3. Wait until the regenerated runtime config has the new nodes and the internet works.
-                OnUi(() => Status(L.T("Clash Verge 已重启，正在等待加载新配置并测试外网（最长 ", "Clash Verge restarted; waiting for it to load the new profile and testing overseas access (up to ") + WaitSeconds + L.T(" 秒）…", " seconds)…")));
+                OnUi(() => Status(L.T("正在测试外网…", "Testing overseas access…")));
                 Outcome o = WaitLive(t0, needles, expect);
                 if (!o.Loaded || !o.Egress)
                 {
@@ -1524,21 +1706,21 @@ namespace ClashGuard
                 }
 
                 // 4. Report: latency of each new jump, and the exit IP when the exit changed.
-                var sb = new StringBuilder(L.T("已生效（Clash Verge 已加载新配置，外网正常）：\n• ", "Applied (Clash Verge loaded the new profile, and overseas access works):\n• ") + summary);
+                var sb = new StringBuilder(applied);
                 foreach (string name in added)
                 {
                     if (expectMembers == null || !expectMembers.Contains(name)) continue;
                     string why;
                     int? ms = Verge.Delay(name, out why);
-                    sb.Append(L.T("\n跳板「", "\nJump \"") + name + L.T("」", "\"") + (ms.HasValue ? L.T("延迟 ", "latency ") + ms.Value + " ms ✓" : L.T("测速未通过：", "Speed test failed: ") + why + L.T("（链接可能有误，或节点未运行）", " (the link may be wrong, or the node is down)")));
+                    sb.Append(L.T("\n跳板「", "\nJump \"") + name + L.T("」", "\"") + (ms.HasValue ? L.T("延迟 ", " latency ") + ms.Value + " ms" : L.T("测速未通过：", " failed the speed test: ") + why + L.T("（链接可能有误，或节点未运行）", " (the link may be wrong, or the node is down)")));
                 }
                 foreach (string name in addedExits)
                 {
                     if (!exits.Contains(name)) continue;
                     string why;
                     int? ms = Verge.Delay(name, out why);
-                    sb.Append(L.T("\n住宅出口「", "\nResidential exit \"") + name + L.T("」", "\"") + (ms.HasValue
-                        ? L.T("延迟 ", "latency ") + ms.Value + " ms ✓"
+                    sb.Append(L.T("\n住宅「", "\nResidential \"") + name + L.T("」", "\"") + (ms.HasValue
+                        ? L.T("延迟 ", " latency ") + ms.Value + " ms"
                         : L.T("测速未通过：", "Speed test failed: ") + why + L.T("（账号密码可能有误、住宅已过期，或不支持经跳板连接）", " (the username or password may be wrong, the residential may have expired, or it does not accept connections through the jump)")));
                 }
                 // The queued jump switch; otherwise keep the jump in use.
@@ -1551,7 +1733,6 @@ namespace ClashGuard
                     {
                         App.Log("nodes: jump switched after save");
                         Verge.CloseConnectionsVia(new List<string>(residentials) { jumpGroup });
-                        sb.Append(L.T("\n已切换到", "\nSwitched to ") + JumpLabel(switchJump));
                         switched = exitChanged = true;
                     }
                 }
@@ -1570,7 +1751,6 @@ namespace ClashGuard
                     {
                         App.Log("nodes: exit switched after save");
                         if (prevNow != null && prevNow != switchExit) Verge.CloseConnectionsVia(prevNow);
-                        sb.Append(L.T("\n已切换到", "\nSwitched to ") + switchExitLabel);
                         switched = exitChanged = true;
                     }
                 }
@@ -1598,7 +1778,7 @@ namespace ClashGuard
                             ? L.T("\n海外出口：", "\nOverseas exit: ") + x.Overseas.Country + " " + x.Overseas.Ip + (Probe.IsLeak(x) ? L.T("  ✗ 疑似国内 IP，请检查", "  ✗ looks like a domestic IP: check it!") : "")
                             : switched && switchExitIsJump
                             ? L.T("\n海外出口测试未通过：该跳板可能无法连接，建议切换回原线路。断网保护已开启，真实 IP 不会泄漏。", "\nThe overseas exit did not test through: this jump may be unreachable. Try switching back to the previous route. Protection is on, so the real IP does not leak.")
-                            : L.T("\n暂未测得海外出口，托盘图标稍后更新。", "\nThe overseas exit has not tested yet; the tray icon updates later."));
+                            : L.T("\n暂未测得海外出口", "\nThe overseas exit has not tested yet"));
                         if (switched && (!seen || Probe.IsLeak(x))) good = false;
                     }
                     catch { }
@@ -1637,7 +1817,7 @@ namespace ClashGuard
                 }
                 CoreCheck.Readiness r = CoreCheck.Ready();
                 o.Egress = r.Service && r.Tun && r.Egress;
-                o.Detail = !r.Service ? L.T("Clash Verge 服务未运行", "The Clash Verge service is not running") : !r.Tun ? L.T("虚拟网卡（TUN）未连接", "The virtual adapter (TUN) is not connected") : r.EgressDetail;
+                o.Detail = !r.Service ? (CoreHost.Current.IsVerge ? L.T("Clash Verge 服务未运行", "The Clash Verge service is not running") : CoreHost.Current.DisplayStart + L.T("未运行", " is not running")) : !r.Tun ? L.T("虚拟网卡（TUN）未连接", "The virtual adapter (TUN) is not connected") : r.EgressDetail;
                 if (o.Egress) break;
             }
             return o;
@@ -1646,7 +1826,7 @@ namespace ClashGuard
         void OfferRollback(Outcome o, byte[] prev, string backup)
         {
             string what = !o.Loaded
-                ? L.T("Clash Verge 在 ", "Clash Verge did not load the new profile within ") + WaitSeconds + L.T(" 秒内未加载新配置。", " seconds.")
+                ? CoreHost.Current.DisplayStart + L.T("在 ", " did not load the new profile within ") + WaitSeconds + L.T(" 秒内未加载新配置。", " seconds.")
                 : L.T("新配置已加载，但 ", "The new profile loaded, but overseas access stayed down for ") + WaitSeconds + L.T(" 秒内始终无法访问外网（", " seconds (") + o.Detail + L.T("）。", ").");
             DialogResult r = Dialog.Show(this,
                 what + L.T("\n断网保护始终开启，不会泄漏真实 IP，但目前海外网站可能无法访问。\n\n是否恢复为修改前的配置？（推荐）", "\nProtection stays on, so the real IP does not leak, but overseas sites may be unreachable now.\n\nGo back to the profile from before the change? (recommended)"),
@@ -1657,7 +1837,7 @@ namespace ClashGuard
                 Done(false, what + L.T("\n已保留新配置。修改前的配置备份于 ", "\nThe new profile is kept. The previous one is backed up at ") + Path.GetFileName(backup) + L.T("。", "."));
                 return;
             }
-            Status(L.T("正在恢复修改前的配置并重启 Clash Verge…", "Putting back the previous profile and restarting Clash Verge…"));
+            Status(L.T("正在恢复修改前的配置…", "Putting back the previous profile…"));
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 string msg;
@@ -1666,12 +1846,12 @@ namespace ClashGuard
                     File.WriteAllBytes(_path, prev);
                     App.Log("nodes: rolled back");
                     DateTime t0 = DateTime.Now;
-                    string err = Verge.Restart(null, m => OnUi(() => Status(m)));
+                    string err = CoreHost.ApplyProfile(_path, null, m => OnUi(() => Status(m)));
                     if (err != null) msg = L.T("已恢复修改前的配置，但：", "The previous profile is back, but: ") + err;
                     else
                     {
                         Outcome back = WaitLive(t0, new List<string>(), null);
-                        msg = back.Egress ? L.T("已恢复修改前的配置，外网正常。本次改动未保留。", "The previous profile is back, and overseas access works. The changes were not kept.")
+                        msg = back.Egress ? L.T("已恢复修改前的配置，本次改动未保留。", "The previous profile is back; the changes were not kept.")
                                           : L.T("已恢复修改前的配置，但仍无法访问外网（", "The previous profile is back, but overseas access is still down (") + back.Detail + L.T("）。排查步骤见主界面的「遇到问题」页。", "). See the Help page in ClashGuard for what to try.");
                     }
                 }
@@ -1750,54 +1930,10 @@ namespace ClashGuard
         /// <summary>ClashGuard.exe --preview-nodes &lt;profile&gt; [png]: no tray, never writes.</summary>
         public static NodesForm Preview(string profile, int column = 0)
         {
-            if (Expiry.Preview == null) Expiry.Preview = new Dictionary<string, DateTime>(); // never the real file
-            if (Expiry.PreviewQuota == null) Expiry.PreviewQuota = new Dictionary<string, Tuple<double, DateTime>>();
-            if (Traffic.PreviewUsed == null) Traffic.PreviewUsed = new Dictionary<string, long>();
             return new NodesForm(null, profile, column);
         }
 
         // ------------------------------------------------------------ expiry
-
-        static string ExpiryNote(ExitEntry x)
-        {
-            DateTime? d = Expiry.Get(x);
-            DateTime since;
-            double? q = Expiry.Quota(x, out since);
-            return (d.HasValue ? " · " + Expiry.Describe(d.Value) : "") +
-                   (q.HasValue ? L.T(" · 流量 ", " · traffic ") + Traffic.Size(Traffic.UsedSince(Expiry.Key(x), since)) + " / " + Expiry.QuotaText(q.Value) : "");
-        }
-
-        /// <summary>The selected residential's quota in the box.</summary>
-        void ShowQuota()
-        {
-            var x = _lstExits.SelectedItem as ExitEntry;
-            DateTime since;
-            double? q = x == null ? null : Expiry.Quota(x, out since);
-            _tbQuota.Text = q.HasValue ? Expiry.QuotaText(q.Value) : "";
-        }
-
-        void SaveQuota()
-        {
-            var x = _lstExits.SelectedItem as ExitEntry;
-            if (x == null) { SetHint(_hintExit, false, L.T("请先在上方选择一个住宅。", "Select a residential above first.")); return; }
-            double? gb;
-            if (!Expiry.TryParseQuota(_tbQuota.Text, out gb))
-            {
-                SetHint(_hintExit, false, L.T("无法识别的额度：请输入 50、50 GB、1.5 TB 或 800 MB。", "Not a quota: enter 50, 50 GB, 1.5 TB or 800 MB."));
-                return;
-            }
-            try { Expiry.SetQuota(x, gb); }
-            catch (Exception e)
-            {
-                SetHint(_hintExit, false, L.T("未能记录：", "Could not save it: ") + e.Message);
-                return;
-            }
-            _tbQuota.Text = gb.HasValue ? Expiry.QuotaText(gb.Value) : "";
-            _lstExits.Invalidate();
-            SetHint(_hintExit, true, gb.HasValue
-                ? L.T("已记录：住宅「" + x.Name + "」的额度为 " + Expiry.QuotaText(gb.Value) + "，从今天起计算用量。续费或重置额度后请重新记录。", "Saved: the residential \"" + x.Name + "\" has " + Expiry.QuotaText(gb.Value) + "; use is counted from today. Save it again after a top-up.")
-                : L.T("已清除住宅「" + x.Name + "」的流量额度。", "The quota of \"" + x.Name + "\" is cleared."));
-        }
 
         void ToggleSaver()
         {
@@ -1825,37 +1961,6 @@ namespace ClashGuard
             row.Height = Math.Max(d.Bottom, toggle.Height);
             toggle.Location = new Point(width - toggle.Width, Math.Max(0, (t.Height - toggle.Height) / 2));
             return row;
-        }
-
-        /// <summary>The selected residential's date in the box.</summary>
-        void ShowExpiry()
-        {
-            var x = _lstExits.SelectedItem as ExitEntry;
-            DateTime? d = x == null ? null : Expiry.Get(x);
-            _tbExpiry.Text = d.HasValue ? d.Value.ToString("yyyy-MM-dd") : "";
-        }
-
-        void SaveExpiry()
-        {
-            var x = _lstExits.SelectedItem as ExitEntry;
-            if (x == null) { SetHint(_hintExit, false, L.T("请先在上方选择一个住宅。", "Select a residential above first.")); return; }
-            DateTime? d;
-            if (!Expiry.TryParse(_tbExpiry.Text, out d))
-            {
-                SetHint(_hintExit, false, L.T("无法识别的日期：请输入 2027-01-15、1-15 或 30 天。", "Not a date: enter 2027-01-15, 1-15 or 30 days."));
-                return;
-            }
-            try { Expiry.Set(x, d); }
-            catch (Exception e)
-            {
-                SetHint(_hintExit, false, L.T("未能记录：", "Could not save it: ") + e.Message);
-                return;
-            }
-            _tbExpiry.Text = d.HasValue ? d.Value.ToString("yyyy-MM-dd") : "";
-            _lstExits.Invalidate();
-            SetHint(_hintExit, true, d.HasValue
-                ? L.T("已记录：住宅「" + x.Name + "」" + Expiry.Describe(d.Value) + ((d.Value - DateTime.Today).Days > Expiry.RemindDays ? "，到期前 3 天在托盘提醒。" : "。"), "Saved: the residential \"" + x.Name + "\" " + Expiry.Describe(d.Value).ToLowerInvariant() + "; a tray reminder comes 3 days before.")
-                : L.T("已清除住宅「" + x.Name + "」的到期日。", "The expiry date of \"" + x.Name + "\" is cleared."));
         }
 
         /// <summary>Applies edit ops (same syntax as --edit-profile) in memory, for screenshots.</summary>
@@ -1894,19 +1999,6 @@ namespace ClashGuard
                 else if (k == "select-exit") { SelectExit(v); }
                 else if (k == "remove-exit") { SelectExit(v); RemoveExit(); }
                 else if (k == "saver") ToggleSaver();
-                else if (k == "quota") { _tbQuota.Text = v; SaveQuota(); }
-                else if (k == "used")
-                {
-                    // Pretend this much (GB) went through the selected residential (screenshots only).
-                    var x = _lstExits.SelectedItem as ExitEntry;
-                    double gb;
-                    if (x != null && double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out gb))
-                    {
-                        if (Traffic.PreviewUsed == null) Traffic.PreviewUsed = new Dictionary<string, long>();
-                        Traffic.PreviewUsed[Expiry.Key(x)] = (long)(gb * 1024 * 1024 * 1024);
-                        _lstExits.Invalidate();
-                    }
-                }
                 else if (k == "now")
                 {
                     // Pretend the core uses this residential (screenshots only).
@@ -1926,7 +2018,7 @@ namespace ClashGuard
                     // Turn the wheel 3 notches down over a control and note whether the page
                     // scrolled (checks that no control keeps the wheel; previews only).
                     Control c = v == "jumps" ? _lstJumps : v == "exits" ? _lstExits : v == "routes" ? _lstRoutes :
-                                v == "input" ? _tbJump : v == "mode" ? (Control)_rbVia : v == "card" ? _lbJumpAdd : null;
+                                v == "input" ? _tbJump : v == "mode" ? (Control)_rbVia : v == "card" ? _secJump : null;
                     if (c == null) continue;
                     int before = _body.VerticalScroll.Value;
                     Point at = c.PointToScreen(new Point(c.Width / 2, Math.Min(c.Height / 2, Ui.Px(20))));
@@ -1951,9 +2043,29 @@ namespace ClashGuard
                     _lstExits.Invalidate();
                 }
                 else if (k == "add-route") { _tbRoute.Text = v; AddRoute(); }
-                else if (k == "expiry") { _tbExpiry.Text = v; SaveExpiry(); }
                 else if (k == "clip") OfferLink(v); // as if copied (screenshots only; the real clipboard is left alone)
-                else if (k == "type-jump") _tbJump.Text = v;
+                else if (k == "type-jump") { ShowInput(0, true); _tbJump.Text = v; }
+                else if (k == "auto") ToggleAuto();
+                else if (k == "move-jump")
+                {
+                    int c = v.LastIndexOf(':');
+                    int to;
+                    int from = c > 0 ? _ed.JumpOrder.IndexOf(v.Substring(0, c)) : -1;
+                    if (from >= 0 && int.TryParse(v.Substring(c + 1), out to)) MoveJump(from, to);
+                }
+                else if (k == "open") ShowInput(v == "exit" ? 1 : v == "route" ? 2 : 0, true);
+                else if (k == "replace-exit") { SelectExit(v); OpenReplace(); }
+                else if (k == "hover-jump" || k == "hover-exit")
+                {
+                    // Show a row's buttons as if the mouse were over it (screenshots only).
+                    EntryList l = k == "hover-jump" ? _lstJumps : _lstExits;
+                    for (int i = 0; i < l.Items.Count; i++)
+                    {
+                        var je = l.Items[i] as JumpEntry;
+                        var xe = l.Items[i] as ExitEntry;
+                        if ((je != null && je.Name == v) || (xe != null && xe.Name == v)) l.PreviewHover(i);
+                    }
+                }
             }
         }
     }

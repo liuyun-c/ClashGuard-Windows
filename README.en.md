@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 
-ClashGuard is a leak-protection companion for [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) (Mihomo core) on Windows. Domestic sites connect directly, all overseas traffic leaves through one residential IP, and the moment the proxy fails the whole machine goes offline, so no program ever falls back to your real IP.
+ClashGuard is a leak-protection companion for the Mihomo core on Windows, run by [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev), by ClashGuard's own built-in core, or by another client such as Mihomo Party, FlClash or Clash Nyanpasu. Domestic sites connect directly, all overseas traffic leaves through one residential IP, and the moment the proxy fails the whole machine goes offline, so no program ever falls back to your real IP.
 
 It consists of a tray app and a set of PowerShell scripts that handle deployment, the kill switch, leak monitoring and day-to-day maintenance. Deployment is done entirely in the GUI; there are no config files to edit and no commands to type.
 
@@ -24,6 +24,7 @@ It consists of a tray app and a set of PowerShell scripts that handle deployment
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
 - [Connection modes](#connection-modes)
+- [Proxy core](#proxy-core)
 - [Installation](#installation)
 - [Daily use](#daily-use)
 - [Checks and privacy](#checks-and-privacy)
@@ -56,30 +57,29 @@ It consists of a tray app and a set of PowerShell scripts that handle deployment
 
 **Exit monitoring**
 
-- Shows the IP that overseas sites, Claude and domestic sites each see, with a route map of "this PC → TUN → proxy exit → overseas sites".
+- Shows the IP that overseas sites, Claude, ChatGPT and domestic sites each see, and the nodes a Gemini connection passes, with a route map of "this PC → TUN → proxy exit → overseas sites".
 - Collects the IPSuper safety score, the IPPure purity score and ip.net.coffee's Claude trust score, and tells residential from data-center and native from announced IPs.
 - Alerts when the overseas exit IP changes; the Records page keeps the last 30 days and shows, one day at a time, when the machine was protected, offline or leaking, and what happened that day.
 - Exit quality: while protection is on, an overseas site is opened through the jump and the residential once a minute; the Records page shows each day's median latency and failed checks over the last 30 days.
-- The Connections page lists the Clash core's open connections per program, with the rule each matched and the nodes it passes, and flags a Claude connection that does not pass the residential exit. Check an address opens one connection to an address through the proxy port and shows where it really goes.
-- Pause Claude when the exit IP changes: when the overseas exit shows an IP not confirmed before (the residential provider changed it, or you switched residentials), only Claude's connections are refused and other sites carry on; check the IP's type and scores, then click Use this IP on the overview. A confirmed IP is not paused again. Settings can switch this off.
+- The Connections page lists the Clash core's open connections per program, with the rule each matched and the nodes it passes, and flags a Claude, ChatGPT or Gemini connection that does not pass the residential exit. Check an address opens one connection to an address through the proxy port and shows where it really goes.
+- Pause the AI services when the exit IP changes: when the overseas exit shows an IP not confirmed before (the residential provider changed it, or you switched residentials), only the connections of Claude, ChatGPT and Gemini are refused and other sites carry on; check the IP's type and scores, then click Use this IP on the overview. A confirmed IP is not paused again. Settings can switch this off, or leave out any one service. For Gemini only its own addresses wait; Google search, the account sign-in and other Google services carry on.
 - Time zone: pages can read Windows' time zone through the browser. Taipei time is the same clock as Beijing (UTC+8) but reads as Asia/Taipei, so it counts as fine; with Beijing time (Asia/Shanghai) the overview offers Use Taipei time, and the clock stays the same. A zone matching the exit's place counts as fine too.
 - Residential traffic: while ClashGuard runs it counts the traffic through the residential exits (an estimate); Records shows each day's use.
 
 **Node management**
 
 - Add jump nodes by pasting share links (Hysteria2, VLESS + REALITY, Trojan, Shadowsocks, VMess); change the residential exit by pasting `host:port:user:password`.
+- Subscription import: paste a subscription address (`https://`) where jumps are added; ClashGuard downloads it once (a Clash profile or a Base64 list of share links) and you tick the nodes to add. The subscription is not refreshed on its own; importing the same address again does not add nodes already on the list.
 - Several residential exits, latency tests for jumps and residentials, and switching between the three connection modes. Every change is validated with the Mihomo core before it is saved, without turning the kill switch off.
 - Automatic jump switching: with two or more jumps, the next one takes over when the jump in use fails; the residential exit, and so the IP sites see, stays the same (not available in the direct mode).
-- Residential expiry: record when a residential's service runs out, and the tray reminds you once a day from 3 days before.
-- Residential quota: record a residential's traffic quota (say 50 GB), and the tray reminds you at 80% and 100% of it.
-- Save traffic (chained only): video and download sites (YouTube, Netflix, Steam and GitHub downloads and the like) go through the jump only, not the residential; they see the jump's IP, and Claude and other sites are not affected.
+- Save traffic (chained only): video and download sites (YouTube, Netflix, Steam and GitHub downloads and the like) go through the jump only, not the residential; they see the jump's IP, and the AI services and other sites are not affected.
 - A node link copied while Nodes is open goes into the matching box by itself; click Add to take it.
 
 **Acceptance and maintenance**
 
-- Automated acceptance tests in two groups: the regular tests 1-9 never go offline and take about a minute; the disruptive tests 1-3 deliberately cause failures to prove that a dead exit or a stopped service does not leak.
+- Automated acceptance tests in two groups: the regular tests 1-9 never go offline and take about 15 seconds; the disruptive tests 1-3 deliberately cause failures to prove that a dead exit or a stopped service does not leak.
 - Weekly acceptance: once the last run is more than 7 days old, the regular tests run in the background while protection is fine; you hear about it only when a test fails.
-- Move to another PC: Settings exports the nodes, residentials, direct programs, expiry dates and quotas to one file encrypted with a password; the setup wizard on the new PC imports it at the Nodes step.
+- Move to another PC: Settings exports the nodes, residentials and direct programs to one file encrypted with a password; the setup wizard on the new PC imports it at the Nodes step.
 - After Clash Verge updates itself, the tray waits for it to settle, runs the regular tests 1-9 in the background and reports the result (an update sometimes turns TUN or service mode off). Settings can switch this off.
 - One-click off/on, restore to the pre-deployment state, a desktop "restore network" shortcut, a redacted diagnostics zip, and in-app updates (the publisher's signature is checked first; an unsigned or wrongly signed release is not installed).
 - The UI is in English or Chinese: it follows the Windows display language by default, and Settings → Language switches it.
@@ -118,10 +118,10 @@ The full design is in [`docs/architecture.md`](docs/architecture.md) (Chinese).
 |---|---|
 | Operating system | Windows 11, or Windows 10 22H2 or later (the required .NET Framework 4.8 and WebView2 runtime ship with Windows) |
 | Rights | An administrator account: deploying and turning the kill switch on or off ask for confirmation (UAC) |
-| Proxy client | Clash Verge Rev 2.x in service mode. If it is missing, the deploy wizard can install it with winget |
+| Proxy core | One of (see [Proxy core](#proxy-core)): Clash Verge Rev 2.x in service mode (the deploy wizard can install it with winget); ClashGuard's built-in core; a client that runs the Mihomo core, such as Mihomo Party, FlClash or Clash Nyanpasu |
 | Nodes | A jump node share link and/or a residential SOCKS5 (`host:port:user:password`, TCP only), depending on the connection mode |
 
-Quit v2rayN and other proxy clients before deploying: their virtual adapters and system proxy settings conflict with Clash Verge.
+Quit v2rayN and other proxy clients you do not use before deploying: their virtual adapters and system proxy settings conflict with the chosen core.
 
 ## Connection modes
 
@@ -137,6 +137,16 @@ The kill switch, DNS and routing rules are identical in all three modes; only th
   <img src="docs/images/ui-nodes.png" alt="Node manager" width="440">
 </p>
 
+## Proxy core
+
+Chosen in the first step of the deploy wizard; switch later in Settings → Proxy core. Switching between Clash Verge and the built-in core keeps the current nodes; coming from another client, enter the nodes again, or paste its subscription address in Nodes once deployed. Moving to the built-in core or another client, the wizard quits Clash Verge (its background core included) and turns off its start at login; moving back turns it on again.
+
+| Core | Notes |
+|---|---|
+| Clash Verge Rev (default) | ClashGuard writes the routing profile into Clash Verge, whose service runs the core. Every feature works, including the disruptive tests and the check after a Clash Verge update. |
+| Built-in core | No other proxy software needed. The release includes the [Mihomo](https://github.com/MetaCubeX/mihomo) core (`core\clashguard-mihomo.exe`, GPL-3.0); deployment installs it in `C:\Program Files\ClashGuard\core`, the scheduled task ClashGuardCore runs it as SYSTEM at startup, its virtual adapter is named ClashGuard and its configuration is in `C:\ProgramData\ClashGuard\core`. Nodes are managed on the Nodes page. Settings → Proxy core restarts the core and checks for core updates: a new version is downloaded from the MetaCubeX/mihomo releases on GitHub and replaces the old one only after its SHA-256 matches and it accepts the configuration; otherwise the old core stays. Windows on ARM is not supported yet. |
+| Another client | Mihomo Party, FlClash, Clash Nyanpasu and other clients that run the Mihomo core. Open the client and turn on its TUN (virtual adapter) mode before deploying; the wizard finds its core and the kill switch lets only that core through. Nodes and rules stay in the client, ClashGuard does not change its configuration, and the wizard skips the Connection and Nodes steps. The disruptive tests need Clash Verge Rev. |
+
 ## Installation
 
 1. Download `ClashGuard-v*.zip` from [Releases](https://github.com/liuyun-c/ClashGuard-Windows/releases/latest) and extract it to a fixed location such as `D:\ClashGuard`: a folder of its own, with a name that starts with ClashGuard. Do not run it from the Desktop: some security software restricts programs there and the scripts they start. Deployment tightens this folder's permissions so that only administrators, SYSTEM and you can change it.
@@ -145,10 +155,10 @@ The kill switch, DNS and routing rules are identical in all three modes; only th
 
    | Step | What it does |
    |---|---|
-   | Welcome | Checks the system, admin rights, Clash Verge and other proxy clients |
+   | Welcome | Picks the proxy core, checks the system, admin rights and other proxy clients |
    | Connection mode | Chained, direct or residential only |
    | Nodes | Paste the jump share links and the residential SOCKS5 |
-   | Write profile | Generates the routing profile, validates it with the Mihomo core and installs it in Clash Verge |
+   | Write profile | Generates the routing profile, validates it with the Mihomo core and installs it in Clash Verge; "Install the core" with the built-in core, "Find the core" with another client |
    | Service and TUN | Install the service and turn on TUN mode in Clash Verge; the wizard detects when everything is ready |
    | Turn on protection | Backs up the current settings, sets the browsers' WebRTC handling, installs the kill switch and the self-healing tasks, runs the regular acceptance tests 1-9 |
    | Done | Optionally runs the disruptive tests 1-3 |
@@ -170,7 +180,7 @@ ClashGuard stays in the system tray; the color of the shield shows the state:
 | Green √ | Protected, overseas exit working |
 | Amber ! | Needs attention: a node or the residential is down, the TUN is not connected, and so on. The machine is offline and **nothing leaks** |
 | Amber — | Kill switch is off |
-| Red ! | Leak detected (overseas sites, Claude, UDP or DNS), or the kill switch is not in place |
+| Red ! | Leak detected (overseas sites, an AI service, UDP or DNS), or the kill switch is not in place |
 | Gray — | Not deployed yet |
 
 Click the icon to open the main window; the side bar switches pages:
@@ -181,11 +191,11 @@ Click the icon to open the main window; the side bar switches pages:
 | Acceptance | Run the regular tests 1-9 or the disruptive tests 1-3; the latest result of each test, and the full log |
 | Records | The protection record of the last 30 days, the events of the day picked, the connections the kill switch stopped, exit quality, residential traffic, and the raw logs |
 | IP checks | The IPSuper, IPPure and ip.net.coffee check pages inside the app |
-| Nodes | Add or remove jumps, automatic jump switching, change the residential exit, residential expiry dates and quotas, save traffic, latency tests, connection mode |
+| Nodes | Add or remove jumps, automatic jump switching, change the residential exit, save traffic, latency tests, connection mode |
 | Connections | Each program's open connections, the rule each matched and the nodes it passes, and where an address goes |
-| Clash Verge | Opens Clash Verge's own window |
+| Clash Verge | Opens Clash Verge's own window; with another client it shows that client's name, with the built-in core it is not shown |
 | Help | Step-by-step help when offline, and the diagnostics zip |
-| Settings | Autostart, IP change alerts, pausing Claude when the exit IP changes, update checks, acceptance after Clash Verge updates, weekly acceptance, language, the restore-network shortcut, deploy wizard, moving to another PC, program folder permissions, restore to pre-deployment state, about |
+| Settings | Autostart, IP change alerts, update checks, acceptance after Clash Verge updates, weekly acceptance, language, the restore-network shortcut, pausing the AI services when the exit IP changes (Claude, ChatGPT and Gemini each on or off), proxy core (switch the core; restart and update the built-in core), deploy wizard, moving to another PC, program folder permissions, restore to pre-deployment state, about |
 
 <p align="center">
   <img src="docs/images/ui-accept.png" alt="Acceptance" width="760">
@@ -209,7 +219,8 @@ The watchdog and emergency scripts are copied to `C:\Program Files\ClashGuard\`,
 |---|---|---|
 | Overseas exit | Cloudflare (`1.1.1.1/cdn-cgi/trace`) | Every minute |
 | Domestic exit | ipip.net | Every minute |
-| Claude exit | `claude.ai/cdn-cgi/trace` | Every 5 minutes |
+| Claude and ChatGPT exits | `claude.ai/cdn-cgi/trace`, `chatgpt.com/cdn-cgi/trace` | Every 5 minutes |
+| Gemini route | One connection to `gemini.google.com` through the proxy port (the proxy handshake only), reading the rule and nodes the core picked for it | Every 5 minutes |
 | WebRTC / QUIC | Domestic and overseas STUN servers | Every 5 minutes; when none answers, again after 1 minute, up to 3 times in a row |
 | DNS leaks | The [bash.ws](https://bash.ws) DNS leak test | Every 30 minutes |
 | IP type and purity | IPPure, ip-api.com | When the exit IP changes; once a day for the same IP |
@@ -278,7 +289,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard
 | Desktop | The "ClashGuard 恢复网络" (restore network) shortcut |
 | The program folder (such as `D:\ClashGuard`) | Administrators and SYSTEM full control, the current user modify, other accounts read only (nothing inherited from the parent folder); only a folder whose name starts with ClashGuard and that holds just the release |
 | `%USERPROFILE%\clash-guard-backup\` | A full backup of the pre-deployment state, with a `restore.ps1` for that backup |
-| `%APPDATA%\ClashGuard\` | Tray logs, acceptance and action records, the protection record and exit quality (last 31 days), residential expiry dates and quotas, residential traffic, confirmed exit IPs |
+| `%APPDATA%\ClashGuard\` | Tray logs, acceptance and action records, the protection record and exit quality (last 31 days), residential traffic, confirmed exit IPs |
 
 ClashGuard does not modify Windows Firewall. Versions 0.4 and earlier built the kill switch on Windows Firewall; in 0.5, turning protection off and on again restores the firewall settings the old version changed and moves to the WFP kill switch.
 

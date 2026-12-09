@@ -29,11 +29,20 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# ClashGuard's own core or another client's (core-host.txt, corehost.ps1 in the guard dir or next
+# to this script); $null: Clash Verge.
+$coreHost = $null
+foreach ($d in (Split-Path -Parent $OffScript), $PSScriptRoot) {
+    $hostScript = Join-Path $d 'corehost.ps1'
+    if (Test-Path -LiteralPath $hostScript) { . $hostScript; $coreHost = Read-CoreHost; break }
+}
 # Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
 # config); its wintun description says Meta or Mihomo either way. Read-TunDevice gives the
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
+    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
         $t = [IO.File]::ReadAllText($Config)
@@ -238,6 +247,26 @@ if ($DryRun) {
         exit 1
     }
     if ($LASTEXITCODE -ne 0) { Log ('FAIL: protection was not turned off (exit ' + $LASTEXITCODE + '); Clash Verge left running'); exit 1 }
+}
+
+# 1b. Another core: ClashGuard's own stops with its task (Windows starts it again at the next
+#     start-up); another client's window and core are ended.
+if ($coreHost) {
+    if ($DryRun) {
+        Log ('would stop ' + $coreHost.name + ' (' + (@($coreHost.guiproc) + @($coreHost.coreproc) -join ', ') + ')')
+    } else {
+        if ($coreHost.task) { try { Stop-ScheduledTask -TaskName $coreHost.task -ErrorAction Stop; Log ('task ' + $coreHost.task + ' stopped') } catch { Log ('WARN: task not stopped: ' + $_.Exception.Message) } }
+        $names = @(@($coreHost.guiproc) + @($coreHost.coreproc) | Where-Object { $_ })
+        foreach ($p in @(Get-Process -Name $names -ErrorAction SilentlyContinue)) {
+            try { Stop-Process -Id $p.Id -Force -ErrorAction Stop; Log ('ended ' + $p.ProcessName + ' (' + $p.Id + ')') } catch { Log ('WARN: ' + $p.ProcessName + ' not ended: ' + $_.Exception.Message) }
+        }
+        [void](Wait-Until { -not (Test-TunUp) } 10)
+    }
+    try { Clear-LoopbackProxy } catch { Log ('WARN: system proxy not checked: ' + $_.Exception.Message) }
+    if ($DryRun) { Log 'dry run done'; exit 0 }
+    if (Test-TunUp) { Log ('FAIL: protection is off, but the virtual adapter of ' + $coreHost.name + ' is still up'); exit 4 }
+    Log ($coreHost.name + ' stopped: this PC goes online directly')
+    exit 0
 }
 
 # 2. The window process: closed the way sign-out closes it, so Clash Verge stops its own core.

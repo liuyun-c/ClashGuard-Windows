@@ -22,6 +22,8 @@ New-Item -ItemType Directory -Path $guard -Force | Out-Null
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
+    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
         $t = [IO.File]::ReadAllText($Config)
@@ -44,6 +46,9 @@ function Get-TunName([string]$Config) {
     return 'Meta'
 }
 $tunCfg = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml'
+# ClashGuard's own core or another client's (core-host.txt); $null: Clash Verge.
+. (Join-Path $PSScriptRoot 'corehost.ps1')
+$coreHost = Read-CoreHost
 function Log($m) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     "$ts $m" | Out-File $log -Append -Encoding utf8
@@ -104,6 +109,7 @@ try {
     # out: this version of wfp.cs and the watchdog go into the guard dir first.
     Copy-Item -LiteralPath $src -Destination (Join-Path $guard 'wfp.cs') -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'killswitch_watchdog.ps1') -Destination (Join-Path $guard 'watchdog.ps1') -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'corehost.ps1') -Destination (Join-Path $guard 'corehost.ps1') -Force
 
     if (-not (Test-Path -LiteralPath (Join-Path $ClashVergeDir 'clash-verge.exe'))) {
         $d = Find-ExeDir 'clash-verge.exe' @(
@@ -123,6 +129,7 @@ try {
         (Join-Path $ClashVergeDir 'resources\clash-verge-service.exe'),
         (Join-Path $ClashVergeDir 'clash-verge.exe')
     )
+    if ($coreHost) { $paths = @($coreHost.allow) }
     $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, (Get-TunName $tunCfg), [string[]]$list.ToArray())
     if ($plan.CorePaths.Count -eq 0) { throw 'no Clash core program found to permit' }
     Log ('plan: ' + $plan)

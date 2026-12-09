@@ -33,6 +33,8 @@ $log = Join-Path $guard 'watchdog.log'
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
+    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
         $t = [IO.File]::ReadAllText($Config)
@@ -56,6 +58,11 @@ function Get-TunName([string]$Config) {
 }
 # (SYSTEM has no user config to read: the adapter's name and description decide)
 $tunCfg = ''
+# ClashGuard's own core or another client's (core-host.txt, read by corehost.ps1 next to this
+# script); $null: Clash Verge, as before.
+$coreHost = $null
+$hostScript = Join-Path $PSScriptRoot 'corehost.ps1'
+if (Test-Path -LiteralPath $hostScript) { . $hostScript; $coreHost = Read-CoreHost }
 function Log($m) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     $line = "$ts $m"
@@ -167,6 +174,7 @@ function Read-UtcFile([string]$Path) {
     } catch { return $null }
 }
 $setupPattern = '(?i)verge.*(setup|install)|clash-verge-service-(un)?install'
+if ($coreHost -and $coreHost.setup) { $setupPattern = $coreHost.setup }
 function Get-VergeSetup {
     return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match $setupPattern } |
         ForEach-Object { $_.ProcessName } | Select-Object -Unique)
@@ -184,8 +192,14 @@ try {
     $quitFile = Join-Path $guard 'verge-closed.txt'
     $gui = $null; $core = $null; $logonAt = $null
     try {
-        $gui = [bool](Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue)
-        $core = [bool](Get-Process -Name 'verge-mihomo', 'verge-mihomo-alpha' -ErrorAction SilentlyContinue)
+        if ($coreHost) {
+            # ClashGuard's own core has no window to quit: it is never "quit on purpose".
+            $gui = if (@($coreHost.guiproc).Count -eq 0) { $true } else { [bool](Get-Process -Name $coreHost.guiproc -ErrorAction SilentlyContinue) }
+            $core = [bool](Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue)
+        } else {
+            $gui = [bool](Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue)
+            $core = [bool](Get-Process -Name 'verge-mihomo', 'verge-mihomo-alpha' -ErrorAction SilentlyContinue)
+        }
         if (-not $core) { $core = [bool](Get-NetAdapter -Name (Get-TunName $tunCfg) -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -eq 'Up' }) }
     } catch { $gui = $null; $core = $null }
     try {
@@ -219,6 +233,7 @@ try {
         (Join-Path $ClashVergeDir 'resources\clash-verge-service.exe'),
         (Join-Path $ClashVergeDir 'clash-verge.exe')
     )
+    if ($coreHost) { $paths = @($coreHost.allow) }
     $directFile = Join-Path $guard 'direct-apps.txt'
     $direct = @()
     if (Test-Path -LiteralPath $directFile) {
@@ -265,10 +280,19 @@ try {
 
     # 2. Clash Verge's service (see Get-ServiceStep).
     $svcSince = Join-Path $guard 'service-stopped.txt'
-    $svc = Get-Service -Name 'clash_verge_service' -ErrorAction SilentlyContinue
+    $svcName = 'clash_verge_service'
+    $svcLabel = 'Clash Verge service'
+    if ($coreHost) { $svcName = [string]$coreHost.service; $svcLabel = $coreHost.name + ' service' }
+    $svc = if ($svcName) { Get-Service -Name $svcName -ErrorAction SilentlyContinue } else { $null }
     $status = if ($svc) { [string]$svc.Status } else { '' }
     $startType = if ($svc) { [string]$svc.StartType } else { '' }
-    $vergeUp = [bool](Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue)
+    $vergeUp = if ($coreHost) { $gui -ne $false } else { [bool](Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue) }
+    if ($coreHost -and $coreHost.task) {
+        # ClashGuard's own core runs from a scheduled task: stopped when the core is not running.
+        $svcLabel = $coreHost.name + ' core'
+        $status = if (Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue) { 'Running' } else { 'Stopped' }
+        $startType = 'Automatic'
+    }
     $since = $null
     $setup = @()
     $testing = $false
@@ -287,17 +311,18 @@ try {
         if (Test-Path -LiteralPath $svcSince) { Remove-Item -LiteralPath $svcSince -Force -ErrorAction SilentlyContinue }
     } elseif ($step -eq 'note') {
         [System.IO.File]::WriteAllText($svcSince, $now.ToString('o'))
-        Log ('Clash Verge service is stopped (start type ' + $startType + ', Clash Verge ' + $(if ($vergeUp) { 'open' } else { 'closed' }) + '); starting it if it stays stopped')
+        Log ($svcLabel + ' is stopped (start type ' + $startType + ', ' + $(if ($coreHost) { $coreHost.name } else { 'Clash Verge' }) + ' ' + $(if ($vergeUp) { 'open' } else { 'closed' }) + '); starting it if it stays stopped')
     } elseif ($step -eq 'setup') {
-        Log ('Clash Verge service is stopped; left alone while ' + ($setup -join ',') + ' runs')
+        Log ($svcLabel + ' is stopped; left alone while ' + ($setup -join ',') + ' runs')
     } elseif ($step -eq 'test') {
-        Log 'Clash Verge service is stopped by the disruptive acceptance; left alone'
+        Log ($svcLabel + ' is stopped by the disruptive acceptance; left alone')
     } elseif ($step -eq 'start') {
         try {
-            Start-Service -Name 'clash_verge_service' -ErrorAction Stop
+            if ($coreHost -and $coreHost.task) { Start-ScheduledTask -TaskName $coreHost.task -ErrorAction Stop }
+            else { Start-Service -Name $svcName -ErrorAction Stop }
             Remove-Item -LiteralPath $svcSince -Force -ErrorAction SilentlyContinue
-            Log ('Clash Verge service was stopped since ' + $since.ToLocalTime().ToString('HH:mm:ss') + '; started it')
-        } catch { Log ('Clash Verge service is stopped; could not start it: ' + $_.Exception.Message) }
+            Log ($svcLabel + ' was stopped since ' + $since.ToLocalTime().ToString('HH:mm:ss') + '; started it')
+        } catch { Log ($svcLabel + ' is stopped; could not start it: ' + $_.Exception.Message) }
     }
 
     # 3. Self-heal both watchdog tasks.

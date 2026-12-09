@@ -163,6 +163,11 @@ namespace ClashGuard
                 sb.AppendLine("退出 Clash Verge 后直接联网: " + (l.StrictVerge ? "关（保持断网）" : "开") +
                               (l.VergeQuitSince.HasValue ? "   Clash Verge 已退出、放行直连，自 " + l.VergeQuitSince.Value.ToString("yyyy-MM-dd HH:mm:ss") + (l.VergeQuit ? "" : "（过滤规则已在）") : ""));
                 sb.AppendLine("Clash Verge 版本: " + (l.VergeVersion.Length > 0 ? l.VergeVersion : "未找到") + "   界面语言: " + (L.English ? "English" : "中文") + "（设置: " + L.Choice + "）");
+                CoreHost host = CoreHost.Current;
+                sb.AppendLine("代理内核: " + (host.IsVerge ? "Clash Verge" : host.IsBuiltin ? "内置内核" : host.Name + "（其他客户端）") +
+                              (host.IsVerge ? "" : "   端口 " + host.MixedPort + "   TUN " + host.Tun + "   控制 " + host.Controller + "   服务 " + host.Service + "   任务 " + host.Task +
+                                                   "   界面 " + host.Gui + "   配置 " + host.Config + "   放行 " + string.Join("；", host.Allow)));
+                if (host.IsBuiltin) sb.AppendLine("内置内核程序: " + (CoreHost.InstalledCore() ?? "未安装") + " " + CoreHost.CoreVersion(CoreHost.InstalledCore()) + "   运行: " + host.CoreRunning());
                 sb.AppendLine("WFP: " + l.Wfp);
                 sb.AppendLine("防火墙: " + l.FirewallDetail + "   全部阻断: " + l.FirewallBlock + "   旧版防火墙方案: " + l.LegacyFirewall);
                 sb.AppendLine("ClashGuard 规则数: " + l.GuardRules + "   其他启用的出站放行规则(持久存储): " + l.OtherOutboundAllow +
@@ -182,7 +187,18 @@ namespace ClashGuard
                 sb.AppendLine("海外: " + Describe(x.Overseas));
                 sb.AppendLine("泄漏判定: " + (Probe.IsLeak(x) ? "是" : "否") + "（海外出口等于国内出口、或海外出口在 CN，即判为泄漏；住宅地址本身会被打码）");
                 if (x.Claude != null)
-                    sb.AppendLine("Claude (claude.ai/cdn-cgi/trace): " + Describe(x.Claude) + "   泄漏判定: " + (Probe.ClaudeLeak(x) ? "是" : "否"));
+                    sb.AppendLine("Claude (claude.ai/cdn-cgi/trace): " + Describe(x.Claude) + "   泄漏判定: " + (Probe.EdgeLeak(x, x.Claude) ? "是" : "否"));
+                if (x.ChatGpt != null)
+                    sb.AppendLine("ChatGPT (chatgpt.com/cdn-cgi/trace): " + Describe(x.ChatGpt) + "   泄漏判定: " + (Probe.EdgeLeak(x, x.ChatGpt) ? "是" : "否"));
+                if (x.Gemini != null)
+                    sb.AppendLine("Gemini (gemini.google.com 的路由): " +
+                                  (x.Gemini.Error != null ? "查不到: " + x.Gemini.Error
+                                   : x.Gemini.Conn == null ? "无连接"
+                                   : "rule=" + Conns.RuleText(x.Gemini.Conn) + " 经过海外出口组=" + (x.Gemini.ExitGroup != null && x.Gemini.Conn.Chains.Contains(x.Gemini.ExitGroup) ? "是" : "否")) +
+                                  "   泄漏判定: " + (Probe.RouteLeak(x.Gemini) ? "是" : "否"));
+                if (x.Route != null)
+                    sb.AppendLine("AI 闸门: " + (AiGate.Enabled ? "开" : "关") + "   " +
+                                  string.Join("   ", x.Route.Ai.Select(a => a.Service.Name + (a.Group != null ? " → " + (a.Now ?? "?") : a.Missing ? " 缺少策略组" : " 无") + (AiGate.ServiceOn(a.Service) ? "" : "（不暂停）"))));
                 if (x.Type != null)
                     sb.AppendLine("出口类型 (ip-api.com, " + x.Type.Time.ToString("MM-dd HH:mm") + "): " +
                                   (x.Type.Ok ? "hosting=" + x.Type.Hosting + " proxy=" + x.Type.Proxy + " mobile=" + x.Type.Mobile + " " + x.Type.As

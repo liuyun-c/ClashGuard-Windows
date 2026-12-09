@@ -24,8 +24,13 @@ if ($hasV2) {
     Write-Output 'v2rayN not present; skipping v2rayN backup'
 }
 
-# Clash Verge config dir (includes profiles, verge.yaml, generated configs, geo data)
-Get-ChildItem $vergeCfg -Force | Copy-Item -Destination $vergeDest -Recurse -Force
+# Clash Verge config dir (includes profiles, verge.yaml, generated configs, geo data); none when
+# ClashGuard guards its own core or another client's.
+if (Test-Path -LiteralPath $vergeCfg) {
+    Get-ChildItem $vergeCfg -Force | Copy-Item -Destination $vergeDest -Recurse -Force
+} else {
+    Write-Output 'Clash Verge config not present; skipping its backup'
+}
 
 # Record original state for restore
 $state = [ordered]@{
@@ -59,6 +64,8 @@ $log = Join-Path $PSScriptRoot 'restore.log'
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
+    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
         $t = [IO.File]::ReadAllText($Config)

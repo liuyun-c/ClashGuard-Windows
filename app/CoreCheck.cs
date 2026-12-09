@@ -15,13 +15,27 @@ namespace ClashGuard
     /// <summary>Checks used by the wizard: profile validation with mihomo, and TUN readiness.</summary>
     static class CoreCheck
     {
-        /// <summary>verge-mihomo.exe next to clash-verge.exe, or null.</summary>
+        /// <summary>A process of this name (without .exe) is running.</summary>
+        public static bool Running(string process)
+        {
+            Process[] ps = Process.GetProcessesByName(process);
+            foreach (Process x in ps) x.Dispose();
+            return ps.Length > 0;
+        }
+
+        /// <summary>
+        /// The core to check a profile with: verge-mihomo.exe next to clash-verge.exe, else the built-in
+        /// core (installed, or next to ClashGuard.exe); null when there is none.
+        /// </summary>
         public static string FindCore()
         {
             string gui = Paths.FindClashVergeExe();
-            if (gui == null) return null;
-            string core = Path.Combine(Path.GetDirectoryName(gui), "verge-mihomo.exe");
-            return File.Exists(core) ? core : null;
+            if (gui != null && !CoreHost.Current.IsBuiltin)
+            {
+                string core = Path.Combine(Path.GetDirectoryName(gui), "verge-mihomo.exe");
+                if (File.Exists(core)) return core;
+            }
+            return CoreHost.InstalledCore() ?? CoreHost.BundledCore();
         }
 
         /// <summary>
@@ -85,12 +99,17 @@ namespace ClashGuard
         public static Readiness Ready()
         {
             var r = new Readiness();
-            try
+            CoreHost host = CoreHost.Current;
+            if (host.IsVerge || host.Service.Length > 0)
             {
-                using (var sc = new ServiceController("clash_verge_service"))
-                    r.Service = sc.Status == ServiceControllerStatus.Running;
+                try
+                {
+                    using (var sc = new ServiceController(host.IsVerge ? "clash_verge_service" : host.Service))
+                        r.Service = sc.Status == ServiceControllerStatus.Running;
+                }
+                catch { }
             }
-            catch { }
+            else r.Service = host.CoreRunning();
             try
             {
                 NetworkInterface tun = Verge.FindTun();
@@ -109,13 +128,17 @@ namespace ClashGuard
             }
             catch { }
             r.Loaded = ProfileLoaded();
-            try
+            if (host.IsVerge)
             {
-                Process[] gui = Process.GetProcessesByName("clash-verge");
-                r.Gui = gui.Length > 0;
-                foreach (Process x in gui) x.Dispose();
+                try
+                {
+                    Process[] gui = Process.GetProcessesByName("clash-verge");
+                    r.Gui = gui.Length > 0;
+                    foreach (Process x in gui) x.Dispose();
+                }
+                catch { }
             }
-            catch { }
+            else r.Gui = host.GuiRunning();
             if (r.Service && r.Tun)
             {
                 try
@@ -148,9 +171,11 @@ namespace ClashGuard
         /// </summary>
         public static bool ProfileLoaded()
         {
+            CoreHost host = CoreHost.Current;
+            if (host.IsClient) return true; // another client's profile need not be ClashGuard's
             try
             {
-                string f = Path.Combine(Paths.VergeDataDir, "clash-verge.yaml");
+                string f = host.IsBuiltin ? CoreHost.BuiltinConfigPath : Path.Combine(Paths.VergeDataDir, "clash-verge.yaml");
                 if (!File.Exists(f)) return true;
                 return File.ReadLines(f, Encoding.UTF8).Any(l => OverseasGroup.IsMatch(l));
             }
@@ -162,9 +187,11 @@ namespace ClashGuard
         /// <summary>Both Loyalsoldier rule sets are in Clash Verge's ruleset folder.</summary>
         public static bool RulesDownloaded()
         {
+            CoreHost host = CoreHost.Current;
+            if (host.IsClient) return true; // its own rule sets, if any
             try
             {
-                string dir = Path.Combine(Paths.VergeDataDir, "ruleset");
+                string dir = Path.Combine(host.IsBuiltin ? CoreHost.BuiltinHome : Paths.VergeDataDir, "ruleset");
                 return Directory.Exists(dir) &&
                        Directory.GetFiles(dir, "loyalsoldier-*.yaml").Count(f => new FileInfo(f).Length > 100) >= 2;
             }
@@ -183,7 +210,11 @@ namespace ClashGuard
 
         static bool IsOurs(string n)
         {
-            return n.StartsWith("clash-verge", StringComparison.Ordinal) || n.StartsWith("verge-mihomo", StringComparison.Ordinal) || n == "clashguard";
+            CoreHost h = CoreHost.Current;
+            // The core ClashGuard guards, and its window, are not "other" clients.
+            if (!h.IsVerge && h.CoreProcs.Concat(h.GuiProcs).Any(x => string.Equals(x, n, StringComparison.OrdinalIgnoreCase))) return true;
+            return n.StartsWith("clash-verge", StringComparison.Ordinal) || n.StartsWith("verge-mihomo", StringComparison.Ordinal) || n == "clashguard" ||
+                   n == Path.GetFileNameWithoutExtension(CoreHost.BuiltinExe);
         }
 
         /// <summary>Running proxy clients other than Clash Verge (process names), sorted.</summary>

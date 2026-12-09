@@ -161,10 +161,18 @@ if (Test-Path $jumpYaml) {
     if ($t -match '      - "Dead"') { throw 'could not build the no-dead-node fixture' }
     [IO.File]::WriteAllText($noDeadYaml, $t, (New-Object Text.UTF8Encoding($false)))
 }
-# A profile made before the templates had the Claude group: Claude's rules straight to the exit group.
-$noGateYaml = Join-Path $work 'chain-no-claude-group.yaml'
+# A profile made by 0.9: the Claude group, but no ChatGPT and Gemini groups or rules (their sites went through the catch-all rules).
+$v090Yaml = Join-Path $work 'chain-090-claude-only.yaml'
 if (Test-Path $chainYaml) {
-    $t = (Get-Content $chainYaml -Raw -Encoding UTF8) -replace '(?m)^(  #.*\r?\n)*  - name: "Claude"\r?\n    type: select\r?\n    proxies:\r?\n      - "Overseas"\r?\n      - REJECT\r?\n', ''
+    $t = (Get-Content $chainYaml -Raw -Encoding UTF8) -replace '(?m)^  - name: "(ChatGPT|Gemini)"\r?\n    type: select\r?\n    proxies:\r?\n      - "Overseas"\r?\n      - REJECT\r?\n', ''
+    $t = $t -replace '(?m)^  - DOMAIN-SUFFIX,[a-z0-9.-]+,(ChatGPT|Gemini)\r?\n', ''
+    if ($t -match 'ChatGPT|Gemini' -or $t -notmatch 'name: "Claude"') { throw 'could not build the 0.9 fixture' }
+    [IO.File]::WriteAllText($v090Yaml, $t, (New-Object Text.UTF8Encoding($false)))
+}
+# A profile made before the templates had the Claude group: Claude's rules straight to the exit group, no AI groups at all.
+$noGateYaml = Join-Path $work 'chain-no-claude-group.yaml'
+if (Test-Path $v090Yaml) {
+    $t = (Get-Content $v090Yaml -Raw -Encoding UTF8) -replace '(?m)^(  #.*\r?\n)*  - name: "Claude"\r?\n    type: select\r?\n    proxies:\r?\n      - "Overseas"\r?\n      - REJECT\r?\n', ''
     $t = $t -replace '(?m)^(  - DOMAIN-SUFFIX,[a-z.]+),Claude(\r?)$', '$1,Overseas$2'
     if ($t -match 'name: "Claude"' -or $t -match ',Claude\r?$') { throw 'could not build the no-Claude-group fixture' }
     [IO.File]::WriteAllText($noGateYaml, $t, (New-Object Text.UTF8Encoding($false)))
@@ -190,10 +198,10 @@ $edits = [ordered]@{
         @('mode=chain', 'jumps=[^,]+\(vless\),SS-new\(ss\),[^,]+\(dead\)$', 'routes=192\.x\.x\.77,198\.x\.x\.88,203\.x\.x\.60\(exit\)$'))
     # Switching modes keeps the exit and every residential route, and matches the other template's layout.
     'edit-chain-to-direct' = @($chainYaml, @('add-route=198.51.100.20', 'to-direct=1'),
-        @('mode=direct', 'jumpGroup=$', 'jumps=$', 'routes=192\.x\.x\.5\(exit\),198\.x\.x\.20$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas,Claude$'))
+        @('mode=direct', 'jumpGroup=$', 'jumps=$', 'routes=192\.x\.x\.5\(exit\),198\.x\.x\.20$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas,Claude,ChatGPT,Gemini$'))
     'edit-direct-to-chain' = @($directYaml, @('add-route=198.51.100.30', 'to-chain=hysteria2://a@hy.example.com:443#HY2 | trojan://p@tj.example.com:443#TJ'),
         @('mode=chain', 'jumpGroup=Jump$', 'jumps=HY2\(hysteria2\),TJ\(trojan\),Dead\(dead\)$', 'routes=\*\.example\.com\(exit\),198\.x\.x\.30$',
-          'proxies=HY2,TJ,ResidentialSOCKS5,Dead$', 'groups=Jump,Overseas,Claude$'))
+          'proxies=HY2,TJ,ResidentialSOCKS5,Dead$', 'groups=Jump,Overseas,Claude,ChatGPT,Gemini$'))
     'edit-cn-to-direct-and-back' = @($cnYaml, @('to-direct=1', 'to-chain=ss://YWVzLTI1Ni1nY206c2VjcmV0@198.51.100.7:8388#SS-new', 'add-jump=hysteria2://x@hy2.example.com:443#H2'),
         @('mode=chain', 'jumpGroup=\u8DF3\u677F$', 'jumps=SS-new\(ss\),H2\(hysteria2\),\u6B7B\u8282\u70B9\(dead\)$', 'routes=192\.x\.x\.77\(exit\)$', 'groups=\u8DF3\u677F,\u6D77\u5916\u51FA\u53E3$'))
     # Several residential exits in one select group (one in use at a time), all through the same jump.
@@ -209,19 +217,19 @@ $edits = [ordered]@{
     # Mode switches carry every exit: direct drops all their dialers, chain gives all of them one.
     'edit-multi-exit-direct-and-back' = @($chainYaml, @('add-exit=203.0.113.70:2080:u3:p3', 'to-direct=1', 'to-chain=hysteria2://a@hy.example.com:443#HY2'),
         @('mode=chain', 'jumps=HY2\(hysteria2\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\),203\.x\.x\.70\(exit\)$',
-          'proxies=HY2,ResidentialSOCKS5,ResidentialSOCKS5-2,Dead$', 'groups=Jump,Overseas,Claude$'))
+          'proxies=HY2,ResidentialSOCKS5,ResidentialSOCKS5-2,Dead$', 'groups=Jump,Overseas,Claude,ChatGPT,Gemini$'))
     'edit-cn-add-exit' = @($cnYaml, @('add-exit=203.0.113.80:7000:a:b'),
         @('mode=chain', 'exits=[^(,]+\(192\.x\.x\.77:8476\),[^(,]+-2\(203\.x\.x\.80:7000\)$', 'routes=192\.x\.x\.77\(exit\),203\.x\.x\.80\(exit\)$'))
     # Only the jump: the jump group itself is a member of the exit group (this machine -> jump -> site, no residential).
     'edit-jump-only' = @($chainYaml, @('jump-only=1'),
         @('mode=chain', 'exits=ResidentialSOCKS5\(192\.x\.x\.5:1080\)$', 'exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$',
-          'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\)$', 'groups=Jump,Overseas,Claude$'))
+          'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\)$', 'groups=Jump,Overseas,Claude,ChatGPT,Gemini$'))
     'edit-jump-only-then-add-exit' = @($chainYaml, @('jump-only=1', 'add-exit=203.0.113.70:2080:u3:p3'),
         @('exitMembers=ResidentialSOCKS5,ResidentialSOCKS5-2,Jump jumpOnly=yes$'))
     'edit-jump-only-add-remove-jump' = @($chainYaml, @('jump-only=1', 'add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'remove-jump=HY2 Tokyo'),
         @('exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$', 'jumps=VLESS-R\(vless\),TJ\(trojan\),Dead\(dead\)$'))
     'edit-jump-only-to-direct' = @($chainYaml, @('jump-only=1', 'to-direct=1'),
-        @('mode=direct', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$', 'groups=Overseas,Claude$'))
+        @('mode=direct', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$', 'groups=Overseas,Claude,ChatGPT,Gemini$'))
     'edit-jump-only-off' = @($chainYaml, @('jump-only=1', 'jump-only=0'), @('exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
     'edit-remove-exit-jump-group' = @($chainYaml, @('jump-only=1', 'remove-exit=Jump'), @('exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
     'edit-cn-jump-only' = @($cnYaml, @('jump-only=1'),
@@ -229,7 +237,7 @@ $edits = [ordered]@{
     # Deployed with 只用跳板: read without a residential, then a residential added (through the jump, used after the save).
     'edit-jumpdeploy-read' = @($jumpYaml, @('check'),
         @('mode=jump', 'exits=$', 'exitMembers=Jump jumpOnly=yes$', 'jumpGroup=Jump$', 'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),Dead\(dead\)$',
-          'routes=$', 'groups=Jump,Overseas,Claude$', 'udpGuard=ok$', 'changes=0$'))
+          'routes=$', 'groups=Jump,Overseas,Claude,ChatGPT,Gemini$', 'udpGuard=ok$', 'changes=0$'))
     'edit-jumpdeploy-add-exit' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw'),
         @('mode=chain', 'exitName=ResidentialSOCKS5$', 'exits=ResidentialSOCKS5\(192\.x\.x\.5:1080\)$', 'exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$',
           'routes=192\.x\.x\.5\(exit\)$', 'proxies=HY2 Tokyo,VLESS-R,ResidentialSOCKS5,Dead$'))
@@ -238,7 +246,7 @@ $edits = [ordered]@{
     'edit-jumpdeploy-add-remove-exit' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw', 'remove-exit=ResidentialSOCKS5'),
         @('mode=jump', 'exitMembers=Jump jumpOnly=yes$', 'routes=192\.x\.x\.5$', 'proxies=HY2 Tokyo,VLESS-R,Dead$'))
     'edit-jumpdeploy-add-exit-to-direct' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw', 'to-direct=1'),
-        @('mode=direct', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas,Claude$'))
+        @('mode=direct', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas,Claude,ChatGPT,Gemini$'))
     'edit-jumpdeploy-add-exit-only-off' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw', 'jump-only=0'),
         @('mode=chain', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
     'edit-jumpdeploy-jumps-routes' = @($jumpYaml, @('add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'remove-jump=HY2 Tokyo', 'add-route=203.0.113.9'),
@@ -261,30 +269,43 @@ $edits = [ordered]@{
     # 跳板自动切换: a fallback group of the jumps, a member of the (still select) jump group before the dead node.
     'edit-auto-jump' = @($chainYaml, @('auto-jump=1'),
         @('mode=chain', 'auto=JumpAuto\(fallback:HY2 Tokyo,VLESS-R\)$', 'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),JumpAuto\(fallback\),Dead\(dead\)$',
-          'groups=Jump,JumpAuto,Overseas,Claude$', 'proxies=HY2 Tokyo,VLESS-R,ResidentialSOCKS5,Dead$', 'changes=1$'))
+          'groups=Jump,JumpAuto,Overseas,Claude,ChatGPT,Gemini$', 'proxies=HY2 Tokyo,VLESS-R,ResidentialSOCKS5,Dead$', 'changes=1$'))
     'edit-auto-jump-add-jump' = @($chainYaml, @('auto-jump=1', 'add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ'),
         @('auto=JumpAuto\(fallback:HY2 Tokyo,VLESS-R,TJ\)$', 'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),TJ\(trojan\),JumpAuto\(fallback\),Dead\(dead\)$'))
     'edit-auto-jump-remove-jump' = @($chainYaml, @('auto-jump=1', 'remove-jump=VLESS-R'),
         @('auto=JumpAuto\(fallback:HY2 Tokyo\)$', 'jumps=HY2 Tokyo\(hysteria2\),JumpAuto\(fallback\),Dead\(dead\)$', 'proxies=HY2 Tokyo,ResidentialSOCKS5,Dead$'))
-    'edit-auto-jump-remove-as-jump' = @($chainYaml, @('auto-jump=1', 'remove-jump=JumpAuto'), @('auto=$', 'groups=Jump,Overseas,Claude$', 'changes=0$'))
+    'edit-auto-jump-remove-as-jump' = @($chainYaml, @('auto-jump=1', 'remove-jump=JumpAuto'), @('auto=$', 'groups=Jump,Overseas,Claude,ChatGPT,Gemini$', 'changes=0$'))
     'edit-auto-jump-to-direct' = @($chainYaml, @('auto-jump=1', 'to-direct=1'),
-        @('mode=direct', 'auto=$', 'jumps=$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas,Claude$'))
+        @('mode=direct', 'auto=$', 'jumps=$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas,Claude,ChatGPT,Gemini$'))
     'edit-auto-jump-with-jump-only' = @($chainYaml, @('jump-only=1', 'auto-jump=1'),
         @('exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$', 'auto=JumpAuto\(fallback:HY2 Tokyo,VLESS-R\)$'))
     'edit-cn-auto-jump' = @($cnYaml, @('auto-jump=1'), @('mode=chain', 'auto=\u81EA\u52A8\u8DF3\u677F\(fallback:[^,]+,[^,]+\)$', 'changes=1$'))
+    'edit-auto-jump-on-off' = @($chainYaml, @('auto-jump=1', 'add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'auto-jump=0'),
+        @('auto=$', 'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),TJ\(trojan\),Dead\(dead\)$', 'changes=1$'))
+    # The jump order (what \u81EA\u52A8\u5207\u6362 tries first): dragged in the list, written to both groups; moved back, no change.
+    'edit-move-jump' = @($chainYaml, @('auto-jump=1', 'move-jump=VLESS-R:0'),
+        @('auto=JumpAuto\(fallback:VLESS-R,HY2 Tokyo\)$', 'jumps=VLESS-R\(vless\),HY2 Tokyo\(hysteria2\),JumpAuto\(fallback\),Dead\(dead\)$', 'proxies=HY2 Tokyo,VLESS-R,ResidentialSOCKS5,Dead$', 'changes=2$'))
+    'edit-move-jump-back' = @($chainYaml, @('move-jump=VLESS-R:0', 'move-jump=VLESS-R:5'),
+        @('jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),Dead\(dead\)$', 'changes=0$'))
+    'edit-move-jump-twice' = @($chainYaml, @('add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'move-jump=TJ:0', 'move-jump=VLESS-R:0'),
+        @('jumps=VLESS-R\(vless\),TJ\(trojan\),HY2 Tokyo\(hysteria2\),Dead\(dead\)$', 'changes=2$'))
+    'edit-cn-move-jump' = @($cnYaml, @('auto-jump=1', 'move-jump=Gold:1'), @('mode=chain', 'auto=\u81EA\u52A8\u8DF3\u677F\(fallback:\u9648-REALITY,Gold\)$', 'changes=2$'))
     # \u7701\u6D41: video and download sites through the jump only (chained); off again leaves nothing; \u76F4\u8FDE takes it away.
     'edit-saver-on' = @($chainYaml, @('saver=1'), @('mode=chain', 'saver=on$', 'changes=1$'))
     'edit-saver-off-again' = @($chainYaml, @('saver=1', 'saver=0'), @('saver=off$', 'changes=0$'))
     'edit-saver-to-direct' = @($chainYaml, @('saver=1', 'to-direct=1'), @('mode=direct', 'saver=off$', 'proxies=ResidentialSOCKS5$'))
     'edit-saver-jump-only' = @($chainYaml, @('jump-only=1', 'saver=1'), @('saver=on$', 'exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$'))
     'edit-cn-saver' = @($cnYaml, @('saver=1'), @('mode=chain', 'saver=on$', 'changes=1$'))
-    # Claude \u95F8\u95E8: the templates have its group; older profiles get it from the node manager.
-    'edit-template-has-claude-group' = @($chainYaml, @('check'), @('claudeGroup=Claude$', 'groups=Jump,Overseas,Claude$'))
-    'edit-direct-template-has-claude-group' = @($directYaml, @('check'), @('claudeGroup=Claude$', 'groups=Overseas,Claude$'))
-    'edit-claude-group-missing' = @($noGateYaml, @('check'), @('claudeGroup= missing$', 'changes=0$'))
-    'edit-claude-gate' = @($noGateYaml, @('claude-gate=1'), @('claudeGroup=Claude$', 'groups=Jump,Overseas,Claude$', 'changes=1$'))
-    'edit-claude-gate-to-direct' = @($noGateYaml, @('claude-gate=1', 'to-direct=1'), @('mode=direct', 'claudeGroup=Claude$', 'groups=Overseas,Claude$'))
-    'edit-cn-no-claude-rules' = @($cnYaml, @('check'), @('claudeGroup=$'))
+    # AI \u95F8\u95E8: the templates have a group per service; older profiles get them from the node manager.
+    'edit-template-has-claude-group' = @($chainYaml, @('check'), @('claudeGroup=Claude$', 'aiGroups=claude:Claude,chatgpt:ChatGPT,gemini:Gemini$', 'groups=Jump,Overseas,Claude,ChatGPT,Gemini$'))
+    'edit-direct-template-has-claude-group' = @($directYaml, @('check'), @('claudeGroup=Claude$', 'aiGroups=claude:Claude,chatgpt:ChatGPT,gemini:Gemini$', 'groups=Overseas,Claude,ChatGPT,Gemini$'))
+    'edit-claude-group-missing' = @($noGateYaml, @('check'), @('claudeGroup= missing$', 'aiGroups=claude:missing,chatgpt:norules,gemini:norules$', 'changes=0$'))
+    'edit-claude-gate' = @($noGateYaml, @('claude-gate=1'), @('claudeGroup=Claude$', 'aiGroups=claude:Claude,chatgpt:ChatGPT,gemini:Gemini$', 'groups=Jump,Overseas,Claude,ChatGPT,Gemini$', 'changes=1$'))
+    'edit-claude-gate-to-direct' = @($noGateYaml, @('claude-gate=1', 'to-direct=1'), @('mode=direct', 'claudeGroup=Claude$', 'groups=Overseas,Claude,ChatGPT,Gemini$'))
+    'edit-090-ai-missing' = @($v090Yaml, @('check'), @('claudeGroup=Claude$', 'aiGroups=claude:Claude,chatgpt:norules,gemini:norules$', 'groups=Jump,Overseas,Claude$', 'changes=0$'))
+    'edit-090-ai-gate' = @($v090Yaml, @('ai-gate=1'), @('aiGroups=claude:Claude,chatgpt:ChatGPT,gemini:Gemini$', 'groups=Jump,Overseas,Claude,ChatGPT,Gemini$', 'changes=1$'))
+    'edit-090-ai-gate-auto-jump' = @($v090Yaml, @('auto-jump=1', 'ai-gate=1'), @('aiGroups=claude:Claude,chatgpt:ChatGPT,gemini:Gemini$', 'groups=Jump,JumpAuto,Overseas,Claude,ChatGPT,Gemini$', 'changes=2$'))
+    'edit-cn-no-claude-rules' = @($cnYaml, @('check'), @('claudeGroup=$', 'aiGroups=claude:,chatgpt:,gemini:$'))
 }
 $editMustFail = [ordered]@{
     'edit-last-jump' = @($chainYaml, @('remove-jump=VLESS-R', 'remove-jump=HY2 Tokyo'))
@@ -311,6 +332,8 @@ $editMustFail = [ordered]@{
     'edit-saver-twice' = @($chainYaml, @('saver=1', 'saver=1'))
     'edit-saver-off-none' = @($chainYaml, @('saver=0'))
     'edit-claude-gate-twice' = @($chainYaml, @('claude-gate=1'))
+    'edit-ai-gate-twice' = @($v090Yaml, @('ai-gate=1', 'ai-gate=1'))
+    'edit-ai-gate-not-ours' = @($cnYaml, @('ai-gate=1'))
     'edit-jumpdeploy-only-off' = @($jumpYaml, @('jump-only=0'))
     'edit-jumpdeploy-to-direct' = @($jumpYaml, @('to-direct=1'))
     'edit-jumpdeploy-replace-exit' = @($jumpYaml, @('exit=192.0.2.5:1080:a:b'))
@@ -351,6 +374,11 @@ $r = Invoke-Edit 'edit-udp-guard-matches-template' $noUdpYaml @('udp-guard=1')
 if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($chainYaml))) {
     Write-Host 'FAIL edit-udp-guard-matches-template : the added UDP rules differ from the template''s'; $fail++
 } else { Write-Host 'PASS edit-udp-guard-matches-template (byte-identical to the generated profile)' }
+# Adding the ChatGPT and Gemini groups to a 0.9 profile gives exactly what the template generates.
+$r = Invoke-Edit 'edit-ai-gate-matches-template' $v090Yaml @('ai-gate=1')
+if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($chainYaml))) {
+    Write-Host 'FAIL edit-ai-gate-matches-template : the added AI groups and rules differ from the template''s'; $fail++
+} else { Write-Host 'PASS edit-ai-gate-matches-template (byte-identical to the generated profile)' }
 # A profile without a geolocation-!cn rule: NTP, then the UDP REJECT, right above MATCH.
 $r = Invoke-Edit 'edit-cn-udp-guard-order' $cnYaml @('udp-guard=1')
 if ($r.Code -ne 0 -or (Get-Content $r.Out -Raw -Encoding UTF8) -notmatch '(?m)^  - AND,\(\(NETWORK,UDP\),\(DST-PORT,123\)\),DIRECT\r?\n  - NETWORK,UDP,REJECT\r?\n  - MATCH,') {
@@ -461,6 +489,49 @@ $req = New-StunRequest $txn
 if ($v4 -eq '192.0.2.1' -and $v6 -eq '2001:db8:1234:5678:11:2233:4455:6677' -and $other -eq '' -and $req.Length -eq 20 -and $req[1] -eq 1) {
     Write-Host "PASS stun.ps1 parser (v4=$v4 v6=$v6)"
 } else { Write-Host "FAIL stun.ps1 parser : v4=$v4 v6=$v6 otherTxn=$other reqLen=$($req.Length)"; $fail++ }
+# Invoke-StunBatch (acceptance test 12), on this PC's loopback: a server that answers (192.0.2.1 as the
+# mapped address), a closed port (refused) and one that never answers (timeout), all within one wait.
+$batchCase = Join-Path $work 'stun-batch.ps1'
+$body = @'
+param([string]$Stun)
+. $Stun
+$answer = New-Object System.Net.Sockets.UdpClient((New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Loopback, 0)))
+$silent = New-Object System.Net.Sockets.UdpClient((New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Loopback, 0)))
+$closed = New-Object System.Net.Sockets.UdpClient((New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Loopback, 0)))
+$closedPort = $closed.Client.LocalEndPoint.Port
+$closed.Close()
+$ps = [powershell]::Create().AddScript({
+    param($u)
+    $from = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, 0)
+    $req = $u.Receive([ref]$from)
+    $r = New-Object byte[] 32
+    $r[0] = 1; $r[1] = 1; $r[3] = 12; $r[4] = 0x21; $r[5] = 0x12; $r[6] = 0xA4; $r[7] = 0x42
+    [Array]::Copy($req, 8, $r, 8, 12)
+    $r[21] = 0x20; $r[23] = 8; $r[25] = 1
+    $xp = 54321 -bxor 0x2112; $r[26] = [byte]($xp -shr 8); $r[27] = [byte]($xp -band 0xFF)
+    $r[28] = 192 -bxor 0x21; $r[29] = 0 -bxor 0x12; $r[30] = 2 -bxor 0xA4; $r[31] = 1 -bxor 0x42
+    [void]$u.Send($r, $r.Length, $from)
+}).AddArgument($answer)
+$h = $ps.BeginInvoke()
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$res = Invoke-StunBatch @(
+    @{ Server = '127.0.0.1:' + $answer.Client.LocalEndPoint.Port; Via = 'a' },
+    @{ Address = [System.Net.IPAddress]::Loopback; Port = $closedPort; Via = 'r' },
+    @{ Address = [System.Net.IPAddress]::Loopback; Port = $silent.Client.LocalEndPoint.Port; Via = 's' }) 1500
+$ms = $sw.ElapsedMilliseconds
+[void]$ps.EndInvoke($h)
+$answer.Close(); $silent.Close()
+Write-Host ('BATCH ' + (($res | ForEach-Object { $_.Via + '=' + $(if ($_.Mapped) { $_.Mapped } else { $_.Error }) }) -join ' ') + ' oneWait=' + ($ms -lt 2400))
+'@
+[IO.File]::WriteAllText($batchCase, $body, (New-Object Text.UTF8Encoding($true)))
+# (the closed port's "refused" is an ICMP reply, which Windows rate-limits while the other tests
+# run: tried up to three times)
+for ($try = 1; $try -le 3; $try++) {
+    $o = (& (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $batchCase -Stun (Join-Path (Split-Path $app -Parent) 'scripts\stun.ps1') 2>&1 | Out-String)
+    $got = $(if ($o -match 'BATCH (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+    if ($got -eq 'a=192.0.2.1 r=refused s=timeout oneWait=True') { break }
+}
+if ($got -eq 'a=192.0.2.1 r=refused s=timeout oneWait=True') { Write-Host 'PASS stun.ps1 queries at once (answer, refused, timeout)' } else { Write-Host "FAIL stun.ps1 batch : $got"; $fail++ }
 
 # The kill switch (scripts\wfp.cs) as the scripts see it: Windows PowerShell 5.1 compiles it
 # with Add-Type, whose compiler knows C# 5 only (the app builds the same file as C# 7.3, so a
@@ -538,7 +609,7 @@ function Invoke-Exe([string]$arguments) {
     return $p.ExitCode
 }
 
-# 0.9's pure pieces: expiry dates, the Connections page's classes and Claude domains.
+# 0.9's pure pieces: the Connections page's classes and Claude domains.
 $logicOut = Join-Path $work 'logic-selftest.txt'
 $code = Invoke-Exe ('--logic-selftest "' + $logicOut + '"')
 $got = if (Test-Path -LiteralPath $logicOut) { (Get-Content -LiteralPath $logicOut -Raw -Encoding UTF8).Trim() } else { '(no output)' }
@@ -739,6 +810,40 @@ if ($order -and $noStop) { Write-Host 'PASS quit_verge turns protection off firs
 # 开启保护 from the tray: the acceptance is left to the tray, and only then.
 $dep = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\deploy.ps1'), [Text.Encoding]::UTF8)
 if ($dep -match '\[switch\]\$SkipAcceptance' -and $dep -match '(?s)if \(\$SkipAcceptance\) \{.{0,200}\} elseif \(Test-Path -LiteralPath \$acceptance\)') { Write-Host 'PASS deploy skips the acceptance only when asked' } else { Write-Host 'FAIL deploy -SkipAcceptance'; $fail++ }
+# Clash Verge quit (the tray opens it again): deploy waits for its service and TUN, and starts a stopped service.
+if ($dep -match '(?s)Start-Service clash_verge_service.{0,400}for \(\$i = 0; \$i -lt 45.{0,600}Fail ''Meta TUN not Up') { Write-Host 'PASS deploy waits for a Clash Verge just opened' } else { Write-Host 'FAIL deploy does not wait for Clash Verge'; $fail++ }
+
+# Another core chosen (core_install.ps1): Clash Verge's core outlives its window, so Clash Verge is quit
+# (its service before its core: the service starts an ended core again) ahead of the check for another
+# core, and its start at login turned off; -Remove brings that back.
+$ci = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\core_install.ps1'), [Text.Encoding]::UTF8)
+$stopFn = [regex]::Match($ci, '(?s)function Stop-Verge.*?\r?\n\}\r?\n').Value
+$ciOrder = ($stopFn -match '(?s)Stop-Service.*verge-mihomo.*Stop-Process.*Set-VergeAutoLaunch ''false''.*Remove-ItemProperty') -and
+    ($ci -match 'Stop-Verge\r?\n\s+\$found = Find-ClientCore') -and
+    ($ci -match 'Stop-Verge\r?\nforeach \(\$p in @\(Get-Process -Name ''verge-mihomo''') -and
+    ($ci -match '(?s)if \(\$Remove\) \{.{0,600}Restore-Verge') -and
+    ($ci -match '(?s)if \(\$Restart\) \{.{0,400}Wait-CoreUp.{0,200}exit 0')
+$fn = [regex]::Match($ci, '(?s)function Set-VergeAutoLaunch.*?\r?\n\}\r?\n').Value
+$launchCase = Join-Path $work 'verge-launch.ps1'
+$vd = Join-Path $work 'verge-data'
+New-Item -ItemType Directory -Path $vd -Force | Out-Null
+$body = 'function Log($m) { }' + "`r`n" + '$vergeData = ''' + $vd + '''' + "`r`n" + $fn + @'
+$vy = Join-Path $vergeData 'verge.yaml'
+[IO.File]::WriteAllText($vy, "enable_tun_mode: true`nenable_auto_launch: true`nenable_silent_start: false`n")
+Set-VergeAutoLaunch 'false'
+$a = [IO.File]::ReadAllText($vy) -replace "`n", '/'
+Set-VergeAutoLaunch 'true'
+$b = [IO.File]::ReadAllText($vy) -replace "`n", '/'
+[IO.File]::WriteAllText($vy, "enable_tun_mode: true`n")
+Set-VergeAutoLaunch 'false'
+$c = [IO.File]::ReadAllText($vy) -replace "`n", '/'
+Write-Host ('LAUNCH ' + $a + ' | ' + $b + ' | ' + $c)
+'@
+[IO.File]::WriteAllText($launchCase, $body, (New-Object Text.UTF8Encoding($true)))
+$o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $launchCase 2>&1 | Out-String)
+$got = $(if ($o -match 'LAUNCH (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+$want = 'enable_tun_mode: true/enable_auto_launch: false/enable_silent_start: false/ | enable_tun_mode: true/enable_auto_launch: true/enable_silent_start: false/ | enable_tun_mode: true/'
+if ($ciOrder -and $got -eq $want) { Write-Host 'PASS core_install quits Clash Verge and turns its start at login off' } else { Write-Host "FAIL core_install Clash Verge order=$ciOrder : $got"; $fail++ }
 
 # Faster 开启保护: the 204 checks (2 s or more each through the proxy chain) run in the background.
 # The helpers are the same in each script, and work: a missing adapter is '', and a refused proxy
@@ -827,6 +932,122 @@ if ($code -eq 0 -and $got -eq $want) { Write-Host 'PASS blocked.log (watchdog Fo
 $depOrder = $dep -match '(?s)\$egress = Start-Curl.*?0a\. The program folder.*?Wait-Curl \$egress.*?2b\. Browser WebRTC.*?& \$install -ClashVergeDir \$ClashVergeDir -EgressChecked'
 $kiOrder = $ki -match '(?s)if \(-not \$EgressChecked\) \{ \$egress = Start-Curl.*?Wait-Curl \$egress.*?Guard\]::Apply\(\$plan\).*?\$p1 = Start-Curl.{0,80}\$p2 = Start-Curl.*?\$c1 = Wait-Curl \$p1'
 if ($depOrder -and $kiOrder) { Write-Host 'PASS turning on checks the egress before any change, and in parallel after' } else { Write-Host "FAIL egress order deploy=$depOrder install=$kiOrder"; $fail++ }
+
+# 0.11/0.12: core-host.txt, the built-in core's config (checked by the core) and subscriptions (their
+# nodes added as jumps, the profile checked by the core).
+$coreOut = Join-Path $work 'core-selftest'
+New-Item -ItemType Directory -Force $coreOut | Out-Null
+$code = Invoke-Exe ('--core-selftest "' + (Join-Path $work 'chain-hy2-vless-reality.yaml') + '" "' + (Join-Path $app 'testdata') + '" "' + $coreOut + '"')
+$got = if (Test-Path -LiteralPath (Join-Path $coreOut 'result.txt')) { (Get-Content -LiteralPath (Join-Path $coreOut 'result.txt') -Raw -Encoding UTF8).Trim() } else { '(no output)' }
+if ($code -eq 0 -and $got -like 'PASS *') { Write-Host "PASS core-selftest ($got)" } else { Write-Host "FAIL core-selftest : $got"; $fail++ }
+foreach ($f in 'builtin.yaml', 'subscription-profile.yaml') {
+    $p = Join-Path $coreOut $f
+    if (-not $core -or -not (Test-Path -LiteralPath $p)) { continue }
+    $t = & $core -d $home2 -f $p -t 2>&1 | Out-String
+    if ($t -match 'test is successful') { Write-Host "PASS core accepts $f" } else { Write-Host "FAIL core rejected $f : $(($t -split "`n" | Select-String 'level=(error|fatal)' | Select-Object -Last 1))"; $fail++ }
+}
+# acceptance.ps1 on the built-in core's config: the blocks it reads end at the next top-level key (dns
+# and tun follow the rules there; Clash Verge writes rules last), and the quoted secret opens the core's
+# API. A copy of the core runs here with only its API and a proxy port (no TUN): it answers, and its log
+# shows a request sent through it, as tests 3-6 read it; the secret with its quotes is refused.
+$acc = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\acceptance.ps1'), [Text.Encoding]::UTF8)
+$accFns = ''
+foreach ($n in 'Get-TopBlock', 'Get-Secret', 'Open-ClashApi', 'Start-ClashLogStream', 'Read-ClashLogStream', 'Get-ConnEvidence') {
+    $accFns += [regex]::Match($acc, '(?s)function ' + $n + '\b.*?\r?\n\}\r?\n').Value
+}
+$apiCore = ''
+if ($core) { $apiCore = Join-Path $work 'api-mihomo.exe'; Copy-Item -LiteralPath $core -Destination $apiCore -Force }
+$apiCase = Join-Path $work 'acceptance-builtin.ps1'
+$body = "param([string]`$Scripts, [string]`$Composed, [string]`$Core, [string]`$Work)`r`n. (Join-Path `$Scripts 'corehost.ps1')`r`n" + $accFns + @'
+function Get-Last([string]$Block) { return (((($Block -split "`n") | Where-Object { $_ -match '\S' } | Select-Object -Last 1)) -replace '^\s*-\s*', '').Trim() }
+$t = [IO.File]::ReadAllText($Composed)
+$last = Get-Last (Get-TopBlock $t 'rules')
+$groups = Get-TopBlock $t 'proxy-groups'
+$proxies = Get-TopBlock $t 'proxies'
+$verge = "mode: rule`nproxies:`n- name: A`n  type: socks5`nproxy-groups:`n- name: G`n  type: select`n  proxies:`n  - A`nrules:`n- DOMAIN,a.example,DIRECT`n- MATCH,G`n"
+$out = 'last=' + ($last -replace '^MATCH,.+$', 'MATCH') + ' blocks=' + (($groups -match '- name:') -and ($groups -notmatch '(?m)^rules:') -and ($proxies -match '- name:') -and ($proxies -notmatch '(?m)^proxy-groups:')) +
+       ' verge=' + (Get-Last (Get-TopBlock $verge 'rules')) + ' secret=' + (Get-Secret $t) + ' dq=' + (Get-Secret "secret: `"abc`"`n") + ' bare=' + (Get-Secret "secret: abc`r`n") + ' none=' + (Get-Secret "mode: rule`n") + '|'
+if ($Core) {
+    $free = { $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $l.Start(); $p = $l.LocalEndpoint.Port; $l.Stop(); $p }
+    $ctl = & $free; $mixed = & $free
+    $cfg = Join-Path $Work 'api-core.yaml'
+    [IO.File]::WriteAllText($cfg, "mixed-port: $mixed`nexternal-controller: 127.0.0.1:$ctl`nsecret: '0123456789abcdef'`nmode: rule`nlog-level: info`nrules:`n  - MATCH,DIRECT`n")
+    $p = Start-Process -FilePath $Core -ArgumentList @('-d', ('"' + $Work + '"'), '-f', ('"' + $cfg + '"')) -WindowStyle Hidden -PassThru
+    try {
+        $ep = 'http:127.0.0.1:' + $ctl
+        for ($i = 0; $i -lt 40; $i++) { $c = Open-ClashStream $ep 250; if ($c) { $c.Dispose(); break }; Start-Sleep -Milliseconds 250 }
+        $lc = Start-ClashLogStream $ep (Get-Secret ([IO.File]::ReadAllText($cfg)))
+        Start-Sleep -Milliseconds 500
+        & "$env:SystemRoot\System32\curl.exe" -s -o NUL --max-time 5 --proxy ('http://127.0.0.1:' + $mixed) ('http://127.0.0.1:' + $ctl + '/version')
+        $text = Read-ClashLogStream $lc 2
+        $lc.Dispose()
+        $ev = @(Get-ConnEvidence $text '127.0.0.1')
+        $bad = Start-ClashLogStream $ep "'0123456789abcdef'"
+        $badText = Read-ClashLogStream $bad 1
+        $bad.Dispose()
+        $out += ' api=' + ([regex]::Match($text, '^HTTP/1\.1 (\d+)').Groups[1].Value) + ' log=' + $(if ($ev.Count) { $ev[0].Rule + '->' + $ev[0].Chain } else { 'n/a' }) +
+                ' quoted=' + ([regex]::Match($badText, '^HTTP/1\.1 (\d+)').Groups[1].Value)
+    } finally { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+}
+Write-Host ('ACC ' + $out)
+'@
+[IO.File]::WriteAllText($apiCase, $body, (New-Object Text.UTF8Encoding($true)))
+$apiWork = Join-Path $work 'api-core'
+New-Item -ItemType Directory -Force $apiWork | Out-Null
+$o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $apiCase -Scripts (Join-Path (Split-Path $app -Parent) 'scripts') -Composed (Join-Path $coreOut 'builtin.yaml') -Core $apiCore -Work $apiWork 2>&1 | Out-String)
+$got = $(if ($o -match 'ACC (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+$want = 'last=MATCH blocks=True verge=MATCH,G secret=0123456789abcdef0123456789abcdef dq=abc bare=abc none=|' + $(if ($apiCore) { ' api=200 log=Match->DIRECT quoted=401' } else { '' })
+if ($got -eq $want) { Write-Host ('PASS acceptance reads the built-in core''s config and API' + $(if ($apiCore) { '' } else { ' (no core here: API not run)' })) } else { Write-Host "FAIL acceptance on the built-in core : $got"; $fail++ }
+# scripts\corehost.ps1 in Windows PowerShell 5.1: core-host.txt round trip, unknown kinds, the built-in
+# host, command lines and controllers read from a config; looking for another client does not throw.
+$chCase = Join-Path $work 'corehost-case.ps1'
+$body = @'
+param([string]$Scripts, [string]$Work)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $Scripts 'corehost.ps1')
+New-Item -ItemType Directory -Force $Work | Out-Null
+$out = @()
+$h = New-CoreHost
+$h.kind = 'client'; $h.name = 'Mihomo Party'; $h.port = 7890; $h.tun = 'Mihomo'
+$h.allow = @('C:\A\mihomo.exe', 'C:\A\Mihomo Party.exe'); $h.coreproc = @('mihomo'); $h.guiproc = @('Mihomo Party')
+$h.controller = 'pipe:MihomoParty\mihomo'; $h.config = (Join-Path $Work 'cfg.yaml')
+$f = Join-Path $Work 'core-host.txt'
+Write-CoreHost $h $f
+$r = Read-CoreHost $f
+$out += 'rt=' + ($r.kind -eq 'client' -and $r.name -eq 'Mihomo Party' -and $r.port -eq 7890 -and @($r.allow).Count -eq 2 -and $r.allow[1] -eq 'C:\A\Mihomo Party.exe' -and $r.controller -eq 'pipe:MihomoParty\mihomo')
+[IO.File]::WriteAllLines($f, @('kind=verge', 'name=x'))
+$out += 'badkind=' + ($null -eq (Read-CoreHost $f))
+$out += 'missing=' + ($null -eq (Read-CoreHost (Join-Path $Work 'none.txt')))
+$b = New-BuiltinHost 7897
+$out += 'builtin=' + ((Split-Path $b.allow[0] -Leaf) + '|' + $b.coreproc[0] + '|' + $b.tun + '|' + $b.task + '|' + $b.port)
+$t = Split-CommandLine '"C:\Program Files\Mihomo Party\resources\sidecar\mihomo.exe" -d "C:\Users\x\AppData\Roaming\mihomo-party\work" -ext-ctl-pipe \\.\pipe\MihomoParty\mihomo'
+$out += 'd=' + (Get-FlagValue $t 'd')
+$out += 'pipe=' + (Get-FlagValue $t 'ext-ctl-pipe')
+$out += 'eq=' + (Get-FlagValue (Split-CommandLine 'core.exe --f=a.yaml -d x') 'f')
+[IO.File]::WriteAllText($h.config, "mixed-port: 7890`nsecret: 'abc'`nexternal-controller: 0.0.0.0:9090`ntun:`n  enable: true`n  device: Mihomo`n")
+$h.controller = ''
+$c = Get-HostController $h
+$out += 'ctl=' + $c.Endpoint + ' secret=' + $c.Secret + ' tun=' + (Get-YamlTunDevice (Get-HostConfigText $h)) + ' port=' + (Get-YamlTop (Get-HostConfigText $h) 'mixed-port')
+[IO.File]::WriteAllText($h.config, "external-controller-pipe: \\.\pipe\verge-mihomo-x`nexternal-controller: ''`n")
+$out += 'ctlpipe=' + (Get-HostController $h).Endpoint
+$null = Find-ClientCore
+Write-Host ('COREHOST ' + ($out -join ' ; '))
+'@
+Set-Content -LiteralPath $chCase -Encoding ASCII -Value $body
+$o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $chCase -Scripts (Join-Path (Split-Path $app -Parent) 'scripts') -Work (Join-Path $work 'corehost') 2>&1 | Out-String)
+$got = $(if ($o -match 'COREHOST (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+$want = 'rt=True ; badkind=True ; missing=True ; builtin=clashguard-mihomo.exe|clashguard-mihomo|ClashGuard|ClashGuardCore|7897 ; d=C:\Users\x\AppData\Roaming\mihomo-party\work ; pipe=\\.\pipe\MihomoParty\mihomo ; eq=a.yaml ; ctl=http:127.0.0.1:9090 secret=abc tun=Mihomo port=7890 ; ctlpipe=pipe:verge-mihomo-x'
+if ($got -eq $want) { Write-Host 'PASS corehost.ps1 (core-host.txt, command lines, controllers)' } else { Write-Host "FAIL corehost.ps1 : $got"; $fail++ }
+# Every script that reads core-host.txt finds corehost.ps1 where it runs: in the repo / release scripts
+# folder, and in the guard folder (the install and the scripts that put helpers there copy it).
+$hostScripts = 'deploy', 'core_install', 'killswitch_install', 'direct_apps'
+$copies = $true
+foreach ($n in $hostScripts) {
+    $t = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) ('scripts\' + $n + '.ps1')))
+    if ($t -notmatch 'corehost\.ps1') { $copies = $false; Write-Host "  $n does not load corehost.ps1" }
+}
+$ki2 = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\killswitch_install.ps1'))
+if ($copies -and $ki2 -match "corehost\.ps1") { Write-Host 'PASS scripts load corehost.ps1' } else { Write-Host 'FAIL scripts and corehost.ps1'; $fail++ }
 
 if ($fail -gt 0) { Write-Host "$fail failed"; exit 1 }
 Write-Host 'all passed'

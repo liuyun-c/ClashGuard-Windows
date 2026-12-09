@@ -1,0 +1,39 @@
+# A provider's subscription (made up: example names and documentation addresses)
+mixed-port: 7890
+proxies:
+  - {name: "HK 01", type: ss, server: 198.51.100.21, port: 8388, cipher: aes-256-gcm, password: "example-pass", udp: true}
+  - name: JP-VMess-WS
+    type: vmess
+    server: vm.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    alterId: 0
+    cipher: auto
+    tls: true
+    servername: vm.example.com
+    network: ws
+    dialer-proxy: Relay
+    ws-opts:
+      path: /v
+      headers:
+        Host: vm.example.com
+  -
+    name: 'US Reality'
+    type: vless
+    server: 203.0.113.30
+    port: 443
+    uuid: 11111111-2222-3333-4444-666666666666
+    network: tcp
+    tls: true
+    flow: xtls-rprx-vision
+    servername: www.microsoft.com
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: zHMiucPX2IoJ1sBsU26BgttCd7fV_aVOz71OD_GNvwM
+      short-id: ab12
+  - {name: SG-HY2, type: hysteria2, server: hy.example.org, port: 443, password: example, dialer-proxy: Relay, sni: hy.example.org}
+  - {name: Direct-Out, type: direct}
+proxy-groups:
+  - {name: Proxy, type: select, proxies: ["HK 01", JP-VMess-WS]}
+rules:
+  - MATCH,Proxy

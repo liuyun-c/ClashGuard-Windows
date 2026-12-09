@@ -23,6 +23,8 @@ New-Item -ItemType Directory -Path (Split-Path $log) -Force | Out-Null
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
+    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
         $t = [IO.File]::ReadAllText($Config)
@@ -45,6 +47,9 @@ function Get-TunName([string]$Config) {
     return 'Meta'
 }
 $tunCfg = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml'
+# ClashGuard's own core or another client's (core-host.txt); $null: Clash Verge.
+. (Join-Path $PSScriptRoot 'corehost.ps1')
+$coreHost = Read-CoreHost
 function Log($m) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     "$ts $m" | Out-File $log -Append -Encoding utf8
@@ -89,9 +94,21 @@ if (-not $EgressChecked) { $egress = Start-Curl '--noproxy "*"' 20 }
 # -InterfaceAlias filters in the query: Where-Object over every default route is far slower.
 $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -InterfaceAlias (Get-TunName $tunCfg) -ErrorAction SilentlyContinue
 if (-not $route) { Fail 'default route not via Meta' }
-$svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
-if (-not $svc -or $svc.Status -ne 'Running') { Fail 'clash_verge_service not Running' }
-if (-not (Test-Path -LiteralPath $core)) { Fail 'service core missing' }
+if ($coreHost) {
+    Log ('core: ' + $coreHost.name + ' (' + $coreHost.kind + ')')
+    if ($coreHost.service) {
+        $svc = Get-Service $coreHost.service -ErrorAction SilentlyContinue
+        if (-not $svc -or $svc.Status -ne 'Running') { Fail ($coreHost.service + ' not Running') }
+    }
+    if (@($coreHost.allow).Count -eq 0) { Fail 'core-host.txt names no core program' }
+    $core = @($coreHost.allow)[0]
+    if (-not (Test-Path -LiteralPath $core)) { Fail ('core missing: ' + $core) }
+    if (-not (Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue)) { Fail ($coreHost.name + ' core not running') }
+} else {
+    $svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
+    if (-not $svc -or $svc.Status -ne 'Running') { Fail 'clash_verge_service not Running' }
+    if (-not (Test-Path -LiteralPath $core)) { Fail 'service core missing' }
+}
 $listen = Get-NetTCPConnection -LocalPort $MixedPort -State Listen -ErrorAction SilentlyContinue
 if (-not $listen) { Fail ('proxy port ' + $MixedPort + ' not listening') }
 $src = Join-Path $PSScriptRoot 'wfp.cs'
@@ -114,6 +131,7 @@ $paths = @(
     (Join-Path $ClashVergeDir 'resources\clash-verge-service.exe'),
     (Join-Path $ClashVergeDir 'clash-verge.exe')
 )
+if ($coreHost) { $paths = @($coreHost.allow) }
 # Programs the user lets go out directly with the real IP (the tray's 直连程序), one full
 # path per line. Kept in the admin-only guard dir: other programs cannot add themselves.
 $directFile = Join-Path $guard 'direct-apps.txt'
@@ -163,6 +181,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'killswitch_watchdog.ps1') -Destination (Join-Path $guard 'watchdog.ps1') -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'killswitch_off.ps1') -Destination (Join-Path $guard 'off.ps1') -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'acceptance.ps1') -Destination (Join-Path $guard 'acceptance.ps1') -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'corehost.ps1') -Destination (Join-Path $guard 'corehost.ps1') -Force
     if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'restore.ps1')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'restore.ps1') -Destination (Join-Path $guard 'restore.ps1') -Force
     }

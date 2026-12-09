@@ -6,11 +6,18 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $log = 'C:\Program Files\ClashGuard\restore.log'
+# ClashGuard's own core or another client's (core-host.txt, read by corehost.ps1 next to this
+# script); $null: Clash Verge, put back from the backup as before.
+$coreHost = $null
+$hostScript = Join-Path $PSScriptRoot 'corehost.ps1'
+if (Test-Path -LiteralPath $hostScript) { . $hostScript; $coreHost = Read-CoreHost }
 # Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
 # config); its wintun description says Meta or Mihomo either way. Read-TunDevice gives the
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
+    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
         $t = [IO.File]::ReadAllText($Config)
@@ -117,6 +124,7 @@ if ($hasV2) {
         (Join-Path $backupV2Bin 'config.json')
     )
 }
+if ($coreHost) { $required = @() } # nothing of Clash Verge to put back
 foreach ($f in $required) {
     if (-not (Test-Path -LiteralPath $f)) { Fail "missing backup file: $f" }
 }
@@ -134,10 +142,15 @@ Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -ma
 }
 Log 'watchdog stopped'
 
-# 2. Stop both clients.
-Get-Process clash-verge, verge-mihomo -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Seconds 3
+# 2. Stop both clients (another client keeps running: it is the user's; ClashGuard's own core stops
+#    here, its task went above).
+if ($coreHost) {
+    if ($coreHost.kind -eq 'builtin') { Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+} else {
+    Get-Process clash-verge, verge-mihomo -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 3
+}
 
 # 3. Remove the WFP kill switch (ClashGuard 0.5 and later). wfp.cs is taken only from the
 #    admin-only guard dir: this script runs elevated.
@@ -156,6 +169,24 @@ if (Test-Path -LiteralPath $wfpSrc) {
         }
     } catch { Fail ('could not remove the WFP filters: ' + $_) }
     if (-not $ws.Known -or $ws.SubLayer -or $ws.Filters -gt 0 -or $ws.BootFilters -gt 0) { Fail ('WFP filters still present: ' + $ws) }
+}
+
+# ClashGuard's own core or another client's: nothing of Clash Verge or v2rayN to put back. The
+# helpers and the choice of core go; ClashGuard's core program too (its profile stays).
+if ($coreHost) {
+    foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1', 'wfp.cs', 'direct-apps.txt', 'pause-until.txt', 'core-host.txt', 'corehost.ps1') {
+        $p = Join-Path $guardDir $f
+        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+    }
+    Log 'helpers and core-host.txt removed'
+    if ($coreHost.kind -eq 'builtin') {
+        Remove-Item -LiteralPath (Join-Path $guardDir 'core') -Recurse -Force -ErrorAction SilentlyContinue
+        Log 'ClashGuard core removed; its profile stays in C:\ProgramData\ClashGuard\core'
+    } else {
+        Log ($coreHost.name + ' left as it is')
+    }
+    Log 'restore OK'
+    exit 0
 }
 
 # 3a. The old Windows Firewall kill switch (ClashGuard 0.4 and earlier), if this machine still
