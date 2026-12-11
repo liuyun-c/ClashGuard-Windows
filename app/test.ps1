@@ -103,6 +103,9 @@ foreach ($k in $cases.Keys) {
     if ($k -eq 'direct-socks-share-link-b64' -and ($text -notmatch 'username: "u2"' -or $text -notmatch 'server: "192\.0\.2\.6"' -or $text -notmatch 'port: 1081')) {
         Write-Host "FAIL $k : the Base64 link was not read"; $fail++; continue
     }
+    if ($text -notmatch '(?m)^sniffer:\r?\n  enable: true\r?\n' -or $text -notmatch '(?m)^  proxy-server-nameserver:\r?\n    - https://') {
+        Write-Host "FAIL $k : no sniffer block, or the proxy servers' names are not resolved over DoH"; $fail++; continue
+    }
     if ($k -eq 'same-names-get-suffix' -and ($text -notmatch 'name: "Jump-2"' -or $text -notmatch 'name: "Jump-3"')) {
         Write-Host "FAIL $k : reserved/duplicate names not renamed"; $fail++; continue
     }
@@ -151,6 +154,13 @@ if (Test-Path $chainYaml) {
     $t = (Get-Content $chainYaml -Raw -Encoding UTF8) -replace '(?m)^  - (AND,\(\(NETWORK,UDP\),\((DST-PORT,123|GEOSITE,geolocation-!cn)\)\),(DIRECT|REJECT)|NETWORK,UDP,REJECT)\r?\n', ''
     if ($t -match 'NETWORK,UDP') { throw 'could not build the no-UDP-rules fixture' }
     [IO.File]::WriteAllText($noUdpYaml, $t, (New-Object Text.UTF8Encoding($false)))
+}
+# A profile made before the templates had a sniffer block: the generated chain profile without it.
+$noSnifferYaml = Join-Path $work 'chain-no-sniffer.yaml'
+if (Test-Path $chainYaml) {
+    $t = (Get-Content $chainYaml -Raw -Encoding UTF8) -replace '(?ms)^sniffer:\r?\n.*?\r?\n\r?\n(?=dns:)', ''
+    if ($t -match '(?m)^sniffer:') { throw 'could not build the no-sniffer fixture' }
+    [IO.File]::WriteAllText($noSnifferYaml, $t, (New-Object Text.UTF8Encoding($false)))
 }
 # The layout an earlier dev build wrote for "use a jump directly": jump nodes listed in the exit group one by one.
 # Deployed with 只用跳板 (no residential), and the same without the dead node: not a ClashGuard profile then.
@@ -266,6 +276,12 @@ $edits = [ordered]@{
     'edit-cn-udp-missing' = @($cnYaml, @('check'), @('udpGuard=missing$', 'changes=0$'))
     'edit-cn-udp-guard' = @($cnYaml, @('udp-guard=1'), @('udpGuard=ok$', 'changes=1$'))
     'edit-udp-guard-then-to-direct' = @($noUdpYaml, @('udp-guard=1', 'to-direct=1'), @('mode=direct', 'udpGuard=ok$', 'changes=2$'))
+    # Sniffing: the templates have it; older profiles get it from the node manager.
+    'edit-template-has-sniffer' = @($chainYaml, @('check'), @('sniffer=ok$'))
+    'edit-direct-template-has-sniffer' = @($directYaml, @('check'), @('sniffer=ok$'))
+    'edit-cn-sniffer-missing' = @($cnYaml, @('check'), @('sniffer=missing$', 'changes=0$'))
+    'edit-cn-sniffer' = @($cnYaml, @('sniffer=1'), @('sniffer=ok$', 'changes=1$'))
+    'edit-sniffer-then-to-direct' = @($noSnifferYaml, @('sniffer=1', 'to-direct=1'), @('mode=direct', 'sniffer=ok$', 'changes=2$'))
     # 跳板自动切换: a fallback group of the jumps, a member of the (still select) jump group before the dead node.
     'edit-auto-jump' = @($chainYaml, @('auto-jump=1'),
         @('mode=chain', 'auto=JumpAuto\(fallback:HY2 Tokyo,VLESS-R\)$', 'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),JumpAuto\(fallback\),Dead\(dead\)$',
@@ -328,6 +344,7 @@ $editMustFail = [ordered]@{
     'edit-jump-only-off-none' = @($chainYaml, @('jump-only=0'))
     'edit-replace-jump-group' = @($chainYaml, @('jump-only=1', 'replace-exit=Jump | 203.0.113.71:3080:u4:p4'))
     'edit-udp-guard-twice' = @($chainYaml, @('udp-guard=1'))
+    'edit-sniffer-twice' = @($chainYaml, @('sniffer=1'))
     'edit-saver-direct' = @($directYaml, @('saver=1'))
     'edit-saver-twice' = @($chainYaml, @('saver=1', 'saver=1'))
     'edit-saver-off-none' = @($chainYaml, @('saver=0'))
@@ -374,6 +391,11 @@ $r = Invoke-Edit 'edit-udp-guard-matches-template' $noUdpYaml @('udp-guard=1')
 if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($chainYaml))) {
     Write-Host 'FAIL edit-udp-guard-matches-template : the added UDP rules differ from the template''s'; $fail++
 } else { Write-Host 'PASS edit-udp-guard-matches-template (byte-identical to the generated profile)' }
+# Adding the sniffer block to a profile without it gives exactly what the template generates.
+$r = Invoke-Edit 'edit-sniffer-matches-template' $noSnifferYaml @('sniffer=1')
+if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($chainYaml))) {
+    Write-Host 'FAIL edit-sniffer-matches-template : the added sniffer block differs from the template''s'; $fail++
+} else { Write-Host 'PASS edit-sniffer-matches-template (byte-identical to the generated profile)' }
 # Adding the ChatGPT and Gemini groups to a 0.9 profile gives exactly what the template generates.
 $r = Invoke-Edit 'edit-ai-gate-matches-template' $v090Yaml @('ai-gate=1')
 if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($chainYaml))) {
@@ -594,11 +616,12 @@ $twice = [System.IO.File]::ReadAllText((Join-Path $rel 'user.js'))
 'same=' + ($once -eq $twice)
 'kept=' + ([regex]::Matches($twice, 'browser\.startup\.page').Count)
 'relay=' + ([regex]::Matches($twice, 'relay_only').Count)
+'trr=' + ([regex]::Matches($twice, 'network\.trr\.mode", 5').Count)
 '@
 $ffDir = Join-Path $work 'ff'
 if (Test-Path -LiteralPath $ffDir) { Remove-Item -LiteralPath $ffDir -Recurse -Force }
 $got = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $ffCheck -Src (Join-Path (Split-Path $app -Parent) 'scripts\browsers.ps1') -Dir $ffDir 2>&1 | Out-String).Trim() -replace '\s+', ' '
-$want = 'profiles=2 before=False after=True,True same=True kept=1 relay=1'
+$want = 'profiles=2 before=False after=True,True same=True kept=1 relay=1 trr=1'
 if ($got -eq $want) { Write-Host 'PASS browsers.ps1 Firefox user.js' } else { Write-Host "FAIL browsers.ps1 : $got"; $fail++ }
 
 function Invoke-Exe([string]$arguments) {

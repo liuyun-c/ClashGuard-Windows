@@ -15,8 +15,11 @@ namespace ClashGuard
     static class Browsers
     {
         public const string Wanted = "disable_non_proxied_udp";
+        // DnsOverHttpsMode: the browser's own secure DNS off, so names go through Windows to the core.
+        public const string DohWanted = "off";
 
         static readonly Regex RelayOnly = new Regex(@"user_pref\(\s*""media\.peerconnection\.ice\.relay_only""\s*,\s*true\s*\)", RegexOptions.Compiled);
+        static readonly Regex TrrOff = new Regex(@"user_pref\(\s*""network\.trr\.mode""\s*,\s*5\s*\)", RegexOptions.Compiled);
 
         public static string Policy(string key, string name)
         {
@@ -33,6 +36,8 @@ namespace ClashGuard
 
         public static string Chrome { get { return Policy(@"SOFTWARE\Policies\Google\Chrome", "WebRtcIPHandling"); } }
         public static string Edge { get { return Policy(@"SOFTWARE\Policies\Microsoft\Edge", "WebRtcLocalhostIpHandling"); } }
+        public static string ChromeDoh { get { return Policy(@"SOFTWARE\Policies\Google\Chrome", "DnsOverHttpsMode"); } }
+        public static string EdgeDoh { get { return Policy(@"SOFTWARE\Policies\Microsoft\Edge", "DnsOverHttpsMode"); } }
 
         /// <summary>Chrome or Edge is installed (App Paths, machine or user).</summary>
         public static bool Installed(string exe)
@@ -82,7 +87,12 @@ namespace ClashGuard
         }
 
         /// <summary>How many of this user's Firefox profiles have relay_only in user.js.</summary>
-        public static int FirefoxRelayOnly(List<string> profiles)
+        public static int FirefoxRelayOnly(List<string> profiles) { return Count(profiles, RelayOnly); }
+
+        /// <summary>How many of this user's Firefox profiles have their own secure DNS off (trr.mode 5) in user.js.</summary>
+        public static int FirefoxTrrOff(List<string> profiles) { return Count(profiles, TrrOff); }
+
+        static int Count(List<string> profiles, Regex pref)
         {
             int n = 0;
             foreach (string dir in profiles)
@@ -90,7 +100,7 @@ namespace ClashGuard
                 try
                 {
                     string js = Path.Combine(dir, "user.js");
-                    if (File.Exists(js) && RelayOnly.IsMatch(File.ReadAllText(js, Encoding.UTF8))) n++;
+                    if (File.Exists(js) && pref.IsMatch(File.ReadAllText(js, Encoding.UTF8))) n++;
                 }
                 catch { }
             }

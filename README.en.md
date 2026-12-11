@@ -51,7 +51,8 @@ It consists of a tray app and a set of PowerShell scripts that handle deployment
 
 **Leak protection**
 
-- DNS: the system resolver is taken over by Clash (fake-ip) and names are resolved on the exit's side of the proxy; the tray runs an end-to-end DNS leak test every 30 minutes.
+- DNS: the system resolver is taken over by Clash (fake-ip) and names are resolved on the exit's side of the proxy; the nodes' own names are resolved over encrypted DNS (DoH) too; the tray runs an end-to-end DNS leak test every 30 minutes.
+- Domain sniffing: for connections that get around fake-ip (a browser's own secure DNS, programs with hard-coded addresses) the core reads the name from the TLS / HTTP / QUIC handshake and matches the rules with it, so the Claude, ChatGPT and Gemini rules and exit guard, saving and domestic direct apply to them as well; deployment also turns off the own secure DNS of Chrome, Edge and Firefox. An older profile gets the sniffer settings when it is saved once in Nodes.
 - WebRTC / QUIC: overseas UDP is refused (browsers fall back to TCP); Chrome and Edge get a policy to send UDP only through the proxy, and Firefox is set to use relay servers only; the tray tests this against STUN servers every 5 minutes, and the overview shows each browser's setting.
 - IPv6: IPv6 is off in Clash, and the kill switch blocks outbound IPv6 as well.
 

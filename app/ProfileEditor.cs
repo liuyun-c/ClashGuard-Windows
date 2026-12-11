@@ -113,6 +113,9 @@ namespace ClashGuard
         // No "NETWORK,UDP,REJECT" rule: a profile made before the templates had UDP rules,
         // where UDP to overseas sites leaves DIRECT with the real IP (see AddUdpGuard).
         public bool UdpGuardMissing { get; private set; }
+        // No top-level "sniffer:" key: a profile made before the templates had one. A connection
+        // to a bare IP (a browser's own secure DNS) then matches no domain rule (see AddSniffer).
+        public bool SnifferMissing { get; private set; }
         // 跳板自动切换: a fallback group of the jump nodes, itself a member of the jump group.
         // Selected there, the residentials go through the first jump that answers; the exit
         // (the residential) stays, so the IP sites see does not change. Never with 只用跳板,
@@ -838,6 +841,60 @@ namespace ClashGuard
             Changes.Add(L.T("添加 UDP 防泄漏规则：拒绝发往海外的 UDP（QUIC、WebRTC 等），防止其绕过住宅或在代理之外泄漏真实 IP；时间同步（NTP）仍为直连", "Add the UDP leak rules: overseas UDP (QUIC, WebRTC and so on) is rejected, so it no longer goes around the residential or leaks the real IP outside the proxy; time sync (NTP) still goes direct"));
         }
 
+        /// <summary>The sniffer block of config\guard*.example.yaml, one line each.</summary>
+        public static readonly string[] SnifferBlock =
+        {
+            "sniffer:",
+            "  enable: true",
+            "  force-dns-mapping: true",
+            "  parse-pure-ip: true",
+            "  override-destination: false",
+            "  sniff:",
+            "    HTTP:",
+            "      ports: [80, 8080-8880]",
+            "    TLS:",
+            "      ports: [443, 8443]",
+            "    QUIC:",
+            "      ports: [443, 8443]",
+            "  skip-domain:",
+            "    - \"+.push.apple.com\"",
+        };
+
+        /// <summary>
+        /// Adds the templates' sniffer block to a profile made before it. Without it, a connection
+        /// to a bare IP (a browser's own secure DNS, a program with hard-coded addresses) carries
+        /// no domain: the Claude / ChatGPT / Gemini rules, saving and domestic DIRECT do not see
+        /// it and it falls to MATCH. The core then reads the name from the TLS / HTTP / QUIC
+        /// handshake for the rules; the destination address is left unchanged. Goes right
+        /// before "dns:" (as in the templates), or at the end.
+        /// </summary>
+        public void AddSniffer()
+        {
+            RequireOk();
+            if (!SnifferMissing) throw new InvalidOperationException(L.T("已存在嗅探设置", "The sniffer settings are there already"));
+            Mutate(() =>
+            {
+                int at = FindTop("dns");
+                var block = new List<string>(SnifferBlock);
+                if (at < 0)
+                {
+                    while (_lines.Count > 0 && _lines[_lines.Count - 1].Trim().Length == 0) _lines.RemoveAt(_lines.Count - 1);
+                    block.Insert(0, "");
+                    block.Add("");
+                    _lines.AddRange(block);
+                }
+                else
+                {
+                    block.Add("");
+                    _lines.InsertRange(at, block);
+                }
+                Analyze();
+                if (Problem != null || SnifferMissing)
+                    throw new InvalidOperationException(L.T("添加嗅探设置失败：", "Adding the sniffer settings failed: ") + (Problem ?? L.T("设置未写入", "the settings did not go in")));
+            });
+            Changes.Add(L.T("开启域名嗅探：直连 IP 的连接（如浏览器自带的安全 DNS）也按域名匹配 Claude、ChatGPT、Gemini、省流和国内直连规则", "Turn on sniffing: connections made to a bare IP (such as a browser's own secure DNS) are matched by domain too, for the Claude, ChatGPT, Gemini, saving and domestic direct rules"));
+        }
+
         public void RemoveRoute(string host)
         {
             RequireOk();
@@ -1280,7 +1337,7 @@ namespace ClashGuard
 
         void Analyze()
         {
-            Problem = null; JumpProblem = null; Chain = false; JumpOnlyOption = false; UdpGuardMissing = false;
+            Problem = null; JumpProblem = null; Chain = false; JumpOnlyOption = false; UdpGuardMissing = false; SnifferMissing = false;
             SaverOn = false; _saverLines.Clear();
             AiGroups = new List<AiGroupInfo>();
             ExitGroup = JumpGroup = RouteTarget = ExitName = ExitHost = ExitUser = AutoJumpGroup = null;
@@ -1319,6 +1376,7 @@ namespace ClashGuard
             }
             if (_rules.Count == 0) { Problem = L.T("rules 段为空", "The rules section is empty"); return; }
             UdpGuardMissing = !_rules.Any(IsUdpReject);
+            SnifferMissing = !_lines.Any(l => Regex.IsMatch(l, @"^sniffer\s*:"));
 
             Match mm = Regex.Match(_rules[_rules.Count - 1], @"^MATCH\s*,\s*(.+?)\s*$");
             if (!mm.Success) { Problem = L.T("最后一条规则不是 MATCH，不符合 ClashGuard 的配置结构", "The last rule is not MATCH, so this is not ClashGuard's profile layout"); return; }

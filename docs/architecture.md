@@ -120,9 +120,10 @@ rules:
 | `enhanced-mode: fake-ip` | 程序查询任何域名，Mihomo 立刻返回一个 `198.18.x.x` 假地址；真正的解析在代理出口那一侧完成。好处：本机不需要真的去解析海外域名，也就不会把海外域名发给国内 DNS |
 | `nameserver: https://1.1.1.1/dns-query#Overseas` | 需要真解析时，用 DoH，并且 **DoH 连接本身走 `Overseas`**（`#组名` 语法） |
 | `nameserver-policy: geosite:cn → 阿里/腾讯 DoH` | 国内域名用国内 DNS，拿到就近的 CDN 地址 |
-| `proxy-server-nameserver` / `default-nameserver` | 解析**节点自己的域名**和 DoH 服务器地址时用国内 DNS，避免“要连上代理才能解析代理地址”的死循环 |
+| `proxy-server-nameserver` / `default-nameserver` | 解析**节点自己的域名**和 DoH 服务器地址时用国内 DNS，避免“要连上代理才能解析代理地址”的死循环。`proxy-server-nameserver` 用国内 DoH（`https://223.5.5.5/dns-query`、`https://1.12.12.12/dns-query`，IP 形式，无需再解析），节点域名不以明文发出；`default-nameserver` 只用来解析 DoH 服务器的域名 |
 | `ipv6: false` | 不返回 AAAA，所有流量只走 IPv4，少一条可能绕过的路径 |
 | `tun.dns-hijack: any:53` | 程序自己指定 DNS（比如写死 8.8.8.8）也会被劫持进 Mihomo |
+| `sniffer:`（顶层） | 浏览器自带的 DoH、写死 IP 的程序绕过 fake-ip，连接只有 IP；内核从 TLS SNI / HTTP Host / QUIC 读出域名用于匹配规则（`override-destination: false`，目标地址不变）。否则 Claude/ChatGPT/Gemini 规则、出口守卫、省流和国内直连都看不到这些连接。部署时另用策略关闭 Chrome/Edge 的 `DnsOverHttpsMode` 和 Firefox 的 `network.trr.mode`（=5） |
 
 > 注意：Clash Verge 自己的 `config.yaml`、`dns_config.yaml` 和“DNS 覆写”开关会**覆盖** profile 里的设置。`install_profile.ps1` 会关掉 DNS 覆写，`cutover.ps1` 会把 `ipv6: false`、`strict-route: true`、`stack: mixed`、`dns-mode: hijack` 写回去。
 

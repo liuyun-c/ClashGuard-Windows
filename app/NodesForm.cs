@@ -636,6 +636,12 @@ namespace ClashGuard
                 try { _ed.AddUdpGuard(); }
                 catch (Exception e) { App.Log("udp guard: " + e.Message); }
             }
+            // A profile made before the templates had a sniffer block: add it the same way (pending).
+            if (_ed != null && _ed.Problem == null && _ed.SnifferMissing)
+            {
+                try { _ed.AddSniffer(); }
+                catch (Exception e) { App.Log("sniffer: " + e.Message); }
+            }
             // AI 闸门 is on but a service's rules go straight to the exit group, or it has none yet: add
             // the groups it switches (pending too; the services keep going through the same exit until it acts).
             if (_ed != null && _ed.Problem == null && AiGate.Enabled && _ed.AiGateMissing)

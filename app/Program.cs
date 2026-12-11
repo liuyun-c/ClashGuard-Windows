@@ -334,6 +334,7 @@ namespace ClashGuard
                     else if (k == "to-direct") ed.SwitchToDirect();
                     else if (k == "to-chain") ed.SwitchToChain(v.Split(new[] { " | " }, StringSplitOptions.RemoveEmptyEntries).Select(LinkParser.ParseJump).ToList());
                     else if (k == "udp-guard") ed.AddUdpGuard();
+                    else if (k == "sniffer") ed.AddSniffer();
                     else if (k == "saver") { if (v == "0") ed.RemoveSaver(); else ed.AddSaver(); }
                     else if (k == "ai-gate" || k == "claude-gate") ed.AddAiGates();
                     else if (k == "auto-jump") { if (v == "0") ed.RemoveAutoJump(); else ed.AddAutoJump(); }
@@ -360,6 +361,7 @@ namespace ClashGuard
                 sb.AppendLine("proxies=" + string.Join(",", ed.ProxyNames));
                 sb.AppendLine("groups=" + string.Join(",", ed.GroupNames));
                 sb.AppendLine("udpGuard=" + (ed.UdpGuardMissing ? "missing" : "ok"));
+                sb.AppendLine("sniffer=" + (ed.SnifferMissing ? "missing" : "ok"));
                 sb.AppendLine("saver=" + (ed.SaverOn ? "on" : "off"));
                 sb.AppendLine("claudeGroup=" + (ed.ClaudeGroup ?? "") + (ed.AiGroups.Count > 0 && ed.AiGroups[0].Missing ? " missing" : ""));
                 sb.AppendLine("aiGroups=" + string.Join(",", ed.AiGroups.Select(a => a.Service.Id + ":" + (a.Group ?? (a.Missing ? (a.NoRules ? "norules" : "missing") : "")))));
@@ -577,6 +579,8 @@ namespace ClashGuard
             check(Regex.Matches(composed, @"(?m)^tun:").Count == 1 && Regex.Matches(composed, @"(?m)^  device: ClashGuard$").Count == 1, "tun device");
             check(Regex.Matches(composed, @"(?m)^proxies:").Count == 1 && Regex.Matches(composed, @"(?m)^rules:").Count == 1, "profile kept");
             check(CoreHost.ComposeBuiltin(composed, "0123456789abcdef0123456789abcdef", 7897) == composed, "composed twice");
+            check(CoreHost.YamlTop(composed, "geo-auto-update") == "true" && CoreHost.YamlTop(composed, "geo-update-interval") == "168" &&
+                  Regex.Matches(composed, @"(?m)^geo-auto-update:").Count == 1, "geo databases updated weekly");
 
             // subscriptions: Clash YAML (one-line and block items, nested options), and Base64 share links
             int unknown;

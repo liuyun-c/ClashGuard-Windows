@@ -43,6 +43,8 @@ namespace ClashGuard
         public bool ChromeInstalled, EdgeInstalled;
         public int FirefoxProfiles;    // this user's Firefox profiles
         public int FirefoxRelayOnly;   // of them, with relay_only in user.js
+        public string ChromeDoh, EdgeDoh; // their DnsOverHttpsMode policies; null when not set
+        public int FirefoxTrrOff;      // Firefox profiles with network.trr.mode 5 in user.js
         public List<string> DirectApps = new List<string>(); // programs set to go direct (direct-apps.txt)
         public FolderAcl.Result Folder;   // who else can change the program folder; null for a dev build
         public DateTime? PauseUntil;      // local time a pause (暂停保护) ends; null when there is none
@@ -438,6 +440,9 @@ namespace ClashGuard
             List<string> ff = Browsers.FirefoxProfiles();
             s.FirefoxProfiles = ff.Count;
             s.FirefoxRelayOnly = Browsers.FirefoxRelayOnly(ff);
+            s.ChromeDoh = Browsers.ChromeDoh;
+            s.EdgeDoh = Browsers.EdgeDoh;
+            s.FirefoxTrrOff = Browsers.FirefoxTrrOff(ff);
             s.DirectApps = DirectApps.Read();
             try { s.Folder = FolderAcl.Cached(); }
             catch (Exception e) { App.Log("folder acl: " + e.Message); }

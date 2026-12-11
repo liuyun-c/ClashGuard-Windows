@@ -2387,6 +2387,16 @@ namespace ClashGuard
         /// the residential is TCP only), the residential exit, or the real IP; then each browser's
         /// setting (Chrome and Edge policies, Firefox user.js), for the browsers on this PC.
         /// </summary>
+        /// <summary>
+        /// The browser's own secure DNS, after its WebRTC setting. Not a leak either way (its DoH goes
+        /// through the TUN too), so it does not change the row's mark: on, the core sees addresses
+        /// only (the sniffer still reads most names), off, every name goes through fake-ip.
+        /// </summary>
+        static string DohNote(bool off)
+        {
+            return off ? L.T("，自带安全 DNS 已关闭", ", own secure DNS off") : L.T("，自带安全 DNS 未关闭（重新开启保护后关闭）", ", own secure DNS on (turned off when protection is turned on again)");
+        }
+
         void SetWebRtcRow(ExitState x, LocalState l, bool busy)
         {
             var lines = new List<string>();
@@ -2397,20 +2407,23 @@ namespace ClashGuard
                 {
                     bool ok = l.ChromeWebRtc == Browsers.Wanted;
                     policyOk &= ok;
-                    lines.Add(L.T("Chrome：", "Chrome: ") + (ok ? L.T("WebRTC 只经代理", "WebRTC through the proxy only") : l.ChromeWebRtc == null ? L.T("WebRTC 未限制", "WebRTC not limited") : L.T("WebRTC 策略为 ", "WebRTC policy is ") + l.ChromeWebRtc));
+                    lines.Add(L.T("Chrome：", "Chrome: ") + (ok ? L.T("WebRTC 只经代理", "WebRTC through the proxy only") : l.ChromeWebRtc == null ? L.T("WebRTC 未限制", "WebRTC not limited") : L.T("WebRTC 策略为 ", "WebRTC policy is ") + l.ChromeWebRtc) +
+                              DohNote(l.ChromeDoh == Browsers.DohWanted));
                 }
                 if (l.EdgeInstalled || l.EdgeWebRtc != null)
                 {
                     bool ok = l.EdgeWebRtc == Browsers.Wanted;
                     policyOk &= ok;
-                    lines.Add(L.T("Edge：", "Edge: ") + (ok ? L.T("WebRTC 只经代理", "WebRTC through the proxy only") : l.EdgeWebRtc == null ? L.T("WebRTC 未限制", "WebRTC not limited") : L.T("WebRTC 策略为 ", "WebRTC policy is ") + l.EdgeWebRtc));
+                    lines.Add(L.T("Edge：", "Edge: ") + (ok ? L.T("WebRTC 只经代理", "WebRTC through the proxy only") : l.EdgeWebRtc == null ? L.T("WebRTC 未限制", "WebRTC not limited") : L.T("WebRTC 策略为 ", "WebRTC policy is ") + l.EdgeWebRtc) +
+                              DohNote(l.EdgeDoh == Browsers.DohWanted));
                 }
                 if (l.FirefoxProfiles > 0)
                 {
                     bool ok = l.FirefoxRelayOnly == l.FirefoxProfiles;
                     policyOk &= ok;
                     lines.Add(L.T("Firefox：", "Firefox: ") + (ok ? L.T("WebRTC 只经中继服务器", "WebRTC through relay servers only") :
-                        l.FirefoxRelayOnly == 0 ? L.T("WebRTC 未限制", "WebRTC not limited") : L.T("已限制 " + l.FirefoxRelayOnly + "/" + l.FirefoxProfiles + " 个配置文件", "limited in " + l.FirefoxRelayOnly + "/" + l.FirefoxProfiles + " profiles")));
+                        l.FirefoxRelayOnly == 0 ? L.T("WebRTC 未限制", "WebRTC not limited") : L.T("已限制 " + l.FirefoxRelayOnly + "/" + l.FirefoxProfiles + " 个配置文件", "limited in " + l.FirefoxRelayOnly + "/" + l.FirefoxProfiles + " profiles")) +
+                        DohNote(l.FirefoxTrrOff == l.FirefoxProfiles));
                 }
                 if (!policyOk) lines.Add(l.Deployed ? L.T("关闭后重新开启断网保护即可补全浏览器设置", "Turn protection off and on again to put the browser settings in place") : L.T("浏览器设置将在部署时完成", "The browser settings are made at install time"));
             }

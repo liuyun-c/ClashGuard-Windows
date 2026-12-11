@@ -51,7 +51,8 @@ ClashGuard 是 Windows 上配合 Mihomo 内核使用的防泄漏工具，内核�
 
 **防泄漏**
 
-- DNS：系统 DNS 由 Clash 接管（fake-ip），域名交给代理在出口一侧解析；托盘程序每 30 分钟做一次端到端的 DNS 泄漏测试。
+- DNS：系统 DNS 由 Clash 接管（fake-ip），域名交给代理在出口一侧解析；节点自身的域名也用加密 DNS（DoH）解析；托盘程序每 30 分钟做一次端到端的 DNS 泄漏测试。
+- 域名嗅探：浏览器自带的安全 DNS、写死 IP 的程序等绕过 fake-ip 的连接，内核从 TLS / HTTP / QUIC 握手中读出域名再匹配规则，Claude、ChatGPT、Gemini 的规则与出口守卫、省流和国内直连对它们同样生效；部署时还会关闭 Chrome、Edge 和 Firefox 自带的安全 DNS。旧配置打开「管理节点」保存一次即可补上嗅探设置。
 - WebRTC / QUIC：去海外的 UDP 一律拒绝（浏览器会自动改用 TCP）；Chrome、Edge 设置只经代理发送 UDP 的策略，Firefox 设置 WebRTC 只经中继服务器；托盘程序每 5 分钟用 STUN 服务器实测一次，概览页逐个显示各浏览器的设置。
 - IPv6：Clash 关闭 IPv6，断网保护同时拦截 IPv6 出站。
 

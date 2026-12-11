@@ -6,9 +6,16 @@
 # Firefox has no enterprise policy for WebRTC, so each Firefox profile of the user gets a
 # line in user.js, which Firefox reads at every start: WebRTC uses relay (TURN) servers
 # only, and a page again sees no address a STUN server reported.
+#
+# The browsers' own secure DNS (DNS over HTTPS) is turned off the same way (Chrome and Edge:
+# DnsOverHttpsMode=off; Firefox: network.trr.mode=5). Names then go to Windows, so the core's
+# fake-ip sees every domain and the domain rules (Claude / ChatGPT / Gemini, saving, domestic
+# DIRECT) apply; with a browser's own DoH it would only see addresses. The lookups still leave
+# encrypted: the core resolves overseas names over DoH through the exit.
 
-$script:FirefoxBegin = '// ClashGuard begin: WebRTC through relay servers only, so a page cannot learn the real IP'
+$script:FirefoxBegin = '// ClashGuard begin: WebRTC through relay servers only, so a page cannot learn the real IP; DNS through Windows (the proxy)'
 $script:FirefoxPref = 'user_pref("media.peerconnection.ice.relay_only", true);'
+$script:FirefoxTrrPref = 'user_pref("network.trr.mode", 5);'
 $script:FirefoxEnd = '// ClashGuard end'
 
 # The folders of every Firefox profile listed in profiles.ini (Path= is relative to the
@@ -63,6 +70,7 @@ function Set-FirefoxRelayOnly([string]$ProfileDir) {
     if ($kept.Count -gt 0) { $kept.Add('') }
     $kept.Add($script:FirefoxBegin)
     $kept.Add($script:FirefoxPref)
+    $kept.Add($script:FirefoxTrrPref)
     $kept.Add($script:FirefoxEnd)
     [System.IO.File]::WriteAllText($userJs, (($kept -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 }
@@ -75,7 +83,8 @@ function Set-BrowserWebRtc([string]$AppData) {
             @{ Key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; Name = 'WebRtcLocalhostIpHandling'; Browser = 'Edge' })) {
         New-Item -Path $p.Key -Force | Out-Null
         Set-ItemProperty -Path $p.Key -Name $p.Name -Value 'disable_non_proxied_udp' -Type String
-        $out += ($p.Browser + ' policy ' + $p.Name + '=disable_non_proxied_udp (restart ' + $p.Browser + ' to apply)')
+        Set-ItemProperty -Path $p.Key -Name 'DnsOverHttpsMode' -Value 'off' -Type String
+        $out += ($p.Browser + ' policy ' + $p.Name + '=disable_non_proxied_udp, DnsOverHttpsMode=off (restart ' + $p.Browser + ' to apply)')
     }
     $profiles = @(Get-FirefoxProfiles $AppData)
     if ($profiles.Count -eq 0) {
@@ -84,7 +93,7 @@ function Set-BrowserWebRtc([string]$AppData) {
     foreach ($dir in $profiles) {
         try {
             Set-FirefoxRelayOnly $dir
-            $out += ('Firefox profile ' + (Split-Path -Leaf $dir) + ': user.js relay_only=true (restart Firefox to apply)')
+            $out += ('Firefox profile ' + (Split-Path -Leaf $dir) + ': user.js relay_only=true, trr.mode=5 (restart Firefox to apply)')
         } catch {
             $out += ('WARN: Firefox profile ' + (Split-Path -Leaf $dir) + ': ' + $_.Exception.Message)
         }

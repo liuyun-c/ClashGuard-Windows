@@ -348,7 +348,7 @@ namespace ClashGuard
         /// <summary>
         /// The built-in core's config: the profile (as 管理节点 writes it) with what the core needs on its
         /// own over it: the proxy port, its API on 127.0.0.1 with a secret, the chosen nodes kept across
-        /// restarts, geo databases from a mirror reachable in China, and its own TUN adapter's name.
+        /// restarts, geo databases from a mirror reachable in China (updated weekly), and its own TUN adapter's name.
         /// </summary>
         const string ComposedHeader = "# ClashGuard built-in core:";
 
@@ -379,7 +379,9 @@ namespace ClashGuard
             sb.Append("unified-delay: true\n");
             sb.Append("profile:\n  store-selected: true\n  store-fake-ip: true\n");
             sb.Append("geodata-mode: false\n");
-            sb.Append("geo-auto-update: false\n");
+            // weekly, so GEOSITE,cn / geolocation-!cn keep up with the lists (the core itself is let through the kill switch)
+            sb.Append("geo-auto-update: true\n");
+            sb.Append("geo-update-interval: 168\n");
             sb.Append("geox-url:\n");
             sb.Append("  geoip: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat\n");
             sb.Append("  geosite: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat\n");
