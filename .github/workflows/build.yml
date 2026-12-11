@@ -1,6 +1,7 @@
 # Builds ExitLock.exe and runs app\test.ps1 on every push and pull request.
 # A v* tag also packages the release zip (app\build.ps1) and uploads it to that
 # tag's GitHub release, creating the release as a draft when it does not exist yet.
+# The e2e job tests the kill switch for real on a throwaway runner (app\e2e.ps1).
 name: build
 
 on:
@@ -63,3 +64,52 @@ jobs:
           } else {
             gh release create $env:TAG $zip --draft --verify-tag --title "ExitLock $env:TAG" --notes "Built by GitHub Actions from $env:TAG. Release notes to follow."
           }
+
+  # The kill switch on a real Windows: ExitLock is installed on the runner, which then has its
+  # network cut on purpose. Two runs: a fresh install, and the old version (ClashGuard 0.12.1)
+  # taken over by this one. Each checks that a stopped core cuts the network instead of leaking
+  # it, that the core comes back by itself, and that off.ps1 and restore.ps1 leave nothing behind.
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [fresh, migrate]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Build the release folder (with the built-in core)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1 -NoZip
+
+      - name: Download the old version (ClashGuard 0.12.1)
+        if: matrix.scenario == 'migrate'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.12.1 -R "${{ github.repository }}" -p 'ClashGuard-v0.12.1.zip' -D "$env:RUNNER_TEMP"
+
+      - name: End-to-end test (${{ matrix.scenario }})
+        shell: powershell
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'ClashGuard-v0.12.1.zip'
+          powershell -NoProfile -ExecutionPolicy Bypass -File app\e2e.ps1 -Scenario ${{ matrix.scenario }} -Release dist\ExitLock -OldZip $zip
+          if ($LASTEXITCODE -ne 0) { throw "e2e.ps1 failed ($LASTEXITCODE)" }
+
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs-${{ matrix.scenario }}
+          path: |
+            C:\Program Files\ExitLock\*.log
+            C:\Program Files\ExitLock\*.txt
+            C:\ProgramData\ExitLock\core\*.log
+            C:\Users\runneradmin\exitlock-backup\**\*.log
+            C:\Users\runneradmin\clash-guard-backup\**\*.log
+          if-no-files-found: ignore
