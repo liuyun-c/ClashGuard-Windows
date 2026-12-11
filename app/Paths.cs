@@ -196,6 +196,6 @@ namespace ExitLock
             return null;
         }
 
-        public const string RepoUrl = "https://github.com/liuyun-c/ExitLock-Windows";
+        public const string RepoUrl = "https://github.com/liuyun-c/ExitLock";
     }
 }

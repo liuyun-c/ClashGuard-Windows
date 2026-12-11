@@ -63,7 +63,7 @@
 
 ExitLock 的 exe 目前没有代码签名（需要购买证书），而且它会以管理员身份运行脚本、修改网络过滤规则，这些都容易引起 SmartScreen 或安全软件的警惕。可以这样确认你下载的是原版：
 
-- 只从本仓库的 [Releases](https://github.com/liuyun-c/ExitLock-Windows/releases) 下载。发布包由 GitHub Actions 从对应版本的源码自动构建。
+- 只从本仓库的 [Releases](https://github.com/liuyun-c/ExitLock/releases) 下载。发布包由 GitHub Actions 从对应版本的源码自动构建。
 - 应用内更新会核对发布者的签名（每个发布包附带 `.sig` 文件），签名不符的版本不会安装。
 - 全部源码公开，可以按 README 的「从源码构建」自己编译。
 
@@ -90,6 +90,6 @@ ExitLock 0.13 之前叫 ClashGuard。下载新版并运行，它会询问是否�
 
 ## 怎么反馈问题？
 
-在 [GitHub Issues](https://github.com/liuyun-c/ExitLock-Windows/issues/new/choose) 选择「问题反馈」，按模板填写，并附上诊断包（主界面「遇到问题 → 导出诊断包」）。
+在 [GitHub Issues](https://github.com/liuyun-c/ExitLock/issues/new/choose) 选择「问题反馈」，按模板填写，并附上诊断包（主界面「遇到问题 → 导出诊断包」）。
 
 诊断包不含节点配置：密码、节点地址和用户名都已替换，公网 IP 只保留前两段。上传前可以自己解压检查。请不要在 Issue 中贴出节点链接、订阅地址或住宅账号。

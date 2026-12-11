@@ -2,7 +2,7 @@
 
 **English** | [中文](README.md)
 
-[![Release](https://img.shields.io/github/v/release/liuyun-c/ExitLock-Windows)](https://github.com/liuyun-c/ExitLock-Windows/releases/latest)
+[![Release](https://img.shields.io/github/v/release/liuyun-c/ExitLock)](https://github.com/liuyun-c/ExitLock/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 
@@ -74,7 +74,7 @@ A regular proxy client aims to get you connected. ExitLock aims to never leak, k
 
 ## Quick start
 
-1. Download `ExitLock-v*.zip` from [Releases](https://github.com/liuyun-c/ExitLock-Windows/releases/latest) and extract it to a fixed place such as `D:\ExitLock` (a folder whose name starts with ExitLock, not on the Desktop).
+1. Download `ExitLock-v*.zip` from [Releases](https://github.com/liuyun-c/ExitLock/releases/latest) and extract it to a fixed place such as `D:\ExitLock` (a folder whose name starts with ExitLock, not on the Desktop).
 2. Double-click `ExitLock.exe` and follow the setup wizard: choose the proxy core and the connection mode, paste your nodes, turn protection on. About 10 minutes.
 3. Once it is done, a green shield in the tray means protected. If you cannot get online, see [Emergency and rollback](#emergency-and-rollback) first; "ExitLock 恢复网络" (restore network) on the Desktop turns protection off at any time.
 
@@ -194,7 +194,7 @@ Chosen in the first step of the deploy wizard: the built-in core by default, Cla
 
 ## Installation
 
-1. Download `ExitLock-v*.zip` from [Releases](https://github.com/liuyun-c/ExitLock-Windows/releases/latest) and extract it to a fixed location such as `D:\ExitLock`: a folder of its own, with a name that starts with ExitLock. Do not run it from the Desktop: some security software restricts programs there and the scripts they start. Deployment tightens this folder's permissions so that only administrators, SYSTEM and you can change it.
+1. Download `ExitLock-v*.zip` from [Releases](https://github.com/liuyun-c/ExitLock/releases/latest) and extract it to a fixed location such as `D:\ExitLock`: a folder of its own, with a name that starts with ExitLock. Do not run it from the Desktop: some security software restricts programs there and the scripts they start. Deployment tightens this folder's permissions so that only administrators, SYSTEM and you can change it.
 2. Double-click `ExitLock.exe`. The exe is not code-signed; if SmartScreen warns, choose "More info → Run anyway".
 3. On first run the deploy wizard opens. Follow its pages; the whole process takes about 10 minutes:
 
@@ -361,7 +361,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1 # regene
 GitHub Actions builds and runs the regression tests on every push, then cuts the network for real on a throwaway Windows VM (`app\e2e.ps1`, which runs only on a GitHub-hosted runner): with protection on and the core stopped, HTTPS, a plain IP, TCP and DNS must all fail; the core must come back by itself; turning protection off and restoring must leave no task or file behind. A second run installs ClashGuard 0.12.1 first and checks that this version takes it over completely. The screenshots are rendered from sample data too (Chinese and English); running the build workflow by hand with "screenshots" ticked commits that run's screenshots to its branch. Pushing a `v*` tag packages the zip and uploads it to that release. Before publishing, the maintainer runs `app\sign-release.ps1 -Tag vX.Y.Z` with their own private key to sign the zip and upload the signature; the in-app updater installs only releases with a valid signature. With a code-signing certificate, set `EXITLOCK_SIGN_PFX` (the .pfx) and `EXITLOCK_SIGN_PASSWORD` before `build.ps1` to sign ExitLock.exe itself with signtool (Windows SDK), so SmartScreen stops warning; without them the exe stays unsigned.
 
 ```
-ExitLock-Windows/
+ExitLock/
 ├─ app/        The tray app ExitLock.exe (C#, .NET Framework 4.8), build and test scripts
 ├─ scripts/    Deployment, kill switch (wfp.cs), self-healing, off, restore and acceptance scripts
 ├─ config/     Routing profile templates (chained / residential only); all credentials are placeholders
@@ -392,7 +392,7 @@ ExitLock-Windows/
 
 Common questions (cannot get online, a program does not work, antivirus warnings, the exit IP changed, uninstalling) are answered in [`docs/FAQ.en.md`](docs/FAQ.en.md).
 
-To report a problem, [open an issue](https://github.com/liuyun-c/ExitLock-Windows/issues/new/choose) and attach the diagnostics: main window, Help → Export diagnostics. They hold no node configuration; passwords, node addresses and user names are replaced, and public IPs keep only their first two parts. You can open the zip and check it before you upload it.
+To report a problem, [open an issue](https://github.com/liuyun-c/ExitLock/issues/new/choose) and attach the diagnostics: main window, Help → Export diagnostics. They hold no node configuration; passwords, node addresses and user names are replaced, and public IPs keep only their first two parts. You can open the zip and check it before you upload it.
 
 ## Disclaimer
 

@@ -57,7 +57,7 @@
 
 6. 反馈问题
    在「遇到问题」页导出诊断包，把桌面上的 zip 发到 GitHub Issues：
-   https://github.com/liuyun-c/ExitLock-Windows/issues
+   https://github.com/liuyun-c/ExitLock/issues
    诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段。
 
 7. 从 ClashGuard 升级

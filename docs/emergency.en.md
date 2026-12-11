@@ -74,7 +74,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ExitLock\r
 ## 7. Still no network
 
 - Use a phone hotspot to look things up.
-- Once you are back online, export diagnostics from ExitLock's Help page and attach them to a [GitHub issue](https://github.com/liuyun-c/ExitLock-Windows/issues). Diagnostics hold no node settings: passwords, node addresses and usernames are replaced, and public IPs keep only their first two parts.
+- Once you are back online, export diagnostics from ExitLock's Help page and attach them to a [GitHub issue](https://github.com/liuyun-c/ExitLock/issues). Diagnostics hold no node settings: passwords, node addresses and usernames are replaced, and public IPs keep only their first two parts.
 
 ## Appendix: PCs upgraded from 0.4 or earlier
 

@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 中文
 
-[![Release](https://img.shields.io/github/v/release/liuyun-c/ExitLock-Windows)](https://github.com/liuyun-c/ExitLock-Windows/releases/latest)
+[![Release](https://img.shields.io/github/v/release/liuyun-c/ExitLock)](https://github.com/liuyun-c/ExitLock/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 
@@ -74,7 +74,7 @@ ExitLock 是 Windows 上的防泄漏工具，配合 [Mihomo](https://github.com/
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/liuyun-c/ExitLock-Windows/releases/latest) 下载 `ExitLock-v*.zip`，解压到 `D:\ExitLock` 这样的固定位置（文件夹名以 ExitLock 开头，不要放在桌面）。
+1. 从 [Releases](https://github.com/liuyun-c/ExitLock/releases/latest) 下载 `ExitLock-v*.zip`，解压到 `D:\ExitLock` 这样的固定位置（文件夹名以 ExitLock 开头，不要放在桌面）。
 2. 双击 `ExitLock.exe`，按部署向导操作：选择代理内核和连接方式，粘贴节点，开启保护。约 10 分钟。
 3. 部署完成后，托盘盾牌为绿色即表示保护中。上不了网时先看[应急与回滚](#应急与回滚)；桌面上的「ExitLock 恢复网络」可以在任何时候关闭保护。
 
@@ -194,7 +194,7 @@ ExitLock 是 Windows 上的防泄漏工具，配合 [Mihomo](https://github.com/
 
 ## 安装与部署
 
-1. 从 [Releases](https://github.com/liuyun-c/ExitLock-Windows/releases/latest) 下载 `ExitLock-v*.zip`，解压到 `D:\ExitLock` 这类固定位置，单独一个文件夹，名字以 ExitLock 开头。请勿放在桌面：部分安全软件会限制桌面上的程序及其启动的脚本。部署时会收紧这个文件夹的权限，只允许管理员、系统和你的账户修改。
+1. 从 [Releases](https://github.com/liuyun-c/ExitLock/releases/latest) 下载 `ExitLock-v*.zip`，解压到 `D:\ExitLock` 这类固定位置，单独一个文件夹，名字以 ExitLock 开头。请勿放在桌面：部分安全软件会限制桌面上的程序及其启动的脚本。部署时会收紧这个文件夹的权限，只允许管理员、系统和你的账户修改。
 2. 双击 `ExitLock.exe`。程序没有代码签名，如出现 SmartScreen 提示，选择「更多信息 → 仍要运行」。
 3. 首次运行会打开部署向导，按页面提示完成以下步骤，全程约 10 分钟：
 
@@ -361,7 +361,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1 # 用示
 每次推送都会由 GitHub Actions 编译并运行回归测试，再在一次性的 Windows 虚拟机上真实断网测试一遍（`app\e2e.ps1`，只在 GitHub 托管的机器上运行）：装好后停掉内核，确认 HTTPS、直连 IP、TCP 和 DNS 都出不去，内核能自己恢复，关闭保护和还原后不留下任务和文件；另一轮先装 ClashGuard 0.12.1，再确认新版能完整接管。截图也会用示例数据重新渲染（中英文各一套），在 Actions 页面手动运行 build 并勾选 screenshots，会把这次渲染的截图提交到所在分支。推送 `v*` 标签时自动打包并上传到对应的 Release。发布前，维护者在本机用自己的私钥运行 `app\sign-release.ps1 -Tag vX.Y.Z`，为 zip 生成签名文件并上传；应用内更新只安装签名有效的版本。如有代码签名证书，构建前设置 `EXITLOCK_SIGN_PFX`（.pfx 文件）和 `EXITLOCK_SIGN_PASSWORD`，`build.ps1` 会用 signtool（Windows SDK）为 ExitLock.exe 本身签名，SmartScreen 便不再警告；未设置时 exe 保持未签名。
 
 ```
-ExitLock-Windows/
+ExitLock/
 ├─ app/        托盘程序 ExitLock.exe（C#，.NET Framework 4.8）、构建与测试脚本
 ├─ scripts/    部署、断网保护（wfp.cs）、自愈、关闭、恢复与验收脚本
 ├─ config/     分流配置模板（链式代理 / 只用住宅），所有凭据均为占位符
@@ -392,7 +392,7 @@ ExitLock-Windows/
 
 常见问题（上不了网、某个程序不能用、杀毒软件提示、出口 IP 变化、卸载等）见 [`docs/FAQ.md`](docs/FAQ.md)。
 
-遇到问题请[提交 Issue](https://github.com/liuyun-c/ExitLock-Windows/issues/new/choose)，并附上诊断包：主界面「遇到问题 → 导出诊断包」。诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段；上传前也可以自己打开检查。
+遇到问题请[提交 Issue](https://github.com/liuyun-c/ExitLock/issues/new/choose)，并附上诊断包：主界面「遇到问题 → 导出诊断包」。诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段；上传前也可以自己打开检查。
 
 ## 免责声明
 

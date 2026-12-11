@@ -74,7 +74,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ExitLock\r
 ## 7. 仍然无法上网
 
 - 用手机热点查找资料。
-- 网络恢复后，在 ExitLock「遇到问题」里导出诊断包，附在 [GitHub Issues](https://github.com/liuyun-c/ExitLock-Windows/issues) 中。诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段。
+- 网络恢复后，在 ExitLock「遇到问题」里导出诊断包，附在 [GitHub Issues](https://github.com/liuyun-c/ExitLock/issues) 中。诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段。
 
 ## 附：从 0.4 及更早版本升级的电脑
 

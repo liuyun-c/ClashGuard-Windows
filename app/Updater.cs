@@ -38,7 +38,7 @@ namespace ExitLock
     /// </summary>
     static class Updater
     {
-        const string Api = "https://api.github.com/repos/liuyun-c/ExitLock-Windows/releases/latest";
+        const string Api = "https://api.github.com/repos/liuyun-c/ExitLock/releases/latest";
         const string Downloads = Paths.RepoUrl + "/releases/download/";
         public const string ReleasesPage = Paths.RepoUrl + "/releases/latest";
 
@@ -104,7 +104,8 @@ namespace ExitLock
                 }
             }
             if (r.Version == null) throw new InvalidDataException(L.T("无法识别 GitHub 返回的版本号：", "GitHub returned a version number that cannot be read: ") + r.Tag);
-            if (!r.Page.StartsWith(Paths.RepoUrl, StringComparison.OrdinalIgnoreCase)) r.Page = ReleasesPage;
+            // this repo's pages only (the "/": not a repo whose name starts the same)
+            if (!r.Page.StartsWith(Paths.RepoUrl + "/", StringComparison.OrdinalIgnoreCase)) r.Page = ReleasesPage;
             Save(r);
             return r;
         }

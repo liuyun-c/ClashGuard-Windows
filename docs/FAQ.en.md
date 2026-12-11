@@ -63,7 +63,7 @@ This is the pause for AI services after an exit IP change. When the overseas exi
 
 The exe is not code-signed yet, because that takes a paid certificate. It also runs scripts as administrator and changes network filters, which makes SmartScreen and security software wary. To make sure you have the real thing:
 
-- Download only from this repository's [Releases](https://github.com/liuyun-c/ExitLock-Windows/releases). GitHub Actions builds each release from the source of its version.
+- Download only from this repository's [Releases](https://github.com/liuyun-c/ExitLock/releases). GitHub Actions builds each release from the source of its version.
 - The in-app updater checks the publisher's signature (each release has a `.sig` file) and does not install a release whose signature does not match.
 - All the source is public, and you can build it yourself (see Building from source in the README).
 
@@ -90,6 +90,6 @@ ExitLock was called ClashGuard before 0.13. Download the new version and run it:
 
 ## How do I report a problem?
 
-On [GitHub Issues](https://github.com/liuyun-c/ExitLock-Windows/issues/new/choose), choose Bug report, fill in the template, and attach the diagnostics (main window: Help → Export diagnostics).
+On [GitHub Issues](https://github.com/liuyun-c/ExitLock/issues/new/choose), choose Bug report, fill in the template, and attach the diagnostics (main window: Help → Export diagnostics).
 
 The diagnostics hold no node configuration: passwords, node addresses and user names are replaced, and public IPs keep only their first two parts. You can unzip them and check before you upload. Do not paste node links, subscription URLs or residential accounts into an issue.
