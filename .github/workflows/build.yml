@@ -47,6 +47,21 @@ jobs:
           name: ExitLock
           path: dist/ExitLock-v*.zip
 
+      # The README's pictures from sample data, in Chinese (ui-*.png) and English (ui-*.en.png):
+      # to look over a change to the window, or to copy into docs\images.
+      - name: Screenshots
+        shell: powershell
+        run: |
+          foreach ($l in 'zh', 'en') {
+            powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1 -Language $l -OutDir dist\screenshots
+            if ($LASTEXITCODE -ne 0) { throw "screenshots.ps1 -Language $l failed ($LASTEXITCODE)" }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: dist/screenshots/*.png
+
       - name: Upload the zip to the release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh

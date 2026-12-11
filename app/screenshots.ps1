@@ -1,14 +1,22 @@
 # Renders the README screenshots into docs\images\ui-*.png from sample data:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1 -Language en   (ui-*.en.png, README.en.md)
 # It builds a release folder under %TEMP% first (antivirus may box in programs run from the
 # Desktop), then runs ExitLock.exe --preview-* there. The previews use example nodes and
 # documentation IP ranges; nothing talks to Clash, the kill switch or the network.
-param([string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'docs\images'))
+# The language is set for the previews only (EXITLOCK_LANG); the one saved in Settings is left alone.
+param(
+    [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'docs\images'),
+    [ValidateSet('zh', 'en')][string]$Language = 'zh'
+)
 $ErrorActionPreference = 'Stop'
+$env:EXITLOCK_LANG = $Language
+$suffix = if ($Language -eq 'en') { '.en.png' } else { '.png' }
 
 $work = Join-Path $env:TEMP 'exitlock-shots'
 if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
-& (Join-Path $PSScriptRoot 'build.ps1') -OutDir $work -NoZip | Out-Null
+# The previews never start the core: the build leaves it out (no download).
+& (Join-Path $PSScriptRoot 'build.ps1') -OutDir $work -NoZip -NoCore | Out-Null
 $exe = Join-Path $work 'ExitLock\ExitLock.exe'
 
 function Q([string]$s) { '"' + $s + '"' }
@@ -42,9 +50,12 @@ Set-Content -LiteralPath $ops -Encoding UTF8 -Value @(
 )
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir 'ui-main.png')), 'good', '1140x1130')
-Invoke-Preview @('--preview-nodes', (Q $sampleYaml), (Q (Join-Path $OutDir 'ui-nodes.png')), (Q $ops))
-Invoke-Preview @('--preview-wizard', '2', (Q (Join-Path $OutDir 'ui-wizard.png')))
-Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir 'ui-accept.png')), 'good', '1140x760', 'accept')
+Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir ('ui-main' + $suffix))), 'good', '1140x1130')
+Invoke-Preview @('--preview-nodes', (Q $sampleYaml), (Q (Join-Path $OutDir ('ui-nodes' + $suffix))), (Q $ops))
+Invoke-Preview @('--preview-wizard', '2', (Q (Join-Path $OutDir ('ui-wizard' + $suffix))))
+Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir ('ui-accept' + $suffix))), 'good', '1140x760', 'accept')
 Remove-Item -LiteralPath $work -Recurse -Force
-Get-ChildItem -LiteralPath $OutDir -Filter 'ui-*.png' | ForEach-Object { Write-Host ($_.Name + '  ' + $_.Length) }
+foreach ($n in 'ui-main', 'ui-nodes', 'ui-wizard', 'ui-accept') {
+    $f = Get-Item -LiteralPath (Join-Path $OutDir ($n + $suffix))
+    Write-Host ($f.Name + '  ' + $f.Length)
+}
