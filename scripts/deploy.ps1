@@ -168,7 +168,8 @@ if ($Core -eq 'client') {
 } else {
     $old = Read-CoreHost
     if ($old) {
-        if ($old.kind -eq 'builtin') { & (Join-Path $root 'core_install.ps1') -Remove | ForEach-Object { Log $_ } }
+        # The signed-in user's: Clash Verge's start at login goes back to their Run key.
+        if ($old.kind -eq 'builtin') { & (Join-Path $root 'core_install.ps1') -Remove -UserSid $UserSid -UserAppData $UserAppData | ForEach-Object { Log $_ } }
         Remove-Item -LiteralPath $CoreHostFile -Force -ErrorAction SilentlyContinue
         Log ('core: Clash Verge again (was ' + $old.name + ')')
     }
@@ -176,9 +177,17 @@ if ($Core -eq 'client') {
 
 # ClashGuard's own core stopped (Turn off and stop the built-in core): started again with protection.
 if ($coreHost -and $coreHost.task -and -not (Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue)) {
-    Log ('starting the core (task ' + $coreHost.task + ')')
-    Start-ScheduledTask -TaskName $coreHost.task
-    for ($i = 0; $i -lt 60 -and (Get-NicStatus (Get-TunName $tunCfg)) -ne 'Up'; $i++) { Start-Sleep -Milliseconds 500 }
+    if ($coreHost.kind -eq 'builtin' -and -not (Get-ScheduledTask -TaskName $coreHost.task -ErrorAction SilentlyContinue)) {
+        # 0.12.0's off.ps1 removed the core's task with the watchdog's: core_install.ps1 -Restart
+        # registers it again and starts the core.
+        Log ('the core task ' + $coreHost.task + ' is missing; registering it again')
+        $global:LASTEXITCODE = 0
+        & (Join-Path $root 'core_install.ps1') -Restart
+    } else {
+        Log ('starting the core (task ' + $coreHost.task + ')')
+        Start-ScheduledTask -TaskName $coreHost.task
+        for ($i = 0; $i -lt 60 -and (Get-NicStatus (Get-TunName $tunCfg)) -ne 'Up'; $i++) { Start-Sleep -Milliseconds 500 }
+    }
 }
 
 # 0. cutover: make Clash Verge the only active client. If TUN is down or the
@@ -235,9 +244,13 @@ if (Test-Path -LiteralPath $harden) {
 } else {
     Log 'WARN: harden_appdir.ps1 missing; program folder permissions not checked'
 }
+# A script that ends without exit leaves $LASTEXITCODE as the last program it ran set it: zero it
+# before each script checked below, or this 2 (folder left as it is) reads as their failure.
+$global:LASTEXITCODE = 0
 
 if ($fullCutover) {
     Log 'cutover: start Clash Verge with hardened config'
+    $global:LASTEXITCODE = 0
     & $cutover -V2rayNDir $V2rayNDir -ClashVergeDir $ClashVergeDir
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Fail 'cutover failed; see C:\Program Files\ClashGuard\cutover.log' }
     Log 'cutover done'
@@ -290,6 +303,7 @@ Log 'preflight OK'
 $backup = Join-Path $root 'create_clash_guard_backup.ps1'
 if (Test-Path -LiteralPath $backup) {
     Log 'running backup'
+    $global:LASTEXITCODE = 0
     & $backup -V2rayNDir $V2rayNDir -ClashVergeDir $ClashVergeDir -BackupRoot $BackupDir
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Fail 'backup failed' }
     Log 'backup done'
@@ -312,6 +326,13 @@ if (Test-Path -LiteralPath $backup) {
 #     change anything.
 if ($egress) {
     $code = Wait-Curl $egress
+    # A core that has just started (switched to, or restarted) can fail its first request: up to
+    # three more tries, 3 s apart, before this counts as a failure.
+    for ($try = 1; $try -le 3 -and $code -notmatch '^(204|200)$'; $try++) {
+        Log ('TUN egress test gave ' + $code + '; trying again (' + $try + '/3)')
+        Start-Sleep -Seconds 3
+        $code = Wait-Curl (Start-Curl '--noproxy "*"' 15)
+    }
     if ($code -notmatch '^(204|200)$') { Fail "TUN egress test failed $code" }
     Log ('preflight: TUN egress ' + $code)
 }
@@ -332,6 +353,7 @@ $install = Join-Path $root 'killswitch_install.ps1'
 if (-not (Test-Path -LiteralPath $install)) { Fail 'killswitch_install.ps1 missing' }
 Log 'running kill switch install'
 # The 204 through the TUN is done (above, or at the end of the cutover): not again there.
+$global:LASTEXITCODE = 0
 & $install -ClashVergeDir $ClashVergeDir -EgressChecked -MixedPort $mixedPort
 if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
     Fail 'kill switch install failed; see C:\Program Files\ClashGuard\killswitch-install.log'
@@ -372,6 +394,7 @@ if ($SkipAcceptance) {
     Log 'acceptance: left to ClashGuard, which runs it in the background now'
 } elseif (Test-Path -LiteralPath $acceptance) {
     Log 'running acceptance 1-8, 12'
+    $global:LASTEXITCODE = 0
     & $acceptance -Mode $Mode -ClashVergeDir $ClashVergeDir
     $acc = $LASTEXITCODE
     Log ('acceptance exit=' + $acc + ' (0=all pass; 1=some fail; skipped 9-11 are not failures; see acceptance.log)')

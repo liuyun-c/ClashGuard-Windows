@@ -139,12 +139,12 @@ ClashGuard 是 Windows 上配合 Mihomo 内核使用的防泄漏工具，内核�
 
 ## 代理内核
 
-在部署向导的第一步选择，部署后可在「设置 → 代理内核」中切换。在 Clash Verge 和内置内核之间切换时，向导沿用当前的节点；从其他客户端切换过来时，需重新填写节点，或在部署后于「管理节点」中粘贴订阅地址。改用内置内核或其他客户端时，向导会退出 Clash Verge（包括其后台内核）并关闭其开机自启；改回 Clash Verge 时恢复。
+在部署向导的第一步选择，默认为内置内核；已用 Clash Verge 部署过的电脑和 ARM 版 Windows 默认为 Clash Verge。部署后可在「设置 → 代理内核」中切换。在 Clash Verge 和内置内核之间切换时，向导沿用当前的节点；从其他客户端切换过来时，需重新填写节点，或在部署后于「管理节点」中粘贴订阅地址。改用内置内核或其他客户端时，向导会退出 Clash Verge（包括其后台内核），关闭其开机自启，并将其服务改为手动启动（该服务开机时会自行启动 Clash Verge 的内核，占用虚拟网卡地址和代理端口）；改回 Clash Verge 时恢复。
 
 | 内核 | 说明 |
 |---|---|
-| Clash Verge Rev（默认） | ClashGuard 把分流配置写入 Clash Verge，由 Clash Verge 服务运行内核。支持全部功能，包括破坏性验收和 Clash Verge 更新后的自动验收。 |
-| 内置内核 | 无需安装其他代理软件。发布包附带 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核（`core\clashguard-mihomo.exe`，GPL-3.0），部署时安装到 `C:\Program Files\ClashGuard\core`，由计划任务 ClashGuardCore 在开机时以系统身份运行，虚拟网卡名为 ClashGuard，配置在 `C:\ProgramData\ClashGuard\core`。节点在「管理节点」中维护。「设置 → 代理内核」中可以重启内核、检查内核更新：新版本从 MetaCubeX/mihomo 的 GitHub 发布页下载，核对 SHA-256 并用新内核校验配置后才替换，失败时保留原内核。暂不支持 ARM 版 Windows。 |
+| 内置内核（默认） | 无需安装其他代理软件。发布包附带 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核（`core\clashguard-mihomo.exe`，GPL-3.0），部署时安装到 `C:\Program Files\ClashGuard\core`，由计划任务 ClashGuardCore 在开机时以系统身份运行，虚拟网卡名为 ClashGuard，配置在 `C:\ProgramData\ClashGuard\core`。节点在「管理节点」中维护。「设置 → 代理内核」中可以重启内核、检查内核更新：新版本从 MetaCubeX/mihomo 的 GitHub 发布页下载，核对 SHA-256 并用新内核校验配置后才替换，失败时保留原内核。暂不支持 ARM 版 Windows。 |
+| Clash Verge Rev | ClashGuard 把分流配置写入 Clash Verge，由 Clash Verge 服务运行内核。支持全部功能，包括破坏性验收和 Clash Verge 更新后的自动验收。 |
 | 其他客户端 | Mihomo Party、FlClash、Clash Nyanpasu 等使用 Mihomo 内核的客户端。部署前打开该客户端并开启虚拟网卡（TUN）模式，向导识别其内核后，断网保护只放行这个内核。节点和分流规则在该客户端中管理，ClashGuard 不修改其配置，向导跳过「连接方式」和「节点信息」。破坏性验收仅支持 Clash Verge Rev。 |
 
 ## 安装与部署

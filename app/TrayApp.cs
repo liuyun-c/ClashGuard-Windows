@@ -447,6 +447,14 @@ namespace ClashGuard
             catch (Exception e) { Dialog.Show(L.T("设置失败：", "Could not save the setting: ") + e.Message, "ClashGuard"); return; }
             if (AiGate.Held(_gateRoute).Count == 0) _gate.Clear();
             SwitchGates();
+            if (AiGate.ServiceOn(s))
+            {
+                // on again: its overview row waits for a check of its own now, not a result from before it was off
+                if (_exits != null) _exits.Forget(s);
+                _lastSlowCheck = DateTime.MinValue;
+                RefreshNow();
+                return;
+            }
             Update();
         }
 

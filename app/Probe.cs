@@ -147,6 +147,14 @@ namespace ClashGuard
             if (ChatGpt == null) ChatGpt = from.ChatGpt;
             if (Gemini == null) Gemini = from.Gemini;
         }
+
+        /// <summary>Drops a service's last check (it was off in 设置 and is on again: shown as 检查中 until checked).</summary>
+        public void Forget(AiService s)
+        {
+            if (s == AiService.Claude) Claude = null;
+            else if (s == AiService.ChatGpt) ChatGpt = null;
+            else if (s == AiService.Gemini) Gemini = null;
+        }
     }
 
     /// <summary>The nodes overseas traffic goes through now, by name.</summary>
@@ -700,13 +708,14 @@ namespace ClashGuard
             var done = new System.Collections.Concurrent.ConcurrentDictionary<string, long>();
             Func<string, Func<object>, Func<object>> timed = (name, f) => () => { object r = f(); done[name] = clock.ElapsedMilliseconds; return r; };
             Task<UdpState> stun = slow ? Task.Run(() => (UdpState)timed("stun", () => Stun.Check())()) : null;
-            Func<AiService, Task<ExitInfo>> edge = s => slow ? Task.Run(() => (ExitInfo)timed(s.Id, () =>
+            // the AI services on in 设置 only (the others are neither shown nor checked)
+            Func<AiService, Task<ExitInfo>> edge = s => slow && AiGate.ServiceOn(s) ? Task.Run(() => (ExitInfo)timed(s.Id, () =>
             {
                 ExitInfo c = CheckOverseas(s.Trace);
                 return c.Ok ? c : CheckOverseas(s.TraceFallback);
             })()) : null;
             Task<ExitInfo> claude = edge(AiService.Claude), chatgpt = edge(AiService.ChatGpt);
-            Task<TraceResult> gemini = slow ? Task.Run(() => (TraceResult)timed("gemini", () => Conns.Trace(AiService.Gemini.RouteHost))()) : null;
+            Task<TraceResult> gemini = slow && AiGate.ServiceOn(AiService.Gemini) ? Task.Run(() => (TraceResult)timed("gemini", () => Conns.Trace(AiService.Gemini.RouteHost))()) : null;
             // the two ways out at the same time (they do not depend on each other)
             Task<ExitInfo> domestic = Task.Run(() => (ExitInfo)timed("domestic", () => CheckDomestic())());
             st.Overseas = CheckOverseas(OverseasUrl);
@@ -1050,14 +1059,16 @@ namespace ClashGuard
         /// An AI service's edge saw a mainland address or the real IP, or the core sent a connection to
         /// it around the overseas exit (Gemini's route): that service's rules at the top of the profile
         /// do not lead to the residential exit, even when everything else does. The first such service,
-        /// or null.
+        /// or null. Only the services on in 设置 count (the others are not shown).
         /// </summary>
-        public static AiService AiLeak(ExitState x)
+        public static AiService AiLeak(ExitState x) { return AiLeak(x, AiService.Watched); }
+
+        public static AiService AiLeak(ExitState x, IEnumerable<AiService> services)
         {
             if (x == null) return null;
-            foreach (AiService s in AiService.All)
-                if (EdgeLeak(x, x.Edge(s))) return s;
-            return RouteLeak(x.Gemini) ? AiService.Gemini : null;
+            foreach (AiService s in services)
+                if (s.Trace != null ? EdgeLeak(x, x.Edge(s)) : RouteLeak(x.Gemini)) return s;
+            return null;
         }
 
         /// <summary>An edge check that saw a mainland address or this PC's real IP.</summary>
@@ -1071,19 +1082,24 @@ namespace ClashGuard
 
         /// <summary>
         /// Every AI service checked and on the overseas exit: the edges saw the overseas IP, and the
-        /// route check went through the exit group (not refused). False while any is not checked yet.
+        /// route check went through the exit group (not refused). False while any is not checked yet,
+        /// and when none is on in 设置.
         /// </summary>
-        public static bool AiSameExit(ExitState x)
+        public static bool AiSameExit(ExitState x, IEnumerable<AiService> services)
         {
-            if (x == null || x.Overseas == null || !x.Overseas.Ok) return false;
-            foreach (AiService s in AiService.All)
+            if (x == null || x.Overseas == null || !x.Overseas.Ok || !services.Any()) return false;
+            foreach (AiService s in services)
             {
-                if (s.Trace == null) continue;
+                if (s.Trace == null)
+                {
+                    TraceResult t = x.Gemini;
+                    if (t == null || t.Error != null || t.Conn == null || RouteLeak(t) || t.Conn.Node.StartsWith("REJECT", StringComparison.Ordinal)) return false;
+                    continue;
+                }
                 ExitInfo e = x.Edge(s);
                 if (e == null || !e.Ok || e.Ip != x.Overseas.Ip || EdgeLeak(x, e)) return false;
             }
-            TraceResult t = x.Gemini;
-            return t != null && t.Error == null && t.Conn != null && !RouteLeak(t) && !t.Conn.Node.StartsWith("REJECT", StringComparison.Ordinal);
+            return true;
         }
 
         /// <summary>A route check whose connection went direct, or not through the overseas exit group.</summary>
@@ -1311,12 +1327,13 @@ namespace ClashGuard
             else
             {
                 v.Advice = L.T("海外出口 ", "Overseas exit ") + x.Overseas.Country + " " + x.Overseas.Ip;
-                if (AiSameExit(x)) v.Advice += L.T(" · " + AiService.Names(AiService.All) + " 与海外网站出口一致", " · " + AiService.Names(AiService.All) + " use the same exit");
-                if (AiService.UnsupportedRegion(x.Overseas.Country))
+                AiService[] ai = AiService.Watched;
+                if (AiSameExit(x, ai)) v.Advice += L.T(" · " + AiService.Names(ai) + " 与海外网站出口一致", " · " + AiService.Names(ai) + (ai.Length > 1 ? " use" : " uses") + " the same exit");
+                if (ai.Length > 0 && AiService.UnsupportedRegion(x.Overseas.Country))
                 {
                     v.Severity = Severity.Info;
-                    v.Advice += L.T("\n出口位于" + (x.Overseas.Country == "HK" ? "香港" : "澳门") + "：" + AiService.Names(AiService.All) + " 均不支持该地区，请在「管理节点」中更换住宅。",
-                                    "\nThe exit is in " + (x.Overseas.Country == "HK" ? "Hong Kong" : "Macao") + ", where " + AiService.Names(AiService.All) + " are not offered: change the residential in Nodes.");
+                    v.Advice += L.T("\n出口位于" + (x.Overseas.Country == "HK" ? "香港" : "澳门") + "：" + AiService.Names(ai) + (ai.Length > 1 ? " 均" : " ") + "不支持该地区，请在「管理节点」中更换住宅。",
+                                    "\nThe exit is in " + (x.Overseas.Country == "HK" ? "Hong Kong" : "Macao") + ", where " + AiService.Names(ai) + (ai.Length > 1 ? " are" : " is") + " not offered: change the residential in Nodes.");
                 }
             }
 

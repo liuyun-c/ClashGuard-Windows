@@ -179,6 +179,33 @@ if ($coreHost) {
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
     }
     Log 'helpers and core-host.txt removed'
+    # Clash Verge's service starts at boot again, if choosing this core stopped that.
+    if (Get-Command Restore-VergeServiceStart -ErrorAction SilentlyContinue) { $m = Restore-VergeServiceStart; if ($m) { Log $m } }
+    # And its start at login, in the signed-in user's Run key (this may run with an
+    # administrator's credentials). With ClashGuard's own core, which stopped Clash Verge, its
+    # service and window come back now; another client keeps running, so Clash Verge waits for
+    # the next boot and sign-in next to it, as before ClashGuard.
+    $hadAutostart = $false
+    if (Get-Command Restore-VergeAutostart -ErrorAction SilentlyContinue) {
+        $hadAutostart = Test-Path -LiteralPath $VergeAutostartFile
+        $u = Get-SignedInUser
+        $sid = if ($u) { $u.Sid } else { '' }
+        $ad = if ($u -and $u.AppData) { $u.AppData } else { $env:APPDATA }
+        foreach ($l in (Restore-VergeAutostart $sid $ad)) { Log $l }
+    }
+    if ($coreHost.kind -eq 'builtin') {
+        $svc = Get-Service -Name 'clash_verge_service' -ErrorAction SilentlyContinue
+        if ($svc -and [string]$svc.Status -eq 'Stopped' -and [string]$svc.StartType -match '^Auto') {
+            try { Start-Service -Name 'clash_verge_service' -ErrorAction Stop; Log 'Clash Verge service started' }
+            catch { Log ('WARN: Clash Verge service not started: ' + $_.Exception.Message) }
+        }
+        $vexe = Join-Path $ClashVergeDir 'clash-verge.exe'
+        if ($hadAutostart -and (Test-Path -LiteralPath $vexe) -and -not (Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue)) {
+            # Through Explorer: as the signed-in user, not elevated.
+            Start-Process explorer.exe -ArgumentList $vexe
+            Log 'Clash Verge started'
+        }
+    }
     if ($coreHost.kind -eq 'builtin') {
         Remove-Item -LiteralPath (Join-Path $guardDir 'core') -Recurse -Force -ErrorAction SilentlyContinue
         Log 'ClashGuard core removed; its profile stays in C:\ProgramData\ClashGuard\core'

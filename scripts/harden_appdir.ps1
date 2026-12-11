@@ -39,7 +39,7 @@ try { $null = New-Object Security.Principal.SecurityIdentifier($UserSid) } catch
 # SYSTEM, Administrators, TrustedInstaller, CREATOR OWNER, and the user
 $trusted = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', 'S-1-3-0', $UserSid)
 $writeMask = [int]([Security.AccessControl.FileSystemRights]'WriteData, AppendData, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership') -bor 0x10000000 -bor 0x40000000
-$releaseDirs = @('config', 'docs', 'runtimes', 'scripts', 'data')
+$releaseDirs = @('config', 'core', 'docs', 'runtimes', 'scripts', 'data')
 
 function Get-Writers([string]$path) {
     $acl = Get-Acl -LiteralPath $path

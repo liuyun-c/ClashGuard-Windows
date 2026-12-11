@@ -35,7 +35,7 @@ namespace ClashGuard
         };
 
         // The release zip's folders, and data\ (the fallback data folder next to the exe).
-        static readonly string[] ReleaseDirs = { "config", "docs", "runtimes", "scripts", "data" };
+        static readonly string[] ReleaseDirs = { "config", "core", "docs", "runtimes", "scripts", "data" };
 
         const int WriteMask = (int)(FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.Delete |
                                     FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions |

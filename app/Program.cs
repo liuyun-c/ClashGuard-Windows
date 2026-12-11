@@ -21,6 +21,11 @@ namespace ClashGuard
             int minWorker, minIo;
             System.Threading.ThreadPool.GetMinThreads(out minWorker, out minIo);
             System.Threading.ThreadPool.SetMinThreads(Math.Max(minWorker, 24), minIo);
+            // A web request keeps the address it looked up for a host for 2 minutes. Through the TUN
+            // that address is the core's fake IP; a core started again can give the host a new one,
+            // and the checks went to the old one, failing for up to 2 minutes (seen in a VM). The
+            // lookup is local and instant, so it is made for every request.
+            System.Net.ServicePointManager.DnsRefreshTimeout = 0;
             // ClashGuard.exe --selftest <file>: write one status check to a file and exit.
             // No UI; used by maintainers and scripts to read what the tray would show.
             if (args.Length >= 2 && args[0] == "--selftest") return SelfTest(args[1]);
@@ -624,12 +629,12 @@ namespace ClashGuard
                 var gx = new ExitState { Domestic = new ExitInfo { Ok = true, Ip = "198.51.100.23", Country = "CN" }, Overseas = new ExitInfo { Ok = true, Ip = "203.0.113.45", Country = "US" } };
                 gx.Claude = new ExitInfo { Ok = true, Ip = "203.0.113.45", Country = "US" };
                 gx.ChatGpt = new ExitInfo { Ok = true, Ip = "198.51.100.23", Country = "CN" };
-                check(Probe.AiLeak(gx) == AiService.ChatGpt, "ai leak chatgpt edge");
+                check(Probe.AiLeak(gx, AiService.All) == AiService.ChatGpt, "ai leak chatgpt edge");
                 gx.ChatGpt = new ExitInfo { Ok = true, Ip = "203.0.113.45", Country = "US" };
                 gx.Gemini = new TraceResult { Host = "gemini.google.com", ExitGroup = "Overseas", Conn = conn("gemini.google.com", "DIRECT") };
-                check(Probe.AiLeak(gx) == AiService.Gemini, "ai leak gemini route");
+                check(Probe.AiLeak(gx, AiService.All) == AiService.Gemini, "ai leak gemini route");
                 gx.Gemini.Conn = conn("gemini.google.com", "Gemini>Overseas>Res");
-                check(Probe.AiLeak(gx) == null, "ai no leak");
+                check(Probe.AiLeak(gx, AiService.All) == null, "ai no leak");
             }
             check(Conns.Bytes(512) == "512 B" && Conns.Bytes(1536) == "1.5 KB" && Conns.Bytes(5L * 1048576) == "5.0 MB" && Conns.Bytes(50L * 1048576) == "50 MB", "bytes");
 

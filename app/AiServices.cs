@@ -48,6 +48,9 @@ namespace ClashGuard
         /// <summary>In the order of their rules and groups in the templates.</summary>
         public static readonly AiService[] All = { Claude, ChatGpt, Gemini };
 
+        /// <summary>The services on in 设置 (AI 服务): checked and shown on the overview, and paused by AI 闸门.</summary>
+        public static AiService[] Watched { get { return All.Where(AiGate.ServiceOn).ToArray(); } }
+
         public static AiService ById(string id)
         {
             return All.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));

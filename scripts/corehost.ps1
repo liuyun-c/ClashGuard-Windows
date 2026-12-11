@@ -91,6 +91,185 @@ function New-BuiltinHost([int]$Port = 7897) {
     return $h
 }
 
+# The built-in core's TUN adapter is up.
+function Test-BuiltinTun {
+    return [bool](Get-NetAdapter -Name $BuiltinTun -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -eq 'Up' })
+}
+
+# The core's log lines worth keeping when it starts without its TUN: errors, and warnings about
+# the TUN, without the time; connection lines are left out (they name the sites visited), web
+# addresses (a subscription's carries its token) and public IPv4 addresses (a node's) masked.
+function Select-CoreSays([string[]]$Lines, [int]$Max = 6) {
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($l in $Lines) {
+        $t = [string]$l
+        if ($t -notmatch 'level=(error|fatal)|^panic|(?i)level=warn\w*.*(tun|interface|adapter|wintun|route)') { continue }
+        if ($t -match 'msg="?\[(TCP|UDP)\]') { continue }
+        $t = $t -replace '^time="[^"]*"\s*', ''
+        $t = $t -replace '(?i)\b[a-z][a-z0-9+.-]*://\S+', '<url>'
+        $t = [regex]::Replace($t, '\b(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}\b', {
+            param($m)
+            $a = [int]$m.Groups[1].Value; $b = [int]$m.Groups[2].Value
+            $keep = $a -eq 10 -or $a -eq 127 -or $a -eq 0 -or ($a -eq 192 -and $b -eq 168) -or ($a -eq 172 -and $b -ge 16 -and $b -le 31) -or
+                    ($a -eq 198 -and ($b -eq 18 -or $b -eq 19)) -or ($a -eq 169 -and $b -eq 254) -or $a -ge 224
+            if ($keep) { $m.Value } else { 'x.x.x.x' }
+        })
+        $out.Add($t.Trim())
+    }
+    return [string[]]@($out | Select-Object -Last $Max)
+}
+
+# What the built-in core says as it starts: its task stopped, the core run here for up to
+# $Seconds with its output kept, then stopped again (the caller starts the task). @{ Up = its TUN
+# came up meanwhile; Exited = it quit by itself; Lines = Select-CoreSays of its output }.
+function Get-BuiltinCoreSays([int]$Seconds = 8) {
+    $exe = Join-Path $BuiltinCoreDir $BuiltinCoreExe
+    $cfg = Join-Path $BuiltinHome 'config.yaml'
+    $name = [IO.Path]::GetFileNameWithoutExtension($BuiltinCoreExe)
+    $r = @{ Up = $false; Exited = $false; Lines = @() }
+    try { Stop-ScheduledTask -TaskName $BuiltinTask -ErrorAction SilentlyContinue } catch { }
+    Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    for ($i = 0; $i -lt 20 -and (Get-Process -Name $name -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+    $base = Join-Path $env:TEMP ('clashguard-core-' + [guid]::NewGuid().ToString('N'))
+    try {
+        $p = Start-Process -FilePath $exe -ArgumentList @('-d', ('"' + $BuiltinHome + '"'), '-f', ('"' + $cfg + '"')) -NoNewWindow -PassThru `
+            -RedirectStandardOutput ($base + '.out') -RedirectStandardError ($base + '.err')
+        $deadline = (Get-Date).AddSeconds($Seconds)
+        while ((Get-Date) -lt $deadline -and -not $p.HasExited) {
+            if (Test-BuiltinTun) { $r.Up = $true; Start-Sleep -Seconds 1; break }
+            Start-Sleep -Milliseconds 500
+        }
+        $r.Exited = $p.HasExited
+        if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; $p.WaitForExit(5000) | Out-Null }
+        $lines = @()
+        foreach ($f in ($base + '.out'), ($base + '.err')) { if (Test-Path -LiteralPath $f) { $lines += @(Get-Content -LiteralPath $f -Encoding UTF8 -ErrorAction SilentlyContinue) } }
+        $r.Lines = Select-CoreSays ([string[]]$lines)
+    } catch {
+        $r.Lines = @('could not run the core here: ' + $_.Exception.Message)
+    } finally {
+        Remove-Item -LiteralPath ($base + '.out'), ($base + '.err') -Force -ErrorAction SilentlyContinue
+    }
+    return $r
+}
+
+# Clash Verge's service starts the core it ran last as soon as the service starts, window or not.
+# At boot that core takes the TUN address (198.18.0.1) and port 7897, and the core chosen instead
+# (ClashGuard's own or another client's) is left without its TUN. While another core is chosen,
+# the service starts on demand only; its start type before is kept for -Remove.
+$VergeService = 'clash_verge_service'
+$VergeServiceStartFile = 'C:\Program Files\ClashGuard\verge-service-start.txt'
+$VergeCoreNames = @('verge-mihomo', 'verge-mihomo-alpha')
+
+# A core process that runs, by its command line: not a config test (-t), which ends by itself in a
+# moment and holds nothing. No command line to read: counted as running.
+function Test-RunningCoreCommand([string]$CommandLine) {
+    return ($CommandLine -notmatch '(^|\s)-t(\s|$)')
+}
+
+# Clash Verge's cores that run (config tests left alone).
+function Get-VergeCores {
+    $filter = (@($VergeCoreNames | ForEach-Object { "Name='" + $_ + ".exe'" }) -join ' OR ')
+    $ids = @(Get-CimInstance Win32_Process -Filter $filter -ErrorAction SilentlyContinue |
+        Where-Object { Test-RunningCoreCommand ([string]$_.CommandLine) } | ForEach-Object { [int]$_.ProcessId })
+    if ($ids.Count -eq 0) { return @() }
+    return @(Get-Process -Id $ids -ErrorAction SilentlyContinue)
+}
+
+# Clash Verge's core running (it holds the TUN address and the port another core needs).
+function Test-VergeCore {
+    return (@(Get-VergeCores).Count -gt 0)
+}
+
+# Clash Verge's service kept from starting at boot, then it and its core stopped. Returns what
+# was done, one line each.
+function Stop-VergeService {
+    $said = @()
+    $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\' + $VergeService
+    $p = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+    if ($p -and [int]$p.Start -eq 2) {
+        if (-not (Test-Path -LiteralPath $VergeServiceStartFile)) {
+            $was = if ([int]$p.DelayedAutostart -eq 1) { 'delayed-auto' } else { 'auto' }
+            [IO.File]::WriteAllText($VergeServiceStartFile, $was)
+        }
+        & sc.exe config $VergeService start= demand | Out-Null
+        if ($LASTEXITCODE -eq 0) { $said += 'Clash Verge service set to start on demand (was automatic; kept in verge-service-start.txt)' }
+        else { $said += ('WARN: Clash Verge service still starts automatically (sc.exe exit ' + $LASTEXITCODE + ')') }
+    }
+    # The service first: it starts a core ended under it again at once.
+    $svc = Get-Service -Name $VergeService -ErrorAction SilentlyContinue
+    if ($svc -and [string]$svc.Status -ne 'Stopped') {
+        try { Stop-Service -Name $VergeService -Force -ErrorAction Stop; $said += 'Clash Verge service stopped' }
+        catch { $said += ('WARN: Clash Verge service not stopped: ' + $_.Exception.Message) }
+    }
+    $cores = @(Get-VergeCores)
+    if ($cores.Count -gt 0) {
+        $cores | Stop-Process -Force -ErrorAction SilentlyContinue
+        for ($i = 0; $i -lt 20 -and (Test-VergeCore); $i++) { Start-Sleep -Milliseconds 250 }
+        $said += 'Clash Verge core ended'
+    }
+    return [string[]]$said
+}
+
+# Clash Verge's service starting at boot again, as it did before (Stop-VergeService). Returns
+# what was done, or nothing.
+function Restore-VergeServiceStart {
+    if (-not (Test-Path -LiteralPath $VergeServiceStartFile)) { return }
+    $mode = ''
+    try { $mode = ([IO.File]::ReadAllText($VergeServiceStartFile)).Trim() } catch { }
+    if ($mode -ne 'delayed-auto') { $mode = 'auto' }
+    if (Get-Service -Name $VergeService -ErrorAction SilentlyContinue) {
+        & sc.exe config $VergeService start= $mode | Out-Null
+        if ($LASTEXITCODE -ne 0) { return ('WARN: Clash Verge service start type not restored (sc.exe exit ' + $LASTEXITCODE + ')') }
+    }
+    Remove-Item -LiteralPath $VergeServiceStartFile -Force -ErrorAction SilentlyContinue
+    return ('Clash Verge service starts at boot again (' + $mode + ')')
+}
+
+# Clash Verge's start at login back as it was before this core was chosen: core_install.ps1's
+# Stop-Verge kept its Run entry in verge-autostart.txt and set enable_auto_launch to false in its
+# verge.yaml. Only when that file is there (it started at login then). Each step on its own;
+# returns the lines for the caller's log. $UserSid: the signed-in user's (their Run key), else
+# this account's.
+$VergeAutostartFile = 'C:\Program Files\ClashGuard\verge-autostart.txt'
+function Restore-VergeAutostart([string]$UserSid, [string]$UserAppData) {
+    if (-not (Test-Path -LiteralPath $VergeAutostartFile)) { return }
+    $out = @()
+    $runKey = if ($UserSid) { 'Registry::HKEY_USERS\' + $UserSid + '\Software\Microsoft\Windows\CurrentVersion\Run' } else { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' }
+    try {
+        $cmd = ([IO.File]::ReadAllText($VergeAutostartFile, [Text.Encoding]::UTF8)).Trim()
+        if ($cmd -and -not (Get-ItemProperty -LiteralPath $runKey -Name 'Clash Verge' -ErrorAction SilentlyContinue)) {
+            # An account that never signed in here has no Run key yet.
+            if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey -Force -ErrorAction Stop | Out-Null }
+            New-ItemProperty -LiteralPath $runKey -Name 'Clash Verge' -Value $cmd -PropertyType String -Force -ErrorAction Stop | Out-Null
+            $out += 'Clash Verge start at login restored'
+        }
+        Remove-Item -LiteralPath $VergeAutostartFile -Force -ErrorAction SilentlyContinue
+    } catch { $out += ('WARN: Clash Verge start at login not restored (kept in verge-autostart.txt): ' + $_.Exception.Message) }
+    try {
+        $vy = if ($UserAppData) { Join-Path $UserAppData 'io.github.clash-verge-rev.clash-verge-rev\verge.yaml' } else { '' }
+        if ($vy -and (Test-Path -LiteralPath $vy)) {
+            $t = [IO.File]::ReadAllText($vy, [Text.Encoding]::UTF8)
+            $n = [regex]::Replace($t, '(?m)^enable_auto_launch:[ \t]*\S+', 'enable_auto_launch: true')
+            if ($n -ne $t) { [IO.File]::WriteAllText($vy, $n, (New-Object Text.UTF8Encoding($false))); $out += 'Clash Verge: enable_auto_launch true' }
+        }
+    } catch { $out += ('WARN: Clash Verge enable_auto_launch not restored: ' + $_.Exception.Message) }
+    return [string[]]$out
+}
+
+# The signed-in user (the owner of the oldest Explorer), for a script run elevated with another
+# account's credentials: their SID and Roaming folder, or $null at the sign-in screen.
+function Get-SignedInUser {
+    try {
+        $ex = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" -ErrorAction Stop | Sort-Object CreationDate | Select-Object -First 1
+        if (-not $ex) { return $null }
+        $sid = [string](Invoke-CimMethod -InputObject $ex -MethodName GetOwnerSid -ErrorAction Stop).Sid
+        if (-not $sid) { return $null }
+        $prof = Get-CimInstance Win32_UserProfile -Filter ("SID='" + $sid + "'") -ErrorAction SilentlyContinue
+        $roaming = if ($prof -and $prof.LocalPath) { Join-Path $prof.LocalPath 'AppData\Roaming' } else { '' }
+        return [pscustomobject]@{ Sid = $sid; AppData = $roaming }
+    } catch { return $null }
+}
+
 # A top-level scalar of a YAML config ('' when absent): mixed-port, secret, external-controller ...
 function Get-YamlTop([string]$Text, [string]$Key) {
     $m = [regex]::Match([string]$Text, '(?m)^' + [regex]::Escape($Key) + ':[ \t]*["'']?([^"''\r\n#]*?)["'']?[ \t]*(?:#.*)?\r?$')

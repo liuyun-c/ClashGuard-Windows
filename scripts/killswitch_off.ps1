@@ -41,7 +41,9 @@ function Stop-Watchdog {
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -match 'ClashGuard\\watchdog\.ps1' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' } | ForEach-Object {
+    # The watchdog's tasks, not ClashGuardCore (the built-in core's): with protection off the core
+    # keeps running, as Clash Verge does, and turning protection on finds it still there.
+    Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' -and $_.TaskName -ne 'ClashGuardCore' } | ForEach-Object {
         Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
     }

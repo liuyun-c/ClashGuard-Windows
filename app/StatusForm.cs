@@ -1183,16 +1183,14 @@ namespace ClashGuard
             var ai = new Section(w, L.T("AI 服务", "AI services"));
             int aw = ai.ContentWidth;
             var gateT = new ToggleSwitch { Checked = _app == null || _app.GateOn };
-            var serviceT = new List<ToggleSwitch>();
             gateT.Click += (s, e) =>
             {
                 if (_app == null) return;
                 _app.ToggleGate();
                 gateT.Checked = _app.GateOn;
-                foreach (ToggleSwitch t in serviceT) t.Enabled = _app.GateOn;
             };
             ai.Add(Setting(aw, L.T("出口 IP 变化后暂停", "Pause when the exit IP changes"),
-                L.T("出口变为未确认的 IP 时，暂停以下服务的连接；在概览中确认后恢复。", "When the exit becomes an IP not confirmed before, the services below wait until you confirm it on the overview."),
+                L.T("出口变为未确认的 IP 时，暂停以下服务的连接；在概览中确认后恢复。关闭的服务不在概览中检查。", "When the exit becomes an IP not confirmed before, the services below wait until you confirm it on the overview. Services turned off are not checked on the overview."),
                 gateT, true));
             string[] what =
             {
@@ -1204,9 +1202,8 @@ namespace ClashGuard
             for (int i = 0; i < AiService.All.Length; i++)
             {
                 AiService svc = AiService.All[i];
-                var t = new ToggleSwitch { Checked = _app == null || AiGate.ServiceOn(svc), Enabled = _app == null || _app.GateOn };
+                var t = new ToggleSwitch { Checked = AiGate.ServiceOn(svc) };
                 t.Click += (s, e) => { if (_app != null) { _app.ToggleGateService(svc); t.Checked = AiGate.ServiceOn(svc); } };
-                serviceT.Add(t);
                 var l = new Label { Text = svc.Name, AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, UseMnemonic = false };
                 var p = new Panel { Height = Ui.Px(32), Margin = Ui.Pad(0, 0, 36, 0) };
                 p.Controls.Add(l);
@@ -1564,7 +1561,8 @@ namespace ClashGuard
             _protCard.Add(_protRow);
             _protCard.Add(Divider(pw));
             _states = new StatusLine[StateRows.Length];
-            int slw = LabelWidth(StateRows, Theme.Body, new string[0], Theme.Small);
+            // room also for Clash Verge's label: the core may change while the window is open
+            int slw = LabelWidth(StateRows.Concat(new[] { CoreHost.Verge().ServiceLabel }).ToArray(), Theme.Body, new string[0], Theme.Small);
             // the leak rows under their own heading: a label column of their own (short labels), so the
             // findings get the room and wrap less
             int llw = LabelWidth(new[] { "DNS", "WebRTC", L.T("时区", "Time zone") }, Theme.Body, new string[0], Theme.Small);
@@ -1893,6 +1891,10 @@ namespace ClashGuard
             // runtime
             if (l != null)
             {
+                // the core's row is named after the core in use now (it may have changed since the window was made)
+                var coreLabel = _states[1].Parent != null && _states[1].Parent.Controls.Count > 0 ? _states[1].Parent.Controls[0] as Label : null;
+                string coreName = CoreHost.Current.ServiceLabel;
+                if (coreLabel != null && coreLabel.Text != coreName) coreLabel.Text = coreName;
                 _states[0].Set(l.TunUp ? Mark.Ok : Mark.Fail, l.TunUp ? L.T("已连接（" + l.TunName + "）", "Connected (" + l.TunName + ")") : L.T("未连接", "Not connected"));
                 _states[1].Set(!l.ServiceInstalled ? Mark.Fail : l.ServiceRunning ? Mark.Ok : Mark.Fail,
                     !l.ServiceInstalled ? L.T("未安装", "Not installed") : l.ServiceRunning ? L.T("运行中", "Running") : L.T("已停止", "Stopped"));
@@ -2287,6 +2289,8 @@ namespace ClashGuard
         void SetAiRow(AiService a, ExitState x, bool busy)
         {
             SourceRow row = _rAi[a];
+            // only the services on in 设置 (AI 服务) are checked and shown
+            row.Visible = AiGate.ServiceOn(a);
             if (_v != null && _v.Gated.Contains(a)) { row.Set(Mark.Warn, L.T("已暂停：确认出口 IP 后恢复", "Paused until the exit IP is confirmed")); return; }
             if (a.Trace == null) { SetRouteRow(row, a, x, busy); return; }
             ExitInfo c = x == null ? null : x.Edge(a);

@@ -125,6 +125,139 @@ function Get-ServiceStep([string]$Status, [string]$StartType, [bool]$VergeUp, $S
     if ($Testing) { return 'test' }
     return 'start'
 }
+# ClashGuard's own core (run by its task) stopped: nothing else starts it again (the task's restart
+# on failure covers a start that fails, not a core that ends later), so it is started at once,
+# except while core_install.ps1 or deploy.ps1 runs (they stop it to restart, update or remove it).
+# Returns clear (running), setup (one of them runs) or start.
+function Get-CoreTaskStep([string]$Status, [bool]$Installing) {
+    if ($Status -ne 'Stopped') { return 'clear' }
+    if ($Installing) { return 'setup' }
+    return 'start'
+}
+# core_install.ps1 or deploy.ps1 running (see Get-CoreTaskStep).
+function Test-CoreInstalling {
+    return [bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { [string]$_.CommandLine -match '(core_install|deploy)\.ps1' })
+}
+# ClashGuard's own core running without its TUN (it gave up creating the adapter, at startup
+# say: it keeps running, with only its proxy port). Started again once that has lasted 50 s (two
+# runs agree), then after 2, 4, 8, 16 and from then on 30 minutes. $Since: when first seen
+# (UTC), $Tries: starts so far, $Last: the last start (UTC). Returns note, wait or start.
+function Get-NoTunStep($Since, [int]$Tries, $Last, [datetime]$Now) {
+    if (-not $Since -or $Since -gt $Now) { return 'note' }
+    if (($Now - $Since).TotalSeconds -lt 50) { return 'wait' }
+    if ($Tries -gt 0 -and $Last -and $Last -le $Now -and ($Now - $Last).TotalMinutes -lt [Math]::Min(30, [Math]::Pow(2, $Tries))) { return 'wait' }
+    return 'start'
+}
+function ConvertTo-Utc([string]$Text) {
+    if (-not $Text) { return $null }
+    try { return [datetime]::Parse($Text, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }
+    catch { return $null }
+}
+# Step 2b: the built-in core runs; its TUN is checked and, per Get-NoTunStep, the core started again.
+function Repair-BuiltinTun([string]$StateFile) {
+    $tunName = if ($coreHost.tun) { [string]$coreHost.tun } else { $BuiltinTun }
+    $label = $coreHost.name + ' core'
+    if (Get-NetAdapter -Name $tunName -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -eq 'Up' }) {
+        if (Test-Path -LiteralPath $StateFile) {
+            Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
+            Log ($label + ': its TUN ' + $tunName + ' is up again')
+        }
+        return
+    }
+    $boot = ''
+    try { $boot = ([datetime](Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime).ToUniversalTime().ToString('o') } catch { }
+    $st = @{}
+    if (Test-Path -LiteralPath $StateFile) {
+        try {
+            foreach ($line in [IO.File]::ReadAllLines($StateFile)) { $i = $line.IndexOf('='); if ($i -gt 0) { $st[$line.Substring(0, $i)] = $line.Substring($i + 1) } }
+        } catch { $st = @{} }
+        if ($boot -and $st['boot'] -ne $boot) { $st = @{} } # left from a boot before
+    }
+    $save = { [IO.File]::WriteAllLines($StateFile, [string[]]@($st.Keys | ForEach-Object { $_ + '=' + $st[$_] })) }
+    $now = [datetime]::UtcNow
+    $tries = 0
+    [void][int]::TryParse([string]$st['tries'], [ref]$tries)
+    $since = ConvertTo-Utc $st['since']
+    $step = Get-NoTunStep $since $tries (ConvertTo-Utc $st['last']) $now
+    if ($step -eq 'note') {
+        $st = @{ since = $now.ToString('o'); tries = '0'; boot = $boot }
+        & $save
+        Log ($label + ' runs without its TUN ' + $tunName + '; starting it again if that lasts')
+        return
+    }
+    if ($step -ne 'start') { return }
+    # One start at a time: both watchdog tasks may run this minute.
+    $mutex = Enter-CoreStart
+    if (-not $mutex) { return }
+    try {
+        $tries++
+        $st['tries'] = [string]$tries
+        $st['last'] = $now.ToString('o')
+        & $save
+        $up = Restart-BuiltinCore $tunName
+        $what = $label + ' ran without its TUN since ' + $since.ToLocalTime().ToString('HH:mm:ss') + '; started it again (' + $tries + ')'
+        if ($up) {
+            Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
+            Log ($what + ': TUN up')
+            return
+        }
+        Log ($what + ': still no TUN')
+        if (-not $st['said']) {
+            $r = Get-BuiltinCoreSays 8
+            if ($r.Up) { Log '  run by the watchdog, the core brought its TUN up (only its start from the task failed)' }
+            elseif ($r.Exited) { Log '  run by the watchdog, the core quit by itself' }
+            $lines = @($r.Lines)
+            if ($lines.Count -eq 0) { Log '  core: no error in its output' }
+            foreach ($l in $lines) { Log ('  core: ' + $l) }
+            $st['said'] = '1'
+            & $save
+            Start-ScheduledTask -TaskName $coreHost.task -ErrorAction SilentlyContinue
+        }
+    } catch {
+        Log ($label + ' without its TUN; could not start it again: ' + $_.Exception.Message)
+    } finally {
+        $mutex.ReleaseMutex()
+        $mutex.Dispose()
+    }
+}
+# A machine-wide mutex that SYSTEM (the tasks) and an administrator (pause.ps1 runs this script)
+# can both open, whichever made it: one SYSTEM makes gets a DACL that lets administrators only
+# wait on it. $null when it cannot be had.
+function New-SharedMutex([string]$Name) {
+    try {
+        $sec = New-Object System.Security.AccessControl.MutexSecurity
+        foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+            $sec.AddAccessRule((New-Object System.Security.AccessControl.MutexAccessRule(
+                (New-Object System.Security.Principal.SecurityIdentifier $sid), 'FullControl', 'Allow')))
+        }
+        $made = $false
+        return (New-Object System.Threading.Mutex($false, $Name, [ref]$made, $sec))
+    } catch { return $null }
+}
+# The mutex for starting the built-in core (both watchdog tasks may run this minute), or $null
+# when the other run holds it. The caller releases and disposes it.
+function Enter-CoreStart {
+    $mutex = New-SharedMutex 'Global\ClashGuardCoreStart'
+    if (-not $mutex) { return $null }
+    $owned = $false
+    try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
+    if (-not $owned) { $mutex.Dispose(); return $null }
+    return $mutex
+}
+# The built-in core started again from its task; $true when its TUN is up within 30 seconds.
+function Restart-BuiltinCore([string]$TunName) {
+    try { Stop-ScheduledTask -TaskName $coreHost.task -ErrorAction SilentlyContinue } catch { }
+    Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    for ($i = 0; $i -lt 20 -and (Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+    Start-ScheduledTask -TaskName $coreHost.task -ErrorAction Stop
+    $up = $false
+    for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+        Start-Sleep -Milliseconds 500
+        $up = [bool](Get-NetAdapter -Name $TunName -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -eq 'Up' })
+    }
+    return $up
+}
 # 退出 Clash Verge 后放行直连 (on unless strict-verge.txt is in the guard dir). Clash Verge quit on
 # purpose leaves neither its window nor its core running (it has the service stop the core), and
 # then the filters come off until either runs again: the PC goes online directly without turning
@@ -181,6 +314,12 @@ function Get-VergeSetup {
 }
 
 try {
+    # One run at a time: both tasks start at boot, and pause.ps1 runs this script too. Two runs
+    # at once could undo each other's work (one taking the filters off for direct access while
+    # the other puts them back). A run waits for the other (at most 2 minutes, then goes ahead).
+    # Ending the process releases it, whichever way this script ends.
+    $runMutex = New-SharedMutex 'Global\ClashGuardWatchdog'
+    if ($runMutex) { try { [void]$runMutex.WaitOne(120000) } catch [System.Threading.AbandonedMutexException] { } }
     Stop-IfOff
     Stop-IfPaused
     if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
@@ -278,51 +417,101 @@ try {
     }
     Stop-IfOff
 
-    # 2. Clash Verge's service (see Get-ServiceStep).
+    # 2. Clash Verge's service (see Get-ServiceStep), or ClashGuard's own core (Get-CoreTaskStep).
     $svcSince = Join-Path $guard 'service-stopped.txt'
-    $svcName = 'clash_verge_service'
-    $svcLabel = 'Clash Verge service'
-    if ($coreHost) { $svcName = [string]$coreHost.service; $svcLabel = $coreHost.name + ' service' }
-    $svc = if ($svcName) { Get-Service -Name $svcName -ErrorAction SilentlyContinue } else { $null }
-    $status = if ($svc) { [string]$svc.Status } else { '' }
-    $startType = if ($svc) { [string]$svc.StartType } else { '' }
-    $vergeUp = if ($coreHost) { $gui -ne $false } else { [bool](Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue) }
     if ($coreHost -and $coreHost.task) {
-        # ClashGuard's own core runs from a scheduled task: stopped when the core is not running.
         $svcLabel = $coreHost.name + ' core'
         $status = if (Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue) { 'Running' } else { 'Stopped' }
-        $startType = 'Automatic'
-    }
-    $since = $null
-    $setup = @()
-    $testing = $false
-    if ($status -eq 'Stopped') {
-        try {
-            $since = [datetime]::Parse(([System.IO.File]::ReadAllText($svcSince)).Trim(), [Globalization.CultureInfo]::InvariantCulture,
-                [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
-        } catch { $since = $null }
-        $setup = @(Get-VergeSetup)
-        $test = Join-Path $guard 'service-test.txt'
-        $testing = (Test-Path -LiteralPath $test) -and (((Get-Date) - (Get-Item -LiteralPath $test).LastWriteTime).TotalMinutes -lt 10)
-    }
-    $now = [datetime]::UtcNow
-    $step = Get-ServiceStep $status $startType $vergeUp $since $now ([string[]]$setup) $testing
-    if ($step -eq 'clear') {
         if (Test-Path -LiteralPath $svcSince) { Remove-Item -LiteralPath $svcSince -Force -ErrorAction SilentlyContinue }
-    } elseif ($step -eq 'note') {
-        [System.IO.File]::WriteAllText($svcSince, $now.ToString('o'))
-        Log ($svcLabel + ' is stopped (start type ' + $startType + ', ' + $(if ($coreHost) { $coreHost.name } else { 'Clash Verge' }) + ' ' + $(if ($vergeUp) { 'open' } else { 'closed' }) + '); starting it if it stays stopped')
-    } elseif ($step -eq 'setup') {
-        Log ($svcLabel + ' is stopped; left alone while ' + ($setup -join ',') + ' runs')
-    } elseif ($step -eq 'test') {
-        Log ($svcLabel + ' is stopped by the disruptive acceptance; left alone')
-    } elseif ($step -eq 'start') {
-        try {
-            if ($coreHost -and $coreHost.task) { Start-ScheduledTask -TaskName $coreHost.task -ErrorAction Stop }
-            else { Start-Service -Name $svcName -ErrorAction Stop }
-            Remove-Item -LiteralPath $svcSince -Force -ErrorAction SilentlyContinue
-            Log ($svcLabel + ' was stopped since ' + $since.ToLocalTime().ToString('HH:mm:ss') + '; started it')
-        } catch { Log ($svcLabel + ' is stopped; could not start it: ' + $_.Exception.Message) }
+        $step = Get-CoreTaskStep $status ($status -eq 'Stopped' -and (Test-CoreInstalling))
+        if ($step -eq 'setup') {
+            Log ($svcLabel + ' is stopped; left alone while it is installed, updated or restarted')
+        } elseif ($step -eq 'start') {
+            $mutex = Enter-CoreStart
+            if ($mutex) {
+                try {
+                    Start-ScheduledTask -TaskName $coreHost.task -ErrorAction Stop
+                    Log ($svcLabel + ' was not running; started it')
+                } catch {
+                    Log ($svcLabel + ' is stopped; could not start it: ' + $_.Exception.Message)
+                } finally {
+                    $mutex.ReleaseMutex()
+                    $mutex.Dispose()
+                }
+            }
+        }
+    } else {
+        $svcName = 'clash_verge_service'
+        $svcLabel = 'Clash Verge service'
+        if ($coreHost) { $svcName = [string]$coreHost.service; $svcLabel = $coreHost.name + ' service' }
+        $svc = if ($svcName) { Get-Service -Name $svcName -ErrorAction SilentlyContinue } else { $null }
+        $status = if ($svc) { [string]$svc.Status } else { '' }
+        $startType = if ($svc) { [string]$svc.StartType } else { '' }
+        $vergeUp = if ($coreHost) { $gui -ne $false } else { [bool](Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue) }
+        $since = $null
+        $setup = @()
+        $testing = $false
+        if ($status -eq 'Stopped') {
+            try {
+                $since = [datetime]::Parse(([System.IO.File]::ReadAllText($svcSince)).Trim(), [Globalization.CultureInfo]::InvariantCulture,
+                    [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+            } catch { $since = $null }
+            $setup = @(Get-VergeSetup)
+            $test = Join-Path $guard 'service-test.txt'
+            $testing = (Test-Path -LiteralPath $test) -and (((Get-Date) - (Get-Item -LiteralPath $test).LastWriteTime).TotalMinutes -lt 10)
+        }
+        $now = [datetime]::UtcNow
+        $step = Get-ServiceStep $status $startType $vergeUp $since $now ([string[]]$setup) $testing
+        if ($step -eq 'clear') {
+            if (Test-Path -LiteralPath $svcSince) { Remove-Item -LiteralPath $svcSince -Force -ErrorAction SilentlyContinue }
+        } elseif ($step -eq 'note') {
+            [System.IO.File]::WriteAllText($svcSince, $now.ToString('o'))
+            Log ($svcLabel + ' is stopped (start type ' + $startType + ', ' + $(if ($coreHost) { $coreHost.name } else { 'Clash Verge' }) + ' ' + $(if ($vergeUp) { 'open' } else { 'closed' }) + '); starting it if it stays stopped')
+        } elseif ($step -eq 'setup') {
+            Log ($svcLabel + ' is stopped; left alone while ' + ($setup -join ',') + ' runs')
+        } elseif ($step -eq 'test') {
+            Log ($svcLabel + ' is stopped by the disruptive acceptance; left alone')
+        } elseif ($step -eq 'start') {
+            try {
+                Start-Service -Name $svcName -ErrorAction Stop
+                Remove-Item -LiteralPath $svcSince -Force -ErrorAction SilentlyContinue
+                Log ($svcLabel + ' was stopped since ' + $since.ToLocalTime().ToString('HH:mm:ss') + '; started it')
+            } catch { Log ($svcLabel + ' is stopped; could not start it: ' + $_.Exception.Message) }
+        }
+    }
+
+    # 2a. Clash Verge's core beside the chosen one: its service starts it at boot by itself, and
+    #     it then holds the TUN address and the proxy port the chosen core needs. It is stopped,
+    #     its service kept from starting at boot (Stop-VergeService), and ClashGuard's own core
+    #     started again, as it does not take the address or the port once they are free.
+    if ($coreHost -and (Get-Command Stop-VergeService -ErrorAction SilentlyContinue) -and (Test-VergeCore)) {
+        $mutex = Enter-CoreStart
+        if ($mutex) {
+            try {
+                Log ('Clash Verge core runs beside ' + $coreHost.name + ' core, holding its TUN address and proxy port; stopping it')
+                foreach ($l in (Stop-VergeService)) { Log ('  ' + $l) }
+                if ($coreHost.kind -eq 'builtin' -and $coreHost.task -and $status -eq 'Running') {
+                    $tunName = if ($coreHost.tun) { [string]$coreHost.tun } else { $BuiltinTun }
+                    $up = Restart-BuiltinCore $tunName
+                    Log ('  ' + $coreHost.name + ' core started again: ' + $(if ($up) { 'TUN up' } else { 'still no TUN' }))
+                }
+            } catch {
+                Log ('  could not finish: ' + $_.Exception.Message)
+            } finally {
+                $mutex.ReleaseMutex()
+                $mutex.Dispose()
+            }
+        }
+    }
+
+    # 2b. ClashGuard's own core running without its TUN (see Get-NoTunStep). core-notun.txt: when
+    #     that was first seen in this boot, the starts since and the last one. The first start
+    #     that does not help keeps what the core says in this log.
+    $noTunFile = Join-Path $guard 'core-notun.txt'
+    if ($coreHost -and $coreHost.kind -eq 'builtin' -and $coreHost.task -and (Get-Command Get-BuiltinCoreSays -ErrorAction SilentlyContinue)) {
+        if ($status -eq 'Running') { Repair-BuiltinTun $noTunFile }
+    } elseif (Test-Path -LiteralPath $noTunFile) {
+        Remove-Item -LiteralPath $noTunFile -Force -ErrorAction SilentlyContinue
     }
 
     # 3. Self-heal both watchdog tasks.
@@ -351,8 +540,8 @@ try {
     #    collection is on; when it was off, turn it on and note that (restore turns it off again).
     $mtx = $null
     try {
-        $mtx = New-Object System.Threading.Mutex($false, 'Global\ClashGuardBlockedLog')
-        if ($mtx.WaitOne(0)) {
+        $mtx = New-SharedMutex 'Global\ClashGuardBlockedLog'
+        if ($mtx -and $mtx.WaitOne(0)) {
             $blockedLog = Join-Path $guard 'blocked.log'
             $blockedMark = Join-Path $guard 'blocked-since.txt'
             $ne = [ClashGuardWfp.Guard]::NetEventsOn()
@@ -385,6 +574,9 @@ try {
     }
     Log 'watchdog OK'
 } catch {
-    Log ("FAIL: " + $_)
+    # The line too: a fault seen once (as at boot) can then be found.
+    $at = ''
+    try { if ($_.InvocationInfo -and $_.InvocationInfo.ScriptLineNumber -gt 0) { $at = ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')' } } catch { }
+    Log ("FAIL: " + $_ + $at)
     exit 1
 }

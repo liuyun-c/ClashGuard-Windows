@@ -67,12 +67,21 @@ function Stop-Core {
 
 # A config the core accepts: mihomo -t (the geo databases must be in its home for GEOSITE rules).
 function Test-CoreConfig([string]$Core, [string]$File) {
-    $out = & $Core -t -d $homeDir -f $File 2>&1 | Out-String
+    # What it writes to stderr is text to read here, not an error that ends this script.
+    $ErrorActionPreference = 'Continue'
+    $out = (& $Core -t -d $homeDir -f $File 2>&1 | ForEach-Object { [string]$_ }) -join "`n"
     if ($LASTEXITCODE -ne 0 -or $out -notmatch 'test is successful') {
         $lines = @($out -split "`r?`n" | Where-Object { $_ -match 'level=(error|fatal)|error|failed' } | Select-Object -First 3)
-        return ('config test failed: ' + ($lines -join ' / ').Trim())
+        if ($lines.Count -eq 0) { $lines = @($out -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 1) }
+        return ('config test failed (exit ' + $LASTEXITCODE + '): ' + ($lines -join ' / ').Trim())
     }
     return $null
+}
+
+# Its first line of -v ('' when it does not run).
+function Get-CoreVersion([string]$Core) {
+    $ErrorActionPreference = 'Continue'
+    try { return [string](& $Core -v 2>&1 | Select-Object -First 1) } catch { return '' }
 }
 
 function Register-CoreTask {
@@ -102,6 +111,18 @@ function Wait-CoreUp([int]$Port, [int]$Seconds) {
     return $miss
 }
 
+# The core did not come up from its task: what it says when run here, kept in the log, then the
+# task started again (the watchdog keeps trying too).
+function Write-CoreSays {
+    $r = Get-BuiltinCoreSays 8
+    if ($r.Up) { Log '  run here, the core brought its TUN up (only its start from the task failed)' }
+    elseif ($r.Exited) { Log '  run here, the core quit by itself' }
+    $lines = @($r.Lines)
+    if ($lines.Count -eq 0) { Log '  core: no error in its output' }
+    foreach ($l in $lines) { Log ('  core: ' + $l) }
+    Start-ScheduledTask -TaskName $BuiltinTask -ErrorAction SilentlyContinue
+}
+
 function Get-ConfigPort([string]$File) {
     $p = 0
     if ([int]::TryParse((Get-YamlTop ([IO.File]::ReadAllText($File)) 'mixed-port'), [ref]$p) -and $p -gt 0) { return $p }
@@ -111,8 +132,8 @@ function Get-ConfigPort([string]$File) {
 # Clash Verge, when another core is chosen: its window, service and core stopped (quitting its
 # window leaves the core running, and its TUN would take this PC's traffic from the chosen
 # core's), and its start at login turned off (verge.yaml, and the Run entry, kept in
-# verge-autostart.txt for -Remove). Its service keeps its start type: without the window it runs
-# no core, and Clash Verge needs it when it is used again.
+# verge-autostart.txt for -Remove). Its service starts on demand only (Stop-VergeService): it
+# starts its last core at boot by itself, window or not.
 $vergeData = Join-Path $UserAppData 'io.github.clash-verge-rev.clash-verge-rev'
 $runKey = if ($UserSid) { 'Registry::HKEY_USERS\' + $UserSid + '\Software\Microsoft\Windows\CurrentVersion\Run' } else { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' }
 $autostartFile = Join-Path $guard 'verge-autostart.txt'
@@ -128,19 +149,8 @@ function Set-VergeAutoLaunch([string]$Value) {
 
 function Stop-Verge {
     $gui = @(Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue)
-    $svc = Get-Service -Name 'clash_verge_service' -ErrorAction SilentlyContinue
     if ($gui.Count -gt 0) { $gui | Stop-Process -Force -ErrorAction SilentlyContinue; Log 'Clash Verge window ended' }
-    # The service first: it starts a core ended under it again at once.
-    if ($svc -and [string]$svc.Status -ne 'Stopped') {
-        try { Stop-Service -Name 'clash_verge_service' -Force -ErrorAction Stop; Log 'Clash Verge service stopped' }
-        catch { Log ('WARN: Clash Verge service not stopped: ' + $_.Exception.Message) }
-    }
-    $cores = @(Get-Process -Name 'verge-mihomo', 'verge-mihomo-alpha' -ErrorAction SilentlyContinue)
-    if ($cores.Count -gt 0) {
-        $cores | Stop-Process -Force -ErrorAction SilentlyContinue
-        for ($i = 0; $i -lt 20 -and (Get-Process -Name 'verge-mihomo', 'verge-mihomo-alpha' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
-        Log 'Clash Verge core ended'
-    }
+    foreach ($l in (Stop-VergeService)) { Log $l }
     Set-VergeAutoLaunch 'false'
     $run = Get-ItemProperty -LiteralPath $runKey -Name $vergeRunName -ErrorAction SilentlyContinue
     if ($run) {
@@ -152,20 +162,19 @@ function Stop-Verge {
 
 # Back to Clash Verge: its start at login and its service as they were.
 function Restore-Verge {
-    if (Test-Path -LiteralPath $autostartFile) {
-        $cmd = ([IO.File]::ReadAllText($autostartFile, [Text.Encoding]::UTF8)).Trim()
-        if ($cmd -and -not (Get-ItemProperty -LiteralPath $runKey -Name $vergeRunName -ErrorAction SilentlyContinue)) {
-            New-ItemProperty -LiteralPath $runKey -Name $vergeRunName -Value $cmd -PropertyType String -Force | Out-Null
-            Log 'Clash Verge start at login restored'
-        }
-        Remove-Item -LiteralPath $autostartFile -Force -ErrorAction SilentlyContinue
-    }
-    Set-VergeAutoLaunch 'true'
+    # The service first: it runs Clash Verge's core and TUN, without which this PC is offline
+    # under the kill switch. What fails after it is only logged, so it cannot keep the service off.
+    try { $m = Restore-VergeServiceStart; if ($m) { Log $m } }
+    catch { Log ('WARN: Clash Verge service start type not restored: ' + $_.Exception.Message) }
     $svc = Get-Service -Name 'clash_verge_service' -ErrorAction SilentlyContinue
     if ($svc -and [string]$svc.Status -eq 'Stopped' -and [string]$svc.StartType -ne 'Disabled') {
         try { Start-Service -Name 'clash_verge_service' -ErrorAction Stop; Log 'Clash Verge service started' }
         catch { Log ('WARN: Clash Verge service not started: ' + $_.Exception.Message) }
     }
+    # Its start at login (corehost.ps1), in the signed-in user's Run key when no user was given.
+    $sid = $UserSid; $ad = $UserAppData
+    if (-not $sid) { $u = Get-SignedInUser; if ($u) { $sid = $u.Sid; if ($u.AppData) { $ad = $u.AppData } } }
+    foreach ($l in (Restore-VergeAutostart $sid $ad)) { Log $l }
 }
 
 # The WFP filters (when protection is on) let this core out instead of the one before.
@@ -225,11 +234,20 @@ if ($Client) {
 
 if ($Restart) {
     Log 'core restart start'
-    if (-not (Get-ScheduledTask -TaskName $BuiltinTask -ErrorAction SilentlyContinue)) { Fail 'ClashGuard core is not installed' }
+    if (-not (Get-ScheduledTask -TaskName $BuiltinTask -ErrorAction SilentlyContinue)) {
+        if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $config)) { Fail 'ClashGuard core is not installed' }
+        # 0.12.0's off.ps1 removed this task along with the watchdog's: registered again.
+        Register-CoreTask
+        Log ('task ' + $BuiltinTask + ' was missing; registered again')
+    }
     Stop-Core
     Start-ScheduledTask -TaskName $BuiltinTask
     $miss = Wait-CoreUp (Get-ConfigPort $config) 30
-    if ($miss) { Fail ('the core did not come up: ' + $miss) }
+    if ($miss) {
+        Log ('the core did not come up: ' + $miss)
+        Write-CoreSays
+        Fail ('the core did not come up: ' + $miss)
+    }
     Log 'core restart OK: TUN up, proxy port listening'
     exit 0
 }
@@ -239,7 +257,9 @@ if ($Update) {
     if (-not (Test-Path -LiteralPath $CoreSource)) { Fail ('new core missing: ' + $CoreSource) }
     if (-not (Test-Path -LiteralPath $exe)) { Fail 'ClashGuard core is not installed' }
     # Into the admin-only folder before anything runs it: the source is in the user's data folder.
-    $new = $exe + '.new'
+    # Named .new.exe: PowerShell runs only an .exe as a program (an .exe.new opens as a document).
+    $new = [IO.Path]::ChangeExtension($exe, '.new.exe')
+    Remove-Item -LiteralPath ($exe + '.new') -Force -ErrorAction SilentlyContinue  # left by 0.12.0's update
     Copy-Item -LiteralPath $CoreSource -Destination $new -Force
     if ($Sha256) {
         $got = (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash
@@ -247,7 +267,7 @@ if ($Update) {
     }
     $err = Test-CoreConfig $new $config
     if ($err) { Remove-Item -LiteralPath $new -Force; Fail ('the new core does not accept the config: ' + $err) }
-    $ver = (& $new -v 2>&1 | Select-Object -First 1)
+    $ver = Get-CoreVersion $new
     $old = $exe + '.old'
     Stop-Core
     Copy-Item -LiteralPath $exe -Destination $old -Force
@@ -270,8 +290,12 @@ Log 'core install start'
 if (-not (Test-Path -LiteralPath $CoreSource)) { Fail ('core missing next to ClashGuard: ' + $CoreSource) }
 if (-not $ConfigFile -or -not (Test-Path -LiteralPath $ConfigFile)) { Fail ('config missing: ' + $ConfigFile) }
 Stop-Verge
-foreach ($p in @(Get-Process -Name 'verge-mihomo', 'verge-mihomo-alpha', 'mihomo', 'mihomo-alpha', 'FlClashCore' -ErrorAction SilentlyContinue)) {
-    Fail ('another Clash core is running (' + $p.ProcessName + '): quit that client first, two TUN adapters cannot both route this PC')
+# (a config test, -t, is not a core that runs: it ends by itself)
+$others = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue `
+    -Filter "Name='verge-mihomo.exe' OR Name='verge-mihomo-alpha.exe' OR Name='mihomo.exe' OR Name='mihomo-alpha.exe' OR Name='FlClashCore.exe'" |
+    Where-Object { Test-RunningCoreCommand ([string]$_.CommandLine) })
+foreach ($p in $others) {
+    Fail ('another Clash core is running (' + [IO.Path]::GetFileNameWithoutExtension([string]$p.Name) + '): quit that client first, two TUN adapters cannot both route this PC')
 }
 
 # 1. Files: the core (admin-only) and its home (the user may change the config).
@@ -287,7 +311,7 @@ $srcDir = Split-Path -Parent $CoreSource
 foreach ($f in 'LICENSE-mihomo.txt', 'mihomo-source.txt') {
     if (Test-Path -LiteralPath (Join-Path $srcDir $f)) { Copy-Item -LiteralPath (Join-Path $srcDir $f) -Destination (Join-Path $BuiltinCoreDir $f) -Force }
 }
-Log ('core: ' + $exe + ' ' + (& $exe -v 2>&1 | Select-Object -First 1))
+Log ('core: ' + $exe + ' ' + (Get-CoreVersion $exe))
 
 # 2. Geo databases from Clash Verge, when it has them and the home does not.
 $verge = Join-Path $UserAppData 'io.github.clash-verge-rev.clash-verge-rev'
@@ -320,16 +344,8 @@ Start-ScheduledTask -TaskName $BuiltinTask
 Log 'task ClashGuardCore registered and started'
 $miss = Wait-CoreUp $port 40
 if ($miss) {
-    # What the core says: a few seconds of it run here, its output kept for the log.
-    Stop-Core
-    $out = Join-Path $env:TEMP ('clashguard-core-' + [guid]::NewGuid().ToString('N') + '.txt')
-    $p = Start-Process -FilePath $exe -ArgumentList @('-d', ('"' + $homeDir + '"'), '-f', ('"' + $config + '"')) -NoNewWindow -PassThru -RedirectStandardOutput $out
-    Start-Sleep -Seconds 6
-    if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-    $said = @(Get-Content -LiteralPath $out -ErrorAction SilentlyContinue | Where-Object { $_ -match 'level=(error|fatal|warning)' } | Select-Object -Last 4)
-    foreach ($l in $said) { Log ('  core: ' + $l) }
-    Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-    Start-ScheduledTask -TaskName $BuiltinTask
+    Log ('the core did not come up: ' + $miss)
+    Write-CoreSays
     Fail ('the core did not come up: ' + $miss)
 }
 Log 'core install OK: TUN up, proxy port listening'
