@@ -204,25 +204,52 @@ namespace ClashGuard
 
         /// <summary>
         /// The jumps <paramref name="sub"/> gave, brought in line with <paramref name="fresh"/> (the subscription
-        /// downloaded again): updated, or removed when it no longer has them. Pending edits on <paramref name="ed"/>;
-        /// <paramref name="sub"/>'s list is what stays. Nothing is fetched here.
+        /// downloaded again): updated, or removed when it no longer has them. A node is found by its name there,
+        /// else by the same protocol, server and port (providers often rename nodes, e.g. with the traffic left).
+        /// When none of them is found the answer is taken for a provider's mistake and nothing is removed.
+        /// Pending edits on <paramref name="ed"/>; <paramref name="sub"/>'s list is what stays. Nothing is fetched here.
         /// </summary>
         public static SyncResult Sync(ProfileEditor ed, SubscriptionEntry sub, List<JumpNode> fresh)
         {
             var r = new SyncResult();
-            var keep = new List<KeyValuePair<string, string>>();
+            var owned = new List<KeyValuePair<KeyValuePair<string, string>, JumpEntry>>();
             foreach (KeyValuePair<string, string> n in sub.Nodes)
             {
-                if (!ed.Jumps.Any(j => j.Name == n.Key && j.IsProxy && !j.Dead && !j.Auto)) continue; // deleted by hand: forgotten
-                JumpNode now = fresh.FirstOrDefault(f => f.Name == n.Value);
-                if (now == null)
+                JumpEntry j = ed.Jumps.FirstOrDefault(x => x.Name == n.Key && x.IsProxy && !x.Dead && !x.Auto);
+                if (j != null) owned.Add(new KeyValuePair<KeyValuePair<string, string>, JumpEntry>(n, j)); // deleted by hand: forgotten
+            }
+            var taken = new HashSet<JumpNode>();
+            var match = new Dictionary<string, JumpNode>();
+            foreach (var o in owned) // by name first, for all of them, so a rename does not take another's node
+            {
+                JumpNode f = fresh.FirstOrDefault(x => x.Name == o.Key.Value && !taken.Contains(x));
+                if (f != null) { taken.Add(f); match[o.Key.Key] = f; }
+            }
+            foreach (var o in owned.Where(x => !match.ContainsKey(x.Key.Key)))
+            {
+                JumpNode f = fresh.FirstOrDefault(x => !taken.Contains(x) && x.Port == o.Value.Port &&
+                    string.Equals(x.Host, o.Value.Server, StringComparison.OrdinalIgnoreCase) && string.Equals(x.Protocol, o.Value.Type, StringComparison.OrdinalIgnoreCase));
+                if (f != null) { taken.Add(f); match[o.Key.Key] = f; }
+            }
+            bool noneFound = match.Count == 0;
+            var keep = new List<KeyValuePair<string, string>>();
+            foreach (var o in owned)
+            {
+                string name = o.Key.Key;
+                JumpNode now;
+                if (!match.TryGetValue(name, out now))
                 {
-                    try { ed.RemoveJump(n.Key); r.Removed++; }
-                    catch (InvalidOperationException) { r.Gone.Add(n.Key); keep.Add(n); }
+                    if (!noneFound)
+                    {
+                        try { ed.RemoveJump(name); r.Removed++; continue; }
+                        catch (InvalidOperationException) { }
+                    }
+                    r.Gone.Add(name);
+                    keep.Add(o.Key);
                     continue;
                 }
-                if (ed.UpdateJump(n.Key, now)) r.Updated++; else r.Unchanged++;
-                keep.Add(n);
+                if (ed.UpdateJump(name, now)) r.Updated++; else r.Unchanged++;
+                keep.Add(new KeyValuePair<string, string>(name, now.Name)); // its name there now
             }
             sub.Nodes = keep;
             return r;

@@ -617,6 +617,17 @@ namespace ClashGuard
             SyncResult again = SubscriptionSync.Sync(synced, sub, fresh);
             check(!again.Any && again.Unchanged == 3 && synced.ToText() == syncedText, "sync twice");
             File.WriteAllBytes(Path.Combine(outDir, "subscription-synced.yaml"), synced.ToBytes());
+            // a provider renames a node (the traffic left in its name): found by protocol, server and port,
+            // unchanged, and remembered under its new name
+            List<JumpNode> renamed = Subscription.Parse(newer.Replace("'US Reality'", "'US Reality | 12.5 GB left'"), out unknown);
+            SyncResult rn = SubscriptionSync.Sync(synced, sub, renamed);
+            check(!rn.Any && rn.Unchanged == 3 && rn.Gone.Count == 0 && sub.Nodes.Any(n => n.Key == "US Reality" && n.Value == "US Reality | 12.5 GB left") &&
+                  synced.ToText() == syncedText, "sync renamed " + rn.Unchanged + "/" + rn.Gone.Count);
+            // an answer with none of them (a provider's error, another account's list): nothing is removed
+            var lost = new SubscriptionEntry { Url = sub.Url, Nodes = new List<KeyValuePair<string, string>>(sub.Nodes) };
+            List<JumpNode> other = Subscription.Parse("proxies:\n  - {name: Other, type: ss, server: 192.0.2.99, port: 1, cipher: aes-256-gcm, password: x}\n", out unknown);
+            SyncResult none = SubscriptionSync.Sync(synced, lost, other);
+            check(other.Count == 1 && !none.Any && none.Gone.Count == 3 && lost.Nodes.Count == 3 && synced.ToText() == syncedText, "sync none found " + none.Removed + "/" + none.Gone.Count);
             // the list: JSON round trip, and a jump deleted by hand is forgotten
             List<SubscriptionEntry> stored = SubscriptionSync.FromJson(SubscriptionSync.ToJson(new List<SubscriptionEntry> { sub }));
             check(stored.Count == 1 && stored[0].Url == sub.Url && stored[0].Nodes.Select(n => n.Key + "=" + n.Value).SequenceEqual(sub.Nodes.Select(n => n.Key + "=" + n.Value)), "subscriptions json");

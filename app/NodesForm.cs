@@ -723,7 +723,7 @@ namespace ClashGuard
                     (removed > 0 ? L.T(removed + " 个已不在订阅中、将删除", removed + (removed == 1 ? " is no longer in it and goes" : " are no longer in it and go")) : "") +
                     L.T("。点击「保存并生效」写入。", ". Click Save and apply to write it."));
             else if (gone.Count > 0)
-                SetHint(_hintJump, false, L.T("「", "\"") + string.Join(L.T("」「", "\", \""), gone) + L.T("」已不在订阅中，但仍保留（至少需要一个跳板）", "\" no longer in the subscription, but kept (at least one jump must stay)"));
+                SetHint(_hintJump, false, L.T("「", "\"") + string.Join(L.T("」「", "\", \""), gone) + L.T("」在订阅中找不到，暂时保留（订阅可能出错，或这是最后一个跳板）", "\" not found in the subscription, kept for now (the subscription may be wrong, or it is the last jump)"));
             else if (failed.Count > 0)
                 SetHint(_hintJump, false, L.T("无法更新订阅 ", "Could not refresh the subscription at ") + string.Join(L.T("、", ", "), failed.Distinct()) + L.T("，跳板保持不变", "; the jumps stay as they are"));
             else if (fetched.Count > 0)
