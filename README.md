@@ -355,10 +355,10 @@ ExitLock 0.13 之前叫 ClashGuard。旧版的自动更新找不到改名后的�
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1      # 生成 dist\ExitLock\ 和 zip
 powershell -NoProfile -ExecutionPolicy Bypass -File app\test.ps1       # 回归测试
-powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1 # 用示例数据重新生成截图
+powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1 # 用示例数据重新生成截图（-Language en：英文版）
 ```
 
-每次推送都会由 GitHub Actions 编译并运行回归测试；推送 `v*` 标签时自动打包并上传到对应的 Release。发布前，维护者在本机用自己的私钥运行 `app\sign-release.ps1 -Tag vX.Y.Z`，为 zip 生成签名文件并上传；应用内更新只安装签名有效的版本。如有代码签名证书，构建前设置 `EXITLOCK_SIGN_PFX`（.pfx 文件）和 `EXITLOCK_SIGN_PASSWORD`，`build.ps1` 会用 signtool（Windows SDK）为 ExitLock.exe 本身签名，SmartScreen 便不再警告；未设置时 exe 保持未签名。
+每次推送都会由 GitHub Actions 编译并运行回归测试，再在一次性的 Windows 虚拟机上真实断网测试一遍（`app\e2e.ps1`，只在 GitHub 托管的机器上运行）：装好后停掉内核，确认 HTTPS、直连 IP、TCP 和 DNS 都出不去，内核能自己恢复，关闭保护和还原后不留下任务和文件；另一轮先装 ClashGuard 0.12.1，再确认新版能完整接管。截图也会用示例数据重新渲染（中英文各一套），在 Actions 页面手动运行 build 并勾选 screenshots，会把这次渲染的截图提交到所在分支。推送 `v*` 标签时自动打包并上传到对应的 Release。发布前，维护者在本机用自己的私钥运行 `app\sign-release.ps1 -Tag vX.Y.Z`，为 zip 生成签名文件并上传；应用内更新只安装签名有效的版本。如有代码签名证书，构建前设置 `EXITLOCK_SIGN_PFX`（.pfx 文件）和 `EXITLOCK_SIGN_PASSWORD`，`build.ps1` 会用 signtool（Windows SDK）为 ExitLock.exe 本身签名，SmartScreen 便不再警告；未设置时 exe 保持未签名。
 
 ```
 ExitLock-Windows/
