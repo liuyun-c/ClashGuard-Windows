@@ -11,7 +11,7 @@
 ExitLock is a leak-protection tool for Windows that works with the [Mihomo](https://github.com/MetaCubeX/mihomo) core: its own built-in core, or the one run by [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev), Mihomo Party, FlClash or Clash Nyanpasu. Domestic sites connect directly, and all overseas traffic leaves through the exit you choose (a residential IP, for example). Setup is done entirely in the GUI; there are no config files to edit and no commands to type.
 
 <p align="center">
-  <img src="docs/images/ui-main.png" alt="ExitLock main window" width="760">
+  <img src="docs/images/ui-main.en.png" alt="ExitLock main window" width="760">
 </p>
 
 > ExitLock was called ClashGuard up to 0.12.1. It provides no nodes, subscriptions or residential proxies, and it is not an official Clash Verge project. The UI is in English or Chinese: it follows the Windows display language, and Settings → Language changes it.
@@ -179,7 +179,7 @@ Quit v2rayN and other proxy clients you do not use before deploying: their virtu
 The kill switch, DNS and routing rules are identical in all three modes; only the way out for overseas traffic differs. Residential only is the simplest, but SOCKS5 itself is unencrypted: the credentials and the domains you visit cross the local network in clear text, the residential provider sees your real IP, and cross-border connections are more easily disrupted. If unsure, choose chained. Without a residential proxy yet, deploy in direct mode first and add a residential later in Nodes, which turns it into chained mode with no redeployment.
 
 <p align="center">
-  <img src="docs/images/ui-nodes.png" alt="Node manager" width="440">
+  <img src="docs/images/ui-nodes.en.png" alt="Node manager" width="440">
 </p>
 
 ## Proxy core
@@ -211,7 +211,7 @@ Chosen in the first step of the deploy wizard: the built-in core by default, Cla
    If the wizard is closed midway, it continues from the same step next time.
 
 <p align="center">
-  <img src="docs/images/ui-wizard.png" alt="Deploy wizard" width="440">
+  <img src="docs/images/ui-wizard.en.png" alt="Deploy wizard" width="440">
 </p>
 
 To deploy by hand without the tray app, see [`docs/INSTALL.en.md`](docs/INSTALL.en.md).
@@ -243,7 +243,7 @@ Click the icon to open the main window; the side bar switches pages:
 | Settings | Autostart, IP change alerts, update checks, acceptance after Clash Verge updates, weekly acceptance, language, the restore-network shortcut, pausing the AI services when the exit IP changes (Claude, ChatGPT and Gemini each on or off), proxy core (switch the core; restart and update the built-in core), deploy wizard, moving to another PC, program folder permissions, restore to pre-deployment state, about |
 
 <p align="center">
-  <img src="docs/images/ui-accept.png" alt="Acceptance" width="760">
+  <img src="docs/images/ui-accept.en.png" alt="Acceptance" width="760">
 </p>
 
 **Direct programs**: the kill switch blocks every connection around the proxy, so programs that need to connect directly, such as ToDesk or Steam, may stop working. In the Direct programs card of the overview, click Add program… and pick the program's `.exe` to permit it on its own: it then connects around the proxy with the real IP, and every other program stays protected. Programs are matched by path; programs that come with Windows (svchost.exe, powershell.exe and the like) connect for many others and cannot be added. Adding and removing ask for UAC, and the list survives turning protection off and on, restarts and self-healing.
