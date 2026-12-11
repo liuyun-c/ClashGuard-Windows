@@ -7,7 +7,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// Screenshots of the windows with sample data, for checking the layout:
@@ -25,8 +25,8 @@ namespace ClashGuard
             Application.DoEvents();
             if (afterShow != null) afterShow();
             for (int i = 0; i < 3; i++) Application.DoEvents();
-            // CLASHGUARD_CLIPCHECK=1: also list what sticks out of its parent (the screen cuts it off), next to the picture.
-            if (Environment.GetEnvironmentVariable("CLASHGUARD_CLIPCHECK") == "1")
+            // EXITLOCK_CLIPCHECK=1: also list what sticks out of its parent (the screen cuts it off), next to the picture.
+            if (Environment.GetEnvironmentVariable("EXITLOCK_CLIPCHECK") == "1")
             {
                 var found = new List<string>();
                 Clipped(f, found);
@@ -38,9 +38,9 @@ namespace ClashGuard
             using (var whole = new Bitmap(f.Width, f.Height))
             using (var bmp = new Bitmap(client.Width, client.Height))
             {
-                // CLASHGUARD_SHOT=print: as the screen shows it. DrawToBitmap does not clip a control to its parent,
+                // EXITLOCK_SHOT=print: as the screen shows it. DrawToBitmap does not clip a control to its parent,
                 // so something cut off at a card's edge looks whole in the default capture.
-                if (Environment.GetEnvironmentVariable("CLASHGUARD_SHOT") == "print")
+                if (Environment.GetEnvironmentVariable("EXITLOCK_SHOT") == "print")
                     using (Graphics g = Graphics.FromImage(whole))
                     {
                         IntPtr hdc = g.GetHdc();
@@ -180,7 +180,7 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|udpunsure|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|vergestrict|vergeold|vergequit|helpers|gate|gatemissing|tzbeijing|tzdiff|tzmatch|builtin|builtindown|client|clientquit]
+        /// ExitLock.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|udpunsure|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|vergestrict|vergeold|vergequit|helpers|gate|gatemissing|tzbeijing|tzdiff|tzmatch|builtin|builtindown|client|clientquit]
         /// [WxH] [page] [arg]: the window at that client size in 96-DPI pixels (default 1140x800; narrower than 940
         /// shrinks the side bar to icons, and a narrow overview stacks in one column), showing page:
         /// overview (default), ipsuper|ippure|netcoffee (loads the real site; arg = milliseconds to wait,
@@ -196,7 +196,7 @@ namespace ClashGuard
             {
                 Time = DateTime.Now, Deployed = true, RestoreAvailable = true, FirewallBlock = false, GuardRules = 0,
                 FirewallDetail = "域放行，专用放行，公用放行", TunUp = true,
-                Wfp = new ClashGuardWfp.State { Known = true, SubLayer = true, Filters = 22, BootFilters = 22, Slots = 22, BlockAll = true, DirectFilters = 4, DirectBootFilters = 4 },
+                Wfp = new ExitLockWfp.State { Known = true, SubLayer = true, Filters = 22, BootFilters = 22, Slots = 22, BlockAll = true, DirectFilters = 4, DirectBootFilters = 4 },
                 ServiceInstalled = true, ServiceRunning = true, ClientRunning = true,
                 WatchdogLast = DateTime.Now.AddSeconds(-40), OtherOutboundAllow = 0, ChromeWebRtc = "disable_non_proxied_udp",
                 EdgeWebRtc = "disable_non_proxied_udp", ChromeInstalled = true, EdgeInstalled = true, FirefoxProfiles = 1, FirefoxRelayOnly = 1,
@@ -266,11 +266,11 @@ namespace ClashGuard
             int streak = 0;
             switch (state)
             {
-                case "off": l.OffFlag = true; l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 }; break;
+                case "off": l.OffFlag = true; l.Wfp = new ExitLockWfp.State { Known = true, Slots = 22 }; break;
                 // 暂停保护: the filters are off until 23 minutes from now.
-                case "paused": l.PauseUntil = DateTime.Now.AddMinutes(23); l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 }; break;
+                case "paused": l.PauseUntil = DateTime.Now.AddMinutes(23); l.Wfp = new ExitLockWfp.State { Known = true, Slots = 22 }; break;
                 case "new":
-                    l.Deployed = false; l.RestoreAvailable = false; l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 }; l.WatchdogLast = null;
+                    l.Deployed = false; l.RestoreAvailable = false; l.Wfp = new ExitLockWfp.State { Known = true, Slots = 22 }; l.WatchdogLast = null;
                     l.DirectApps.Clear(); l.ChromeWebRtc = l.EdgeWebRtc = null; l.FirefoxRelayOnly = 0; l.ChromeDoh = l.EdgeDoh = null; l.FirefoxTrrOff = 0;
                     break;
                 case "bad": x.Overseas = new ExitInfo { Ok = false, Error = "超时" }; streak = 2; l.TunUp = false; break;
@@ -296,8 +296,8 @@ namespace ClashGuard
                 case "dnsleak": x.Dns.Servers.Add(new DnsServer { Ip = "198.51.100.53", Country = "CN", CountryName = "China", Org = "Example Telecom" }); break;
                 case "nopolicy": l.ChromeWebRtc = null; l.EdgeWebRtc = null; l.FirefoxRelayOnly = 0; l.ChromeDoh = l.EdgeDoh = null; l.FirefoxTrrOff = 0; x.Dns.FakeIp = false; x.Dns.FakeIpAnswer = "93.184.215.14"; break;
                 // Other accounts can change the program folder (设置 → 程序文件夹权限, and the overview's advice).
-                case "folder": l.Folder = new FolderAcl.Result { Dir = @"D:\ClashGuard", Writers = { @"NT AUTHORITY\Authenticated Users" } }; break;
-                case "folderok": l.Folder = new FolderAcl.Result { Dir = @"D:\ClashGuard" }; break;
+                case "folder": l.Folder = new FolderAcl.Result { Dir = @"D:\ExitLock", Writers = { @"NT AUTHORITY\Authenticated Users" } }; break;
+                case "folderok": l.Folder = new FolderAcl.Result { Dir = @"D:\ExitLock" }; break;
                 // A direct program an update moved (its old path is gone): 重新选择.
                 case "directgone": l.DirectApps[1] = @"D:\Steam-old\steam.exe"; break;
                 // v2rayN and its core still run after setup (it starts at login): the network comes and goes.
@@ -315,7 +315,7 @@ namespace ClashGuard
                     break;
                 // The window was closed, but the service keeps its core (and the TUN): still the proxy.
                 case "guiclosed": l.ClientRunning = false; break;
-                // ClashGuard's own core / another client's (core-host.txt as the scripts write it)
+                // ExitLock's own core / another client's (core-host.txt as the scripts write it)
                 case "builtin": l.TunName = CoreHost.BuiltinTun; break;
                 case "builtindown":
                     l.TunName = CoreHost.BuiltinTun; l.ServiceRunning = false; l.TunUp = false;
@@ -329,7 +329,7 @@ namespace ClashGuard
                 // Clash Verge was quit and the watchdog took the filters off: direct, the real IP everywhere.
                 case "vergequit":
                     l.ClientRunning = false; l.TunUp = false; l.VergeQuitSince = DateTime.Now.AddMinutes(-12);
-                    l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 };
+                    l.Wfp = new ExitLockWfp.State { Known = true, Slots = 22 };
                     x.Overseas = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "中国 上海 电信", Country = "CN" };
                     x.Claude = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "CN", Country = "CN" };
                     x.ChatGpt = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "CN", Country = "CN" };
@@ -363,7 +363,7 @@ namespace ClashGuard
             RouteMap.Still = true; // one still frame of the moving dots
             LastRun.Override = state == "norun" ? null : run;
             IpSuperResult.PreviewOut = png + ".probe.txt";
-            WebPage.DataFolder = Path.Combine(Path.GetTempPath(), "ClashGuard-preview-webview2");
+            WebPage.DataFolder = Path.Combine(Path.GetTempPath(), "ExitLock-preview-webview2");
             bool web = page == "ipsuper" || page == "ippure" || page == "netcoffee";
             if (!web && state != "new" && state != "checking")
                 IpSuperResult.Last = new IpSuperResult { Time = DateTime.Now.AddMinutes(-12), Ip = "203.0.113.45", Score = "96", Badge = "安全", Threats = "0" };
@@ -374,7 +374,7 @@ namespace ClashGuard
                 string[] p = size.Split('x');
                 if (p.Length == 2) { int.TryParse(p[0], out w); int.TryParse(p[1], out h); }
             }
-            // At another scaling (CLASHGUARD_SCALE) the window can be larger than this screen, which Windows
+            // At another scaling (EXITLOCK_SCALE) the window can be larger than this screen, which Windows
             // allows only up to MaximumSize.
             f.MaximumSize = new Size(20000, 20000);
             f.ClientSize = Ui.Size(w, h);
@@ -549,13 +549,13 @@ namespace ClashGuard
             return list;
         }
 
-        /// <summary>ClashGuard.exe --preview-run &lt;png&gt; [running|pass|fail|off]</summary>
+        /// <summary>ExitLock.exe --preview-run &lt;png&gt; [running|pass|fail|off]</summary>
         public static int Runner(string png, string state)
         {
             return Shot(RunnerForm.Preview(state), png);
         }
 
-        /// <summary>ClashGuard.exe --preview-dialog &lt;png&gt; [off|close|quit|quitstrict|info|error]: the themed message box with sample text.</summary>
+        /// <summary>ExitLock.exe --preview-dialog &lt;png&gt; [off|close|quit|quitstrict|info|error]: the themed message box with sample text.</summary>
         public static int Dialog(string png, string kind)
         {
             if (kind == "subscription") return Shot(SubscriptionPicker.Preview(), png);
@@ -563,13 +563,13 @@ namespace ClashGuard
             switch (kind)
             {
                 case "close":
-                    f = new DialogForm("这些改动还没生效：\n• 新增住宅「美国 住宅 2」\n• 出口方式改成链式代理", "ClashGuard · 不保存就关闭吗？",
+                    f = new DialogForm("这些改动还没生效：\n• 新增住宅「美国 住宅 2」\n• 出口方式改成链式代理", "ExitLock · 不保存就关闭吗？",
                         MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2, "不保存，关闭", "返回");
                     break;
                 case "update":
                     var r = new Release { Tag = "v0.4.2", Notes = "## 新功能\n- **一键更新**：有新版本时在左边和托盘菜单提示\n- 部署向导卡住时可以直接导出诊断包\n- 深色界面，概览改成线路图\n\n## 修复\n- 直连（只走跳板）部署时不再要求住宅" };
-                    f = new DialogForm("当前版本为 0.4.1。本次更新内容：\n" + Updater.Summary(r) + "\n\n将从 GitHub 下载新版本，校验后替换程序文件夹中的文件，并自动重新启动 ClashGuard，约需半分钟。期间断网保护持续有效，节点和设置均会保留。",
-                        "ClashGuard · 更新到 v0.4.2？", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, "下载并更新", "稍后再说");
+                    f = new DialogForm("当前版本为 0.4.1。本次更新内容：\n" + Updater.Summary(r) + "\n\n将从 GitHub 下载新版本，校验后替换程序文件夹中的文件，并自动重新启动 ExitLock，约需半分钟。期间断网保护持续有效，节点和设置均会保留。",
+                        "ExitLock · 更新到 v0.4.2？", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, "下载并更新", "稍后再说");
                     break;
                 case "quit":
                 case "quitstrict":
@@ -577,12 +577,12 @@ namespace ClashGuard
                         MessageBoxDefaultButton.Button2, TrayApp.QuitOffLabel, TrayApp.QuitKeepLabel);
                     break;
                 case "info":
-                    f = new DialogForm("已在桌面创建「ClashGuard 恢复网络」。\n无法上网且托盘程序无法打开时，双击它并在管理员确认中选择「是」。", "ClashGuard",
+                    f = new DialogForm("已在桌面创建「ExitLock 恢复网络」。\n无法上网且托盘程序无法打开时，双击它并在管理员确认中选择「是」。", "ExitLock",
                         MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, null, null);
                     break;
                 case "error":
-                    f = new DialogForm("ClashGuard 出错了：未将对象引用设置到对象的实例。\n\n详情记在 C:\\Users\\me\\AppData\\Roaming\\ClashGuard\\app.log\n断网保护本身不受影响（它由系统计划任务维持）。",
-                        "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1, null, null);
+                    f = new DialogForm("ExitLock 出错了：未将对象引用设置到对象的实例。\n\n详情记在 C:\\Users\\me\\AppData\\Roaming\\ExitLock\\app.log\n断网保护本身不受影响（它由系统计划任务维持）。",
+                        "ExitLock", MessageBoxButtons.OK, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1, null, null);
                     break;
                 default:
                     f = new DialogForm(
@@ -590,19 +590,19 @@ namespace ClashGuard
                         "• 接下来会弹出管理员确认（UAC），选择「是」后立即执行，中途不能停止。\n" +
                         "• 如果是误操作，执行页面中有「重新开启保护」，约 30 秒即可恢复。\n\n" +
                         "如果只是无法上网，请先打开 Clash Verge 并等待约 1 分钟。",
-                        "ClashGuard · 确定要关闭断网保护吗？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
+                        "ExitLock · 确定要关闭断网保护吗？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
                         "关闭保护", "暂不关闭");
                     break;
             }
             return Shot(f, png);
         }
 
-        /// <summary>ClashGuard.exe --preview-menu &lt;png&gt;: the tray menu items on a white strip.</summary>
+        /// <summary>ExitLock.exe --preview-menu &lt;png&gt;: the tray menu items on a white strip.</summary>
         public static int Menu(string png)
         {
             var strip = new ContextMenuStrip();
             MenuRenderer.Apply(strip);
-            foreach (string t in new[] { "保护中", "-", "打开主界面", "管理节点（换住宅 / 加跳板）…", "立即检查", "-", "关闭断网保护（临时）…", "运行普通验收", "-", "更多", "断网了怎么办？", "退出 ClashGuard" })
+            foreach (string t in new[] { "保护中", "-", "打开主界面", "管理节点（换住宅 / 加跳板）…", "立即检查", "-", "关闭断网保护（临时）…", "运行普通验收", "-", "更多", "断网了怎么办？", "退出 ExitLock" })
             {
                 if (t == "-") { strip.Items.Add(new ToolStripSeparator()); continue; }
                 var mi = new ToolStripMenuItem(t) { Image = Theme.GlyphBitmap(Theme.GlyphHome, Theme.Muted, Ui.Px(16)) };
@@ -624,7 +624,7 @@ namespace ClashGuard
             return 0;
         }
 
-        /// <summary>ClashGuard.exe --preview-glyphs &lt;png&gt;: the icon font code points in use.</summary>
+        /// <summary>ExitLock.exe --preview-glyphs &lt;png&gt;: the icon font code points in use.</summary>
         public static int Glyphs(string png)
         {
             char[] glyphs =

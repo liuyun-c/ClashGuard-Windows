@@ -4,14 +4,14 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// The signature the updater checks before it installs a release. GitHub's SHA-256 only shows
     /// the download is the file on the release page: whoever can change that page (a stolen account
     /// or token) can change the zip and its checksum together. The .sig is made offline with the
     /// maintainer's private key (app\sign-release.ps1) and checked here with the public key below.
-    /// The signed text: "ClashGuard release", the zip's file name and its SHA-256 (lower-case hex),
+    /// The signed text: "ExitLock release", the zip's file name and its SHA-256 (lower-case hex),
     /// one per line, UTF-8; RSA PKCS#1 v1.5 with SHA-256. The name carries the version, so a signed
     /// older release cannot pass for a newer one.
     /// </summary>
@@ -36,7 +36,7 @@ namespace ClashGuard
 
         public static byte[] Message(string zipName, string sha256Hex)
         {
-            return Encoding.UTF8.GetBytes("ClashGuard release\n" + zipName + "\n" + sha256Hex.ToLowerInvariant());
+            return Encoding.UTF8.GetBytes("ExitLock release\n" + zipName + "\n" + sha256Hex.ToLowerInvariant());
         }
 
         /// <summary>True when <paramref name="sigBase64"/> is the release key's signature of this zip.</summary>
@@ -74,7 +74,7 @@ namespace ClashGuard
         {
             try
             {
-                string name = "ClashGuard-v1.2.3.zip", sha = new string('a', 64);
+                string name = "ExitLock-v1.2.3.zip", sha = new string('a', 64);
                 byte[] sig;
                 RSAParameters pub, other;
                 using (var k = new RSACng(3072))
@@ -87,7 +87,7 @@ namespace ClashGuard
                 if (!Verify(name, sha, b64, pub)) return "FAIL good signature rejected";
                 if (!Verify(name, sha.ToUpperInvariant(), b64, pub)) return "FAIL upper-case hex rejected";
                 if (Verify(name, new string('b', 64), b64, pub)) return "FAIL another file accepted";
-                if (Verify("ClashGuard-v9.9.9.zip", sha, b64, pub)) return "FAIL another name accepted";
+                if (Verify("ExitLock-v9.9.9.zip", sha, b64, pub)) return "FAIL another name accepted";
                 if (Verify(name, sha, b64, other)) return "FAIL another key accepted";
                 if (Verify(name, sha, "not base64!", pub) || Verify(name, sha, "", pub)) return "FAIL garbage accepted";
                 if (Verify(name, sha, b64)) return "FAIL the release key accepted a throwaway signature";

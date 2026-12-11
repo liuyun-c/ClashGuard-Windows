@@ -6,7 +6,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>What one STUN Binding request got back.</summary>
     sealed class StunReply
@@ -130,7 +130,7 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// ClashGuard.exe --stun-selftest: the parser against the sample responses of RFC 5769
+        /// ExitLock.exe --stun-selftest: the parser against the sample responses of RFC 5769
         /// (2.2 IPv4, 2.3 IPv6; integrity and fingerprint left as zeros, the parser skips them).
         /// </summary>
         public static string SelfTest()

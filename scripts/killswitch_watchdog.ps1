@@ -1,6 +1,6 @@
 ﻿<#
-  ClashGuard watchdog: runs as SYSTEM at startup, every minute (task ClashGuard) and every
-  5 minutes (task ClashGuardRepair). Puts the WFP filters back in one transaction when any is
+  ExitLock watchdog: runs as SYSTEM at startup, every minute (task ExitLock) and every
+  5 minutes (task ExitLockRepair). Puts the WFP filters back in one transaction when any is
   missing, disabled or different from what this machine needs (a new Clash core path, a TUN
   address that changed, the programs in direct-apps.txt), takes them off while Clash Verge is
   quit (unless strict-verge.txt says not to), starts Clash Verge's service when it stays
@@ -25,7 +25,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $ClashVergeDir 'clash-verge.exe'))) 
     )
     if ($d) { $ClashVergeDir = $d }
 }
-$guard = 'C:\Program Files\ClashGuard'
+$guard = 'C:\Program Files\ExitLock'
 $flag = Join-Path $guard 'off.flag'
 $log = Join-Path $guard 'watchdog.log'
 # Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
@@ -33,7 +33,7 @@ $log = Join-Path $guard 'watchdog.log'
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
-    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    # ExitLock's own core or another client's (corehost.ps1): the adapter it uses.
     if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
@@ -58,7 +58,7 @@ function Get-TunName([string]$Config) {
 }
 # (SYSTEM has no user config to read: the adapter's name and description decide)
 $tunCfg = ''
-# ClashGuard's own core or another client's (core-host.txt, read by corehost.ps1 next to this
+# ExitLock's own core or another client's (core-host.txt, read by corehost.ps1 next to this
 # script); $null: Clash Verge, as before.
 $coreHost = $null
 $hostScript = Join-Path $PSScriptRoot 'corehost.ps1'
@@ -69,7 +69,7 @@ function Log($m) {
     # Two tasks can overlap; serialize appends with a named mutex.
     $mtx = $null
     try {
-        $mtx = New-Object System.Threading.Mutex($false, 'ClashGuardLogMutex')
+        $mtx = New-Object System.Threading.Mutex($false, 'ExitLockLogMutex')
         if ($mtx.WaitOne(10000)) {
             # Two or three lines a minute: past 1 MB the log moves to watchdog.log.old (replacing the
             # previous one), so the two stay under 2 MB. Readers only look at the last lines.
@@ -125,7 +125,7 @@ function Get-ServiceStep([string]$Status, [string]$StartType, [bool]$VergeUp, $S
     if ($Testing) { return 'test' }
     return 'start'
 }
-# ClashGuard's own core (run by its task) stopped: nothing else starts it again (the task's restart
+# ExitLock's own core (run by its task) stopped: nothing else starts it again (the task's restart
 # on failure covers a start that fails, not a core that ends later), so it is started at once,
 # except while core_install.ps1 or deploy.ps1 runs (they stop it to restart, update or remove it).
 # Returns clear (running), setup (one of them runs) or start.
@@ -139,7 +139,7 @@ function Test-CoreInstalling {
     return [bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue |
         Where-Object { [string]$_.CommandLine -match '(core_install|deploy)\.ps1' })
 }
-# ClashGuard's own core running without its TUN (it gave up creating the adapter, at startup
+# ExitLock's own core running without its TUN (it gave up creating the adapter, at startup
 # say: it keeps running, with only its proxy port). Started again once that has lasted 50 s (two
 # runs agree), then after 2, 4, 8, 16 and from then on 30 minutes. $Since: when first seen
 # (UTC), $Tries: starts so far, $Last: the last start (UTC). Returns note, wait or start.
@@ -238,7 +238,7 @@ function New-SharedMutex([string]$Name) {
 # The mutex for starting the built-in core (both watchdog tasks may run this minute), or $null
 # when the other run holds it. The caller releases and disposes it.
 function Enter-CoreStart {
-    $mutex = New-SharedMutex 'Global\ClashGuardCoreStart'
+    $mutex = New-SharedMutex 'Global\ExitLockCoreStart'
     if (-not $mutex) { return $null }
     $owned = $false
     try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
@@ -318,11 +318,11 @@ try {
     # at once could undo each other's work (one taking the filters off for direct access while
     # the other puts them back). A run waits for the other (at most 2 minutes, then goes ahead).
     # Ending the process releases it, whichever way this script ends.
-    $runMutex = New-SharedMutex 'Global\ClashGuardWatchdog'
+    $runMutex = New-SharedMutex 'Global\ExitLockWatchdog'
     if ($runMutex) { try { [void]$runMutex.WaitOne(120000) } catch [System.Threading.AbandonedMutexException] { } }
     Stop-IfOff
     Stop-IfPaused
-    if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
+    if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
 
     # 0. Clash Verge quit (see Get-VergeStep). verge-gone.txt: when it was first seen closed;
     #    verge-closed.txt: the filters are off because it is quit (the app reads it). Both UTC.
@@ -332,7 +332,7 @@ try {
     $gui = $null; $core = $null; $logonAt = $null
     try {
         if ($coreHost) {
-            # ClashGuard's own core has no window to quit: it is never "quit on purpose".
+            # ExitLock's own core has no window to quit: it is never "quit on purpose".
             $gui = if (@($coreHost.guiproc).Count -eq 0) { $true } else { [bool](Get-Process -Name $coreHost.guiproc -ErrorAction SilentlyContinue) }
             $core = [bool](Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue)
         } else {
@@ -378,16 +378,16 @@ try {
     if (Test-Path -LiteralPath $directFile) {
         $direct = @(Get-Content -LiteralPath $directFile -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     }
-    $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, (Get-TunName $tunCfg), [string[]]$direct)
+    $plan = [ExitLockWfp.Guard]::MakePlan([string[]]$paths, (Get-TunName $tunCfg), [string[]]$direct)
     if ($vergeOpen) {
-        $s = [ClashGuardWfp.Guard]::Read()
+        $s = [ExitLockWfp.Guard]::Read()
         if ($s.SubLayer -or $s.Filters -gt 0 -or $s.BootFilters -gt 0) {
             Stop-IfOff
             Stop-IfPaused
             if (-not $wasOpen) { [System.IO.File]::WriteAllText($quitFile, $now.ToString('o')) }
             try {
-                $n = [ClashGuardWfp.Guard]::Remove()
-                $after = [ClashGuardWfp.Guard]::Read()
+                $n = [ExitLockWfp.Guard]::Remove()
+                $after = [ExitLockWfp.Guard]::Read()
                 if (-not $after.Known -or $after.SubLayer -or $after.Filters -gt 0 -or $after.BootFilters -gt 0) { throw ('still there: ' + $after) }
             } catch {
                 # Still filtered: the app must not say the network is direct.
@@ -400,13 +400,13 @@ try {
             Log 'Clash Verge is quit: filters left off'
         }
     } else {
-        $diff = [ClashGuardWfp.Guard]::Verify($plan)
+        $diff = [ExitLockWfp.Guard]::Verify($plan)
         if ($diff) {
             # Last look at the flag and the pause: off.ps1 or pause.ps1 may have started meanwhile.
             Stop-IfOff
             Stop-IfPaused
-            [ClashGuardWfp.Guard]::Apply($plan)
-            $after = [ClashGuardWfp.Guard]::Verify($plan)
+            [ExitLockWfp.Guard]::Apply($plan)
+            $after = [ExitLockWfp.Guard]::Verify($plan)
             if ($after) { throw ('WFP filters repaired but still not right: ' + $after) }
             if ($script:pauseOver) { Log ('WFP filters back after the pause; now ' + $plan) }
             elseif ($wasOpen) { Log ('WFP filters back (' + $vstep + '); now ' + $plan) }
@@ -417,7 +417,7 @@ try {
     }
     Stop-IfOff
 
-    # 2. Clash Verge's service (see Get-ServiceStep), or ClashGuard's own core (Get-CoreTaskStep).
+    # 2. Clash Verge's service (see Get-ServiceStep), or ExitLock's own core (Get-CoreTaskStep).
     $svcSince = Join-Path $guard 'service-stopped.txt'
     if ($coreHost -and $coreHost.task) {
         $svcLabel = $coreHost.name + ' core'
@@ -482,7 +482,7 @@ try {
 
     # 2a. Clash Verge's core beside the chosen one: its service starts it at boot by itself, and
     #     it then holds the TUN address and the proxy port the chosen core needs. It is stopped,
-    #     its service kept from starting at boot (Stop-VergeService), and ClashGuard's own core
+    #     its service kept from starting at boot (Stop-VergeService), and ExitLock's own core
     #     started again, as it does not take the address or the port once they are free.
     if ($coreHost -and (Get-Command Stop-VergeService -ErrorAction SilentlyContinue) -and (Test-VergeCore)) {
         $mutex = Enter-CoreStart
@@ -504,7 +504,7 @@ try {
         }
     }
 
-    # 2b. ClashGuard's own core running without its TUN (see Get-NoTunStep). core-notun.txt: when
+    # 2b. ExitLock's own core running without its TUN (see Get-NoTunStep). core-notun.txt: when
     #     that was first seen in this boot, the starts since and the last one. The first start
     #     that does not help keeps what the core says in this log.
     $noTunFile = Join-Path $guard 'core-notun.txt'
@@ -516,11 +516,11 @@ try {
 
     # 3. Self-heal both watchdog tasks.
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\watchdog.ps1"'
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ExitLock\watchdog.ps1"'
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $tasks = @(
-        @{ Name = 'ClashGuard'; Triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1))) },
-        @{ Name = 'ClashGuardRepair'; Triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5))) }
+        @{ Name = 'ExitLock'; Triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1))) },
+        @{ Name = 'ExitLockRepair'; Triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5))) }
     )
     foreach ($t in $tasks) {
         Stop-IfOff
@@ -529,31 +529,31 @@ try {
             ([bool]$task.Settings.DisallowStartIfOnBatteries) -or ([bool]$task.Settings.StopIfGoingOnBatteries) -or
             ([string]$task.Principal.UserId -ne 'SYSTEM') -or ([string]$task.Principal.RunLevel -ne 'Highest')
         if ($needRegister) {
-            Register-ScheduledTask -TaskName $t.Name -Action $action -Trigger $t.Triggers -Principal $principal -Settings $settings -Description 'ClashGuard watchdog' -Force | Out-Null
+            Register-ScheduledTask -TaskName $t.Name -Action $action -Trigger $t.Triggers -Principal $principal -Settings $settings -Description 'ExitLock watchdog' -Force | Out-Null
             Log ('task registered/repaired: ' + $t.Name)
         }
     }
-    # 4. What the filters stopped, for the app's 记录 page: the connections ClashGuard's own block
+    # 4. What the filters stopped, for the app's 记录 page: the connections ExitLock's own block
     #    filters dropped since the last run, one line per program (UTC time, program, count, one
     #    address it wanted, the last time). Last and on its own: it never holds up the steps above,
     #    and a failure here is only logged. The engine keeps drop events only while its net event
     #    collection is on; when it was off, turn it on and note that (restore turns it off again).
     $mtx = $null
     try {
-        $mtx = New-SharedMutex 'Global\ClashGuardBlockedLog'
+        $mtx = New-SharedMutex 'Global\ExitLockBlockedLog'
         if ($mtx -and $mtx.WaitOne(0)) {
             $blockedLog = Join-Path $guard 'blocked.log'
             $blockedMark = Join-Path $guard 'blocked-since.txt'
-            $ne = [ClashGuardWfp.Guard]::NetEventsOn()
+            $ne = [ExitLockWfp.Guard]::NetEventsOn()
             if ($ne -eq $false) {
-                [ClashGuardWfp.Guard]::SetNetEvents($true)
+                [ExitLockWfp.Guard]::SetNetEvents($true)
                 [System.IO.File]::WriteAllText((Join-Path $guard 'netevents-on.txt'), [datetime]::UtcNow.ToString('o'))
                 Log 'WFP drop events: collection turned on (it was off)'
             }
             $until = [datetime]::UtcNow
             $from = Read-UtcFile $blockedMark
             if (-not $from -or $from -gt $until -or ($until - $from).TotalHours -gt 24) { $from = $until.AddMinutes(-2) }
-            $drops = @([ClashGuardWfp.Guard]::BlockedSince($from, 20000))
+            $drops = @([ExitLockWfp.Guard]::BlockedSince($from, 20000))
             if ($drops.Count -gt 0) {
                 $lines = @(Format-Blocked $drops)
                 [System.IO.File]::AppendAllText($blockedLog, (($lines -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))

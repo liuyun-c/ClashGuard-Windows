@@ -1,4 +1,4 @@
-namespace ClashGuard
+namespace ExitLock
 {
     enum ExitEvent { None, Recorded, Unconfirmed, Reverted, Changed, ChangedExpected }
 

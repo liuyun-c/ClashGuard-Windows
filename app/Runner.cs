@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>One of the repo's PowerShell scripts, as the tray runs it.</summary>
     sealed class ScriptAction
@@ -75,7 +75,7 @@ namespace ClashGuard
             return new ScriptAction
             {
                 Key = "off", Title = L.T("关闭断网保护", "Turn protection off"), Script = Paths.OffScript, Elevated = true, MustNotInterrupt = true,
-                Running = L.T("正在关闭断网保护，删除 ClashGuard 的过滤规则…", "Turning protection off: removing ClashGuard's filters…"),
+                Running = L.T("正在关闭断网保护，删除 ExitLock 的过滤规则…", "Turning protection off: removing ExitLock's filters…"),
                 Success = L.T("断网保护已关闭，过滤规则已删除，Clash Verge 可正常使用。\n请注意：此后代理一旦断开，程序会直接使用真实 IP 联网。如为误操作，请点击下方的「重新开启保护」。", "Protection is off and its filters are gone; Clash Verge works as before.\nNote: from now on, programs use your real IP as soon as the proxy drops. If this was a mistake, click Turn protection back on below."),
                 Failure = L.T("关闭未完成，请查看日志中的 FAIL 行。如仍无法上网，请按「遇到问题」页的步骤处理。", "Turning off did not finish; see the FAIL lines in the log. If you still cannot get online, follow the steps on the Help page."),
             };
@@ -133,13 +133,13 @@ namespace ClashGuard
             {
                 Key = "restore", Title = L.T("恢复到部署前", "Restore the pre-install state"), Script = Paths.RestoreScript, Elevated = true, MustNotInterrupt = true,
                 Running = L.T("正在恢复到部署前的状态…", "Restoring the state from before the install…"),
-                Success = L.T("已恢复到部署前的状态，ClashGuard 的过滤规则和自愈任务均已移除。", "The pre-install state is back; ClashGuard's filters and watchdog tasks are removed."),
+                Success = L.T("已恢复到部署前的状态，ExitLock 的过滤规则和自愈任务均已移除。", "The pre-install state is back; ExitLock's filters and watchdog tasks are removed."),
                 Failure = L.T("恢复未完成，请查看日志中的 FAIL 行；如无法上网，请按「遇到问题」页的步骤处理。", "The restore did not finish; see the FAIL lines in the log. If you cannot get online, follow the steps on the Help page."),
             };
         }
 
         /// <summary>
-        /// 内置内核: puts ClashGuard's own core in place and starts it with <paramref name="configFile"/>
+        /// 内置内核: puts ExitLock's own core in place and starts it with <paramref name="configFile"/>
         /// (scripts\core_install.ps1), the way a client's service would.
         /// </summary>
         public static ScriptAction CoreInstall(string configFile, string profileFile)
@@ -421,7 +421,7 @@ namespace ClashGuard
         public RunnerForm(ScriptAction action)
         {
             _action = action;
-            Text = "ClashGuard · " + action.Title;
+            Text = "ExitLock · " + action.Title;
             Theme.Window(this);
             StartPosition = FormStartPosition.CenterScreen;
             // Tall enough for all nine results above the log; smaller screens get what fits.
@@ -533,7 +533,7 @@ namespace ClashGuard
             Start();
         }
 
-        /// <summary>ClashGuard.exe --preview-run: the window with sample output, nothing runs.</summary>
+        /// <summary>ExitLock.exe --preview-run: the window with sample output, nothing runs.</summary>
         public static RunnerForm Preview(string state)
         {
             ScriptAction a = state == "off" ? ScriptAction.Off() : ScriptAction.Acceptance();
@@ -566,7 +566,7 @@ namespace ClashGuard
             if (_running && _action.MustNotInterrupt)
             {
                 e.Cancel = true;
-                Dialog.Show(this, L.T("脚本正在修改断网保护的规则，中途停止可能导致断网，请等待运行结束。", "The script is changing the protection filters, and stopping it halfway could cut the network. Wait for it to finish."), "ClashGuard",
+                Dialog.Show(this, L.T("脚本正在修改断网保护的规则，中途停止可能导致断网，请等待运行结束。", "The script is changing the protection filters, and stopping it halfway could cut the network. Wait for it to finish."), "ExitLock",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -589,16 +589,16 @@ namespace ClashGuard
         {
             get
             {
-                return L.T("如未弹出管理员确认窗口，通常是安全软件（如卡巴斯基）拦截了 ClashGuard 申请管理员权限并记住了该选择。请在安全软件中将 ClashGuard 所在文件夹加入信任（排除）后重试；也可退出 ClashGuard，右键 ClashGuard.exe 选择「以管理员身份运行」后再操作。",
-                           "If no administrator prompt showed at all, security software (Kaspersky, say) usually stopped ClashGuard from asking for administrator rights, and remembers that choice. Add ClashGuard's folder to its trusted list (exclusions) and try again; or quit ClashGuard, right-click ClashGuard.exe, choose Run as administrator and try again.");
+                return L.T("如未弹出管理员确认窗口，通常是安全软件（如卡巴斯基）拦截了 ExitLock 申请管理员权限并记住了该选择。请在安全软件中将 ExitLock 所在文件夹加入信任（排除）后重试；也可退出 ExitLock，右键 ExitLock.exe 选择「以管理员身份运行」后再操作。",
+                           "If no administrator prompt showed at all, security software (Kaspersky, say) usually stopped ExitLock from asking for administrator rights, and remembers that choice. Add ExitLock's folder to its trusted list (exclusions) and try again; or quit ExitLock, right-click ExitLock.exe, choose Run as administrator and try again.");
             }
         }
 
         public static string Missing(ScriptAction a)
         {
             if (!string.IsNullOrEmpty(a.Command) || (!string.IsNullOrEmpty(a.Script) && File.Exists(a.Script))) return null;
-            return L.T("找不到脚本：" + (a.Script ?? "scripts\\ 目录") + "\n请从完整的发布包（包含 scripts 文件夹）中运行 ClashGuard.exe。",
-                       "Script not found: " + (a.Script ?? "the scripts\\ folder") + "\nRun ClashGuard.exe from the complete release folder (with its scripts folder).");
+            return L.T("找不到脚本：" + (a.Script ?? "scripts\\ 目录") + "\n请从完整的发布包（包含 scripts 文件夹）中运行 ExitLock.exe。",
+                       "Script not found: " + (a.Script ?? "the scripts\\ folder") + "\nRun ExitLock.exe from the complete release folder (with its scripts folder).");
         }
 
         /// <summary>
@@ -630,7 +630,7 @@ namespace ClashGuard
                       Quote(a.Script) + " " + a.Args + " 2>&1 | ForEach-Object { W ([string]$_) }\n") +
                 "$code = $LASTEXITCODE\n" +
                 "if ($null -eq $code) { $code = 1 }\n" +
-                "W ('__CLASHGUARD_EXIT__ ' + $code)\n" +
+                "W ('__EXITLOCK_EXIT__ ' + $code)\n" +
                 "exit $code\n";
             string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(wrapper));
 
@@ -712,7 +712,7 @@ namespace ClashGuard
                     _decoder.GetChars(buf, 0, n, chars, 0);
                     string text = new string(chars);
                     _all.Append(text);
-                    string shown = Regex.Replace(text, @"__CLASHGUARD_EXIT__ -?\d+\r?\n?", "");
+                    string shown = Regex.Replace(text, @"__EXITLOCK_EXIT__ -?\d+\r?\n?", "");
                     if (shown.Length > 0) _log.AppendText(shown.Replace("\r\n", "\n").Replace("\n", "\r\n"));
                 }
             }
@@ -721,7 +721,7 @@ namespace ClashGuard
 
         int SentinelCode()
         {
-            Match m = Regex.Match(_all.ToString(), @"__CLASHGUARD_EXIT__ (-?\d+)");
+            Match m = Regex.Match(_all.ToString(), @"__EXITLOCK_EXIT__ (-?\d+)");
             return m.Success ? int.Parse(m.Groups[1].Value) : -1;
         }
 

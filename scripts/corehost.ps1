@@ -1,5 +1,5 @@
 <#
-  The Clash core ClashGuard guards when it is not Clash Verge's: ClashGuard's own core
+  The Clash core ExitLock guards when it is not Clash Verge's: ExitLock's own core
   (kind=builtin, scripts\core_install.ps1) or the core of another client such as Mihomo Party,
   FlClash or Clash Nyanpasu (kind=client). The choice is core-host.txt in the admin-only guard
   dir; no file means Clash Verge, which every script handles as before.
@@ -12,7 +12,7 @@
     guiproc   the client's window process name (none for builtin)
     gui       the client's program, to start it again
     service   a Windows service that runs the core and is kept running
-    task      the scheduled task that runs the core (builtin: ClashGuardCore)
+    task      the scheduled task that runs the core (builtin: ExitLockCore)
     tun       the TUN adapter's name
     config    the core's config file (controller, secret, ports)
     controller pipe:<name> or http:<host:port>, when the config does not say
@@ -22,12 +22,12 @@
   Dot-sourced from the repo and from the guard dir, so it only defines functions.
 #>
 
-$CoreHostFile = 'C:\Program Files\ClashGuard\core-host.txt'
-$BuiltinCoreDir = 'C:\Program Files\ClashGuard\core'
-$BuiltinHome = 'C:\ProgramData\ClashGuard\core'
-$BuiltinCoreExe = 'clashguard-mihomo.exe'
-$BuiltinTask = 'ClashGuardCore'
-$BuiltinTun = 'ClashGuard'
+$CoreHostFile = 'C:\Program Files\ExitLock\core-host.txt'
+$BuiltinCoreDir = 'C:\Program Files\ExitLock\core'
+$BuiltinHome = 'C:\ProgramData\ExitLock\core'
+$BuiltinCoreExe = 'exitlock-mihomo.exe'
+$BuiltinTask = 'ExitLockCore'
+$BuiltinTun = 'ExitLock'
 
 function New-CoreHost {
     return @{ kind = ''; name = ''; gui = ''; service = ''; task = ''; tun = ''; config = ''; controller = ''; setup = ''; port = 0
@@ -56,7 +56,7 @@ function ConvertFrom-CoreHost([string[]]$Lines) {
         elseif ($h.ContainsKey($k)) { $h[$k] = $v }
     }
     if ($h.kind -ne 'builtin' -and $h.kind -ne 'client') { return $null }
-    if (-not $h.name) { $h.name = if ($h.kind -eq 'builtin') { 'ClashGuard' } else { 'Clash' } }
+    if (-not $h.name) { $h.name = if ($h.kind -eq 'builtin') { 'ExitLock' } else { 'Clash' } }
     return $h
 }
 
@@ -77,11 +77,11 @@ function Write-CoreHost($H, [string]$Path = $CoreHostFile) {
     [IO.File]::WriteAllLines($Path, (ConvertTo-CoreHost $H), (New-Object System.Text.UTF8Encoding($false)))
 }
 
-# ClashGuard's own core (scripts\core_install.ps1 puts it in place).
+# ExitLock's own core (scripts\core_install.ps1 puts it in place).
 function New-BuiltinHost([int]$Port = 7897) {
     $h = New-CoreHost
     $h.kind = 'builtin'
-    $h.name = 'ClashGuard'
+    $h.name = 'ExitLock'
     $h.task = $BuiltinTask
     $h.tun = $BuiltinTun
     $h.config = Join-Path $BuiltinHome 'config.yaml'
@@ -130,7 +130,7 @@ function Get-BuiltinCoreSays([int]$Seconds = 8) {
     try { Stop-ScheduledTask -TaskName $BuiltinTask -ErrorAction SilentlyContinue } catch { }
     Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     for ($i = 0; $i -lt 20 -and (Get-Process -Name $name -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
-    $base = Join-Path $env:TEMP ('clashguard-core-' + [guid]::NewGuid().ToString('N'))
+    $base = Join-Path $env:TEMP ('exitlock-core-' + [guid]::NewGuid().ToString('N'))
     try {
         $p = Start-Process -FilePath $exe -ArgumentList @('-d', ('"' + $BuiltinHome + '"'), '-f', ('"' + $cfg + '"')) -NoNewWindow -PassThru `
             -RedirectStandardOutput ($base + '.out') -RedirectStandardError ($base + '.err')
@@ -154,10 +154,10 @@ function Get-BuiltinCoreSays([int]$Seconds = 8) {
 
 # Clash Verge's service starts the core it ran last as soon as the service starts, window or not.
 # At boot that core takes the TUN address (198.18.0.1) and port 7897, and the core chosen instead
-# (ClashGuard's own or another client's) is left without its TUN. While another core is chosen,
+# (ExitLock's own or another client's) is left without its TUN. While another core is chosen,
 # the service starts on demand only; its start type before is kept for -Remove.
 $VergeService = 'clash_verge_service'
-$VergeServiceStartFile = 'C:\Program Files\ClashGuard\verge-service-start.txt'
+$VergeServiceStartFile = 'C:\Program Files\ExitLock\verge-service-start.txt'
 $VergeCoreNames = @('verge-mihomo', 'verge-mihomo-alpha')
 
 # A core process that runs, by its command line: not a config test (-t), which ends by itself in a
@@ -230,7 +230,7 @@ function Restore-VergeServiceStart {
 # verge.yaml. Only when that file is there (it started at login then). Each step on its own;
 # returns the lines for the caller's log. $UserSid: the signed-in user's (their Run key), else
 # this account's.
-$VergeAutostartFile = 'C:\Program Files\ClashGuard\verge-autostart.txt'
+$VergeAutostartFile = 'C:\Program Files\ExitLock\verge-autostart.txt'
 function Restore-VergeAutostart([string]$UserSid, [string]$UserAppData) {
     if (-not (Test-Path -LiteralPath $VergeAutostartFile)) { return }
     $out = @()
@@ -399,7 +399,7 @@ function Test-ControllerPort([int]$Port, [string]$Secret) {
 <#
   The other client's core as it runs now: a host table (kind=client), or a string saying what is
   missing. Run elevated: a core run by a service belongs to SYSTEM, and only an administrator sees
-  its program path and command line. Clash Verge's own core and ClashGuard's are not "other".
+  its program path and command line. Clash Verge's own core and ExitLock's are not "other".
 #>
 function Find-ClientCore {
     $procs = @(Get-CimInstance Win32_Process -ErrorAction Stop)
@@ -407,7 +407,7 @@ function Find-ClientCore {
     foreach ($p in $procs) { $byId[[int]$p.ProcessId] = $p }
     $cores = @($procs | Where-Object {
         $_.Name -match $ClientCorePattern -and $_.ExecutablePath -and
-        -not $_.ExecutablePath.StartsWith('C:\Program Files\ClashGuard\', [StringComparison]::OrdinalIgnoreCase)
+        -not $_.ExecutablePath.StartsWith('C:\Program Files\ExitLock\', [StringComparison]::OrdinalIgnoreCase)
     })
     if ($cores.Count -eq 0) { return 'no Clash core of another client is running' }
     # Several (a core and its alpha, a test run): the one that listens for connections.

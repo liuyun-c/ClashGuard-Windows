@@ -12,7 +12,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// Restarting the Clash Verge GUI (so it regenerates its runtime config from the
@@ -644,7 +644,7 @@ namespace ClashGuard
 
         /// <summary>
         /// Removes Clash Verge's record for <paramref name="group"/> from the current profile item.
-        /// Only call while clash-verge.exe is not running. Keeps a backup next to ClashGuard's data.
+        /// Only call while clash-verge.exe is not running. Keeps a backup next to ExitLock's data.
         /// Returns true when a record was removed.
         /// </summary>
         public static bool ForgetRecordedSelection(string group, string path = null)

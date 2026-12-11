@@ -3,13 +3,13 @@ using System.Diagnostics;
 using System.IO;
 using Microsoft.Win32;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>Fixed locations shared with the PowerShell scripts.</summary>
     static class Paths
     {
         // The scripts hard-code this directory; keep the two in sync.
-        public const string GuardDir = @"C:\Program Files\ClashGuard";
+        public const string GuardDir = @"C:\Program Files\ExitLock";
 
         public static string OffScript { get { return Path.Combine(GuardDir, "off.ps1"); } }
         public static string RestoreScript { get { return Path.Combine(GuardDir, "restore.ps1"); } }
@@ -45,7 +45,7 @@ namespace ClashGuard
 
         static string PreferredDataDir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClashGuard"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ExitLock"); }
         }
 
         /// <summary>True when AppData was not writable, a sign that antivirus is boxing this exe in.</summary>
@@ -78,11 +78,12 @@ namespace ClashGuard
             get
             {
                 if (_dataDir != null) return _dataDir;
+                Legacy.MoveDataDir(PreferredDataDir);
                 string[] candidates =
                 {
                     PreferredDataDir,
                     Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data"),
-                    Path.Combine(Path.GetTempPath(), "ClashGuard"),
+                    Path.Combine(Path.GetTempPath(), "ExitLock"),
                 };
                 foreach (string c in candidates)
                 {
@@ -114,7 +115,7 @@ namespace ClashGuard
 
         public static string BackupRoot
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "clash-guard-backup"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "exitlock-backup"); }
         }
 
         static string _scriptsDir;
@@ -122,7 +123,7 @@ namespace ClashGuard
 
         /// <summary>
         /// The repo's scripts\ folder (holds deploy.ps1). In a release it sits next to
-        /// ClashGuard.exe; in a dev build the exe is under app\bin\..., so walk up.
+        /// ExitLock.exe; in a dev build the exe is under app\bin\..., so walk up.
         /// </summary>
         public static string ScriptsDir
         {
@@ -195,6 +196,6 @@ namespace ClashGuard
             return null;
         }
 
-        public const string RepoUrl = "https://github.com/liuyun-c/ClashGuard-Windows";
+        public const string RepoUrl = "https://github.com/liuyun-c/ExitLock-Windows";
     }
 }

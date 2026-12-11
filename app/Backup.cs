@@ -8,7 +8,7 @@ using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>What a migration backup holds.</summary>
     sealed class BackupContent
@@ -18,7 +18,7 @@ namespace ClashGuard
         public List<string> DirectApps = new List<string>();      // the direct programs (paths)
         public List<string> ConfirmedIps = new List<string>();    // AI 闸门's confirmed exit IPs
 
-        /// <summary>The profile read as ClashGuard reads one (Problem set when it is not one of ours).</summary>
+        /// <summary>The profile read as ExitLock reads one (Problem set when it is not one of ours).</summary>
         public ProfileEditor Editor() { return new ProfileEditor("backup.yaml", new UTF8Encoding(false).GetBytes(Profile ?? "")); }
     }
 
@@ -63,9 +63,9 @@ namespace ClashGuard
         {
             int head = Magic.Length + 1 + 4 + 16 + 16;
             if (data == null || data.Length < head + 16 + 32 || !data.Take(Magic.Length).SequenceEqual(Magic))
-                throw new InvalidDataException(L.T("不是 ClashGuard 的迁移文件。", "This is not a ClashGuard migration file."));
+                throw new InvalidDataException(L.T("不是 ExitLock 的迁移文件。", "This is not an ExitLock migration file."));
             if (data[Magic.Length] != Version)
-                throw new InvalidDataException(L.T("迁移文件来自更新的 ClashGuard 版本，请先更新本机的 ClashGuard。", "The migration file comes from a newer ClashGuard; update ClashGuard on this PC first."));
+                throw new InvalidDataException(L.T("迁移文件来自更新的 ExitLock 版本，请先更新本机的 ExitLock。", "The migration file comes from a newer ExitLock; update ExitLock on this PC first."));
             int iterations = BitConverter.ToInt32(data, Magic.Length + 1);
             if (iterations < 10000 || iterations > 10000000) throw new InvalidDataException(L.T("迁移文件已损坏。", "The migration file is damaged."));
             byte[] salt = new byte[16], iv = new byte[16];
@@ -104,7 +104,7 @@ namespace ClashGuard
         {
             var d = new Dictionary<string, object>
             {
-                { "format", "ClashGuard migration 1" },
+                { "format", "ExitLock migration 1" },
                 { "app", c.App }, { "created", c.Created },
                 { "profile", c.Profile ?? "" },
                 { "directApps", (c.DirectApps ?? new List<string>()).ToArray() },
@@ -117,7 +117,7 @@ namespace ClashGuard
         {
             var d = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(Encoding.UTF8.GetString(plain)) as Dictionary<string, object>;
             object f;
-            if (d == null || !d.TryGetValue("format", out f) || !Convert.ToString(f).StartsWith("ClashGuard migration", StringComparison.Ordinal))
+            if (d == null || !d.TryGetValue("format", out f) || !Convert.ToString(f).StartsWith("ExitLock migration", StringComparison.Ordinal))
                 throw new InvalidDataException(L.T("迁移文件的内容无法识别。", "The migration file's content is not recognized."));
             Func<string, string> s = k => { object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : ""; };
             Func<string, List<string>> list = k =>
@@ -132,7 +132,7 @@ namespace ClashGuard
             };
         }
 
-        /// <summary>This PC's: the current profile (it must be one ClashGuard can read) and the rest.</summary>
+        /// <summary>This PC's: the current profile (it must be one ExitLock can read) and the rest.</summary>
         public static BackupContent Collect()
         {
             string err;
@@ -170,15 +170,15 @@ namespace ClashGuard
         {
             BackupContent c;
             try { c = Collect(); }
-            catch (Exception e) { Dialog.Show(owner, e.Message, L.T("ClashGuard · 无法导出", "ClashGuard · Cannot export"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
+            catch (Exception e) { Dialog.Show(owner, e.Message, L.T("ExitLock · 无法导出", "ExitLock · Cannot export"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
             string pw = PasswordForm.Ask(owner, L.T("导出迁移文件", "Export a migration file"),
                 L.T("迁移文件包含节点和住宅的账号密码，将使用此密码加密。在新电脑上导入时需要输入同一密码。", "The file holds the nodes' and residentials' credentials and is encrypted with this password. The new PC asks for the same password."), true);
             if (pw == null) return null;
             using (var d = new SaveFileDialog
             {
                 Title = L.T("保存迁移文件", "Save the migration file"),
-                Filter = L.T("ClashGuard 迁移文件", "ClashGuard migration file") + " (*" + Extension + ")|*" + Extension,
-                FileName = "ClashGuard-" + DateTime.Now.ToString("yyyyMMdd") + Extension,
+                Filter = L.T("ExitLock 迁移文件", "ExitLock migration file") + " (*" + Extension + ")|*" + Extension,
+                FileName = "ExitLock-" + DateTime.Now.ToString("yyyyMMdd") + Extension,
                 InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 OverwritePrompt = true,
             })
@@ -189,10 +189,10 @@ namespace ClashGuard
                     File.WriteAllBytes(d.FileName, Encrypt(Pack(c), pw));
                     App.Log("migration file exported");
                 }
-                catch (Exception e) { Dialog.Show(owner, L.T("写入失败：", "Writing failed: ") + e.Message, "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
+                catch (Exception e) { Dialog.Show(owner, L.T("写入失败：", "Writing failed: ") + e.Message, "ExitLock", MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
                 Dialog.Show(owner, L.T("已导出：", "Exported: ") + d.FileName + "\n" + Summary(c) + "\n\n" +
                     L.T("在新电脑上运行部署向导，于第 3 步「节点信息」点击「从迁移文件导入」。此文件包含账号密码（已加密），请妥善保管。", "On the new PC, run the setup wizard and click Import a migration file at step 3 (Nodes). The file holds credentials (encrypted): keep it safe."),
-                    L.T("ClashGuard · 迁移文件已导出", "ClashGuard · Migration file exported"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    L.T("ExitLock · 迁移文件已导出", "ExitLock · Migration file exported"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return d.FileName;
             }
         }
@@ -204,7 +204,7 @@ namespace ClashGuard
             using (var d = new OpenFileDialog
             {
                 Title = L.T("选择迁移文件", "Pick the migration file"),
-                Filter = L.T("ClashGuard 迁移文件", "ClashGuard migration file") + " (*" + Extension + ")|*" + Extension,
+                Filter = L.T("ExitLock 迁移文件", "ExitLock migration file") + " (*" + Extension + ")|*" + Extension,
                 InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
             })
             {
@@ -213,7 +213,7 @@ namespace ClashGuard
             }
             byte[] data;
             try { data = File.ReadAllBytes(path); }
-            catch (Exception e) { Dialog.Show(owner, e.Message, "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
+            catch (Exception e) { Dialog.Show(owner, e.Message, "ExitLock", MessageBoxButtons.OK, MessageBoxIcon.Warning); return null; }
             while (true)
             {
                 string pw = PasswordForm.Ask(owner, L.T("导入迁移文件", "Import a migration file"), Path.GetFileName(path), false);
@@ -228,11 +228,11 @@ namespace ClashGuard
                 }
                 catch (InvalidDataException e)
                 {
-                    if (Dialog.Show(owner, e.Message, L.T("ClashGuard · 无法导入", "ClashGuard · Cannot import"), MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return null;
+                    if (Dialog.Show(owner, e.Message, L.T("ExitLock · 无法导入", "ExitLock · Cannot import"), MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return null;
                 }
                 catch (Exception e)
                 {
-                    Dialog.Show(owner, L.T("无法读取迁移文件：", "Cannot read the migration file: ") + e.Message, "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Dialog.Show(owner, L.T("无法读取迁移文件：", "Cannot read the migration file: ") + e.Message, "ExitLock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return null;
                 }
             }
@@ -258,7 +258,7 @@ namespace ClashGuard
         {
             _twice = twice;
             Theme.Window(this);
-            Text = "ClashGuard";
+            Text = "ExitLock";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             ShowIcon = false;

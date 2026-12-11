@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Turn off and quit (the tray's quit dialog): turns ClashGuard's protection off, then quits Clash Verge and makes sure its
+  Turn off and quit (the tray's quit dialog): turns ExitLock's protection off, then quits Clash Verge and makes sure its
   proxy no longer carries this PC's traffic, so every program goes online directly.
 
 .DESCRIPTION
@@ -20,7 +20,7 @@
   checks that the core API answers (GET /version).
 #>
 param(
-    [string]$OffScript = 'C:\Program Files\ClashGuard\off.ps1',
+    [string]$OffScript = 'C:\Program Files\ExitLock\off.ps1',
     # The signed-in user's AppData\Roaming and SID (the tray passes them: an elevated run may
     # see an administrator's): the core API secret and the system proxy are that user's.
     [string]$UserAppData = $env:APPDATA,
@@ -29,7 +29,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-# ClashGuard's own core or another client's (core-host.txt, corehost.ps1 in the guard dir or next
+# ExitLock's own core or another client's (core-host.txt, corehost.ps1 in the guard dir or next
 # to this script); $null: Clash Verge.
 $coreHost = $null
 foreach ($d in (Split-Path -Parent $OffScript), $PSScriptRoot) {
@@ -41,7 +41,7 @@ foreach ($d in (Split-Path -Parent $OffScript), $PSScriptRoot) {
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
-    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    # ExitLock's own core or another client's (corehost.ps1): the adapter it uses.
     if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
@@ -154,7 +154,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-namespace ClashGuardQuit {
+namespace ExitLockQuit {
 public static class Rm {
     [StructLayout(LayoutKind.Sequential)] struct FILETIME { public uint Low; public uint High; }
     [StructLayout(LayoutKind.Sequential)] struct RM_UNIQUE_PROCESS { public int Pid; public FILETIME Start; }
@@ -220,7 +220,7 @@ function Clear-LoopbackProxy {
     if ($DryRun) { Log ('system proxy points at this PC, would clear: ' + ($found -join ', ')); return }
     if ($proxyOn) { Set-ItemProperty -LiteralPath $key -Name ProxyEnable -Value 0 }
     if ($pac) { Remove-ItemProperty -LiteralPath $key -Name AutoConfigURL -ErrorAction SilentlyContinue }
-    try { [ClashGuardQuit.Rm]::ProxyChanged() } catch { }
+    try { [ExitLockQuit.Rm]::ProxyChanged() } catch { }
     Log ('system proxy pointed at this PC, cleared: ' + ($found -join ', '))
 }
 
@@ -249,7 +249,7 @@ if ($DryRun) {
     if ($LASTEXITCODE -ne 0) { Log ('FAIL: protection was not turned off (exit ' + $LASTEXITCODE + '); Clash Verge left running'); exit 1 }
 }
 
-# 1b. Another core: ClashGuard's own stops with its task (Windows starts it again at the next
+# 1b. Another core: ExitLock's own stops with its task (Windows starts it again at the next
 #     start-up); another client's window and core are ended.
 if ($coreHost) {
     if ($DryRun) {
@@ -278,7 +278,7 @@ if ($gui.Count -eq 0) {
 } else {
     foreach ($p in $gui) {
         $r = -1
-        try { $r = [ClashGuardQuit.Rm]::Close($p.Id, 20000) } catch { }
+        try { $r = [ExitLockQuit.Rm]::Close($p.Id, 20000) } catch { }
         Log ('asked Clash Verge (pid ' + $p.Id + ') to close: ' + $(if ($r -eq 0) { 'closed' } elseif ($r -eq -2) { 'no answer' } else { 'result ' + $r }))
     }
     if (Wait-Until { (Get-Gui).Count -eq 0 } 10) {

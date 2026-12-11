@@ -90,7 +90,7 @@ namespace WfpProto
         static readonly Guid[] V6 = { Native.LAYER_ALE_AUTH_CONNECT_V6, Native.LAYER_ALE_AUTH_RECV_ACCEPT_V6 };
         static readonly Guid[] Out = { Native.LAYER_ALE_AUTH_CONNECT_V4, Native.LAYER_ALE_AUTH_CONNECT_V6 };
 
-        // Same ranges as the ClashGuard LAN firewall rule.
+        // Same ranges as the ExitLock LAN firewall rule.
         static readonly uint[][] Lan =
         {
             new uint[] { 0x0A000000, 0xFF000000 }, // 10.0.0.0/8
@@ -188,7 +188,7 @@ namespace WfpProto
             {
                 var session = new Native.FWPM_SESSION0
                 {
-                    displayData = m.Display("ClashGuard WFP 原型", "临时会话：程序退出时规则自动删除"),
+                    displayData = m.Display("ExitLock WFP 原型", "临时会话：程序退出时规则自动删除"),
                     flags = Native.FWPM_SESSION_FLAG_DYNAMIC,
                     txnWaitTimeoutInMSec = Native.INFINITE,
                 };
@@ -224,14 +224,14 @@ namespace WfpProto
                     var provider = new Native.FWPM_PROVIDER0
                     {
                         providerKey = ProviderKey,
-                        displayData = m.Display("ClashGuard WFP 原型", "ClashGuard 断网保护原型"),
+                        displayData = m.Display("ExitLock WFP 原型", "ExitLock 断网保护原型"),
                     };
                     Check(Native.FwpmProviderAdd0(_engine, ref provider, IntPtr.Zero), "添加提供者");
 
                     var sublayer = new Native.FWPM_SUBLAYER0
                     {
                         subLayerKey = SubLayerKey,
-                        displayData = m.Display("ClashGuard WFP 原型", "断网保护规则"),
+                        displayData = m.Display("ExitLock WFP 原型", "断网保护规则"),
                         providerKey = providerKey,
                         weight = 0xFFFF,
                     };
@@ -273,7 +273,7 @@ namespace WfpProto
 
             var filter = new Native.FWPM_FILTER0
             {
-                displayData = m.Display("ClashGuard 原型：" + rule.Name + "（" + rule.LayerName + "）", null),
+                displayData = m.Display("ExitLock 原型：" + rule.Name + "（" + rule.LayerName + "）", null),
                 providerKey = providerKey,
                 layerKey = rule.Layer,
                 subLayerKey = SubLayerKey,

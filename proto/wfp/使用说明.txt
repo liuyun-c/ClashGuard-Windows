@@ -1,4 +1,4 @@
-ClashGuard 断网保护 WFP 原型 —— 虚拟机测试说明
+ExitLock 断网保护 WFP 原型 —— 虚拟机测试说明
 ==================================================
 
 这是什么
@@ -14,8 +14,8 @@ ClashGuard 断网保护 WFP 原型 —— 虚拟机测试说明
 虚拟机里先准备好
   1. Windows 11（或 Windows 10），装好 Clash Verge Rev，导入你的节点，能正常上网。
   2. 在 Clash Verge 里装好服务，打开「虚拟网卡模式」（TUN）。
-  3. 不要在这台虚拟机里部署 ClashGuard 的断网保护。部署过的话，先以管理员身份运行
-     C:\Program Files\ClashGuard\off.ps1 关掉，不然分不清是谁拦的。
+  3. 不要在这台虚拟机里部署 ExitLock 的断网保护。部署过的话，先以管理员身份运行
+     C:\Program Files\ExitLock\off.ps1 关掉，不然分不清是谁拦的。
 
 怎么测
   1. 把 zip 复制进虚拟机（Hyper-V 增强会话里可以直接复制粘贴），

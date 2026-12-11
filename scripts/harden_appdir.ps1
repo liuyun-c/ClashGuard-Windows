@@ -1,16 +1,16 @@
 <#
-  Lets only administrators, SYSTEM and the user who runs ClashGuard change the ClashGuard program
+  Lets only administrators, SYSTEM and the user who runs ExitLock change the ExitLock program
   folder. The tray app runs the scripts in it with admin rights, and turning protection on copies
-  the kill switch's scripts from it into C:\Program Files\ClashGuard, where SYSTEM runs them every
+  the kill switch's scripts from it into C:\Program Files\ExitLock, where SYSTEM runs them every
   minute: another account that can write here could get those rights. A folder made on a second
   drive usually inherits "Authenticated Users: Modify" from the drive's root.
 
   Run elevated by deploy.ps1 (turning protection on) and by the tray (settings, folder permissions):
-    harden_appdir.ps1 -Dir D:\ClashGuard -UserSid S-1-5-21-...
+    harden_appdir.ps1 -Dir D:\ExitLock -UserSid S-1-5-21-...
   -CheckOnly reports and changes nothing (no admin rights needed).
 
-  Nothing is changed unless the folder is a ClashGuard release folder: ClashGuard.exe and
-  scripts\deploy.ps1 in it, a name that starts with ClashGuard, not a drive root, not inside the
+  Nothing is changed unless the folder is an ExitLock release folder: ExitLock.exe and
+  scripts\deploy.ps1 in it, a name that starts with ExitLock, not a drive root, not inside the
   Windows folder, and no folders besides the release's own (config, docs, runtimes, scripts, data).
   The result: Administrators and SYSTEM full control, the user modify, Users read and run; nothing
   inherited from the parent, and every file and folder inside inherits that.
@@ -77,9 +77,9 @@ function Get-Name([string]$who) {
 function Get-Refusal([string]$full) {
     if (-not (Test-Path -LiteralPath $full -PathType Container)) { return 'no such folder' }
     if ([IO.Path]::GetPathRoot($full).TrimEnd('\') -eq $full) { return 'a drive root' }
-    if (-not ([IO.Path]::GetFileName($full)).StartsWith('ClashGuard', [StringComparison]::OrdinalIgnoreCase)) { return 'the folder name does not start with ClashGuard' }
-    if (-not (Test-Path -LiteralPath (Join-Path $full 'ClashGuard.exe')) -or -not (Test-Path -LiteralPath (Join-Path $full 'scripts\deploy.ps1'))) {
-        return 'no ClashGuard.exe and scripts\deploy.ps1 in it'
+    if (-not ([IO.Path]::GetFileName($full)).StartsWith('ExitLock', [StringComparison]::OrdinalIgnoreCase)) { return 'the folder name does not start with ExitLock' }
+    if (-not (Test-Path -LiteralPath (Join-Path $full 'ExitLock.exe')) -or -not (Test-Path -LiteralPath (Join-Path $full 'scripts\deploy.ps1'))) {
+        return 'no ExitLock.exe and scripts\deploy.ps1 in it'
     }
     $win = $env:SystemRoot.TrimEnd('\') + '\'
     if (($full + '\').StartsWith($win, [StringComparison]::OrdinalIgnoreCase)) { return 'inside the Windows folder' }
@@ -103,7 +103,7 @@ try {
         exit 3
     }
     if ($why) {
-        Log ('REFUSED: left as it is: ' + $why + '. Move ClashGuard into a folder of its own, such as D:\ClashGuard.')
+        Log ('REFUSED: left as it is: ' + $why + '. Move ExitLock into a folder of its own, such as D:\ExitLock.')
         exit 2
     }
 

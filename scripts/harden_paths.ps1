@@ -2,7 +2,7 @@
 param(
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
     [string]$V2rayNDir = 'C:\Program Files\v2rayN',
-    [string]$BackupRoot = (Join-Path $env:USERPROFILE 'clash-guard-backup\latest')
+    [string]$BackupRoot = (Join-Path $env:USERPROFILE 'exitlock-backup\latest')
 )
 $ErrorActionPreference = 'Continue'
 $log = Join-Path $PSScriptRoot 'harden_paths.log'
@@ -56,7 +56,7 @@ foreach ($sub in 'guiConfigs', 'binConfigs', 'guiLogs', 'guiTemps') {
 }
 
 # Admin-only guard dir + restore copy.
-$guard = 'C:\Program Files\ClashGuard'
+$guard = 'C:\Program Files\ExitLock'
 New-Item -ItemType Directory -Path $guard -Force | Out-Null
 $out = & cmd.exe /c "icacls `"$guard`" /inheritance:r /grant `"BUILTIN\Administrators:(OI)(CI)F`" `"NT AUTHORITY\SYSTEM:(OI)(CI)F`" `"BUILTIN\Users:(OI)(CI)RX`" /C" 2>&1
 $out | ForEach-Object { Log "  $_" }

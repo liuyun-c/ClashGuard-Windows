@@ -5,7 +5,7 @@ using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     static class App
     {
@@ -60,10 +60,10 @@ namespace ClashGuard
                 if (_scale < 0)
                 {
                     using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) _real = g.DpiX / 96f;
-                    // CLASHGUARD_SCALE (previews): lay out as at another display scaling, 1 = 100%. Pixel sizes follow
+                    // EXITLOCK_SCALE (previews): lay out as at another display scaling, 1 = 100%. Pixel sizes follow
                     // it, and so do the fonts made with NewFont (see FontScale).
                     float f;
-                    string s = Environment.GetEnvironmentVariable("CLASHGUARD_SCALE");
+                    string s = Environment.GetEnvironmentVariable("EXITLOCK_SCALE");
                     _scale = s != null && float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out f) && f > 0 ? f : _real;
                 }
                 return _scale;
@@ -71,7 +71,7 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// Factor on font point sizes: 1, except in previews under CLASHGUARD_SCALE. Points are drawn at the real
+        /// Factor on font point sizes: 1, except in previews under EXITLOCK_SCALE. Points are drawn at the real
         /// DPI, so the text there is scaled by hand to the size it has on a screen at that scaling.
         /// </summary>
         public static float FontScale { get { return Scale / _real; } }

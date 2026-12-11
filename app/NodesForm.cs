@@ -8,7 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// Pick how traffic leaves (经过住宅: 本机 → 跳板 → 住宅 → 网站, or 只用跳板:
@@ -102,7 +102,7 @@ namespace ClashGuard
             _app = app;
             _preview = app == null;
             _path = profilePath;
-            Text = L.T("ClashGuard · 管理节点", "ClashGuard · Nodes") + (_preview ? L.T("（预览，不写入）", " (preview, nothing is written)") : "");
+            Text = L.T("ExitLock · 管理节点", "ExitLock · Nodes") + (_preview ? L.T("（预览，不写入）", " (preview, nothing is written)") : "");
             Theme.Window(this);
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = Ui.Size(704, 900);

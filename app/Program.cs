@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     static class Program
     {
@@ -26,11 +26,11 @@ namespace ClashGuard
             // and the checks went to the old one, failing for up to 2 minutes (seen in a VM). The
             // lookup is local and instant, so it is made for every request.
             System.Net.ServicePointManager.DnsRefreshTimeout = 0;
-            // ClashGuard.exe --selftest <file>: write one status check to a file and exit.
+            // ExitLock.exe --selftest <file>: write one status check to a file and exit.
             // No UI; used by maintainers and scripts to read what the tray would show.
             if (args.Length >= 2 && args[0] == "--selftest") return SelfTest(args[1]);
 
-            // ClashGuard.exe --stun-selftest <out.txt>: the STUN parser against RFC 5769's samples
+            // ExitLock.exe --stun-selftest <out.txt>: the STUN parser against RFC 5769's samples
             // (no network). Writes "PASS ..." or "FAIL ..."; exit code 0 or 1.
             if (args.Length >= 2 && args[0] == "--stun-selftest")
             {
@@ -39,7 +39,7 @@ namespace ClashGuard
                 return r.StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
             }
 
-            // ClashGuard.exe --sign-selftest <out.txt>: the release signature checks with a throwaway key
+            // ExitLock.exe --sign-selftest <out.txt>: the release signature checks with a throwaway key
             // (no network). Writes "PASS ..." or "FAIL ..."; exit code 0 or 1.
             if (args.Length >= 2 && args[0] == "--sign-selftest")
             {
@@ -48,7 +48,7 @@ namespace ClashGuard
                 return r.StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
             }
 
-            // ClashGuard.exe --logic-selftest <out.txt>: 0.9's pure pieces (the 连接 page's
+            // ExitLock.exe --logic-selftest <out.txt>: 0.9's pure pieces (the 连接 page's
             // classes and Claude domains). Writes "PASS ..." or "FAIL ..."; exit code 0 or 1.
             if (args.Length >= 2 && args[0] == "--logic-selftest")
             {
@@ -57,7 +57,7 @@ namespace ClashGuard
                 return r.StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
             }
 
-            // ClashGuard.exe --core-selftest <profile.yaml> <testdata dir> <out dir>: 0.11/0.12's pure pieces
+            // ExitLock.exe --core-selftest <profile.yaml> <testdata dir> <out dir>: 0.11/0.12's pure pieces
             // (core-host.txt, the built-in core's config, subscriptions). Writes result.txt ("PASS ..." or
             // "FAIL ..."), builtin.yaml and subscription-profile.yaml for the core to check; exit code 0 or 1.
             if (args.Length >= 4 && args[0] == "--core-selftest")
@@ -69,7 +69,7 @@ namespace ClashGuard
                 return r.StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
             }
 
-            // ClashGuard.exe --core-latest <out.txt>: what 设置 → 代理内核 → 检查更新 finds on GitHub (no download).
+            // ExitLock.exe --core-latest <out.txt>: what 设置 → 代理内核 → 检查更新 finds on GitHub (no download).
             if (args.Length >= 2 && args[0] == "--core-latest")
             {
                 string r;
@@ -85,7 +85,7 @@ namespace ClashGuard
                 return r.StartsWith("tag=", StringComparison.Ordinal) ? 0 : 1;
             }
 
-            // ClashGuard.exe --parse-blocked <blocked.log> <out.txt>: how 记录 reads the watchdog's blocked.log
+            // ExitLock.exe --parse-blocked <blocked.log> <out.txt>: how 记录 reads the watchdog's blocked.log
             // (one line per entry: program, count, UTC from, UTC to, address). For the tests.
             if (args.Length >= 3 && args[0] == "--parse-blocked")
             {
@@ -95,7 +95,7 @@ namespace ClashGuard
                 return 0;
             }
 
-            // ClashGuard.exe --verify-release <ClashGuard-vX.Y.Z.zip> <its .sig> [<public key .xml>]: what the
+            // ExitLock.exe --verify-release <ExitLock-vX.Y.Z.zip> <its .sig> [<public key .xml>]: what the
             // updater would decide about this zip (the built-in key unless one is given). Exit 0 valid, 1 not.
             if (args.Length >= 3 && args[0] == "--verify-release")
             {
@@ -107,7 +107,7 @@ namespace ClashGuard
                 catch { return 1; }
             }
 
-            // ClashGuard.exe --folder-acl <dir> <out.txt>: who else can change <dir>, and whether
+            // ExitLock.exe --folder-acl <dir> <out.txt>: who else can change <dir>, and whether
             // harden_appdir.ps1 would fix it ("writers=a|b" and "refuse=..." lines).
             if (args.Length >= 3 && args[0] == "--folder-acl")
             {
@@ -117,11 +117,11 @@ namespace ClashGuard
                 return r.Error == null ? 0 : 1;
             }
 
-            // ClashGuard.exe --make-profile <input.txt> <out.yaml>: build a profile without installing it.
+            // ExitLock.exe --make-profile <input.txt> <out.yaml>: build a profile without installing it.
             // input.txt lines: mode=chain|direct|jump, jump=<share link> (0-2), residential=<host:port:user:pass> (not with mode=jump)
             if (args.Length >= 3 && args[0] == "--make-profile") return MakeProfile(args[1], args[2]);
 
-            // ClashGuard.exe --edit-profile <ops.txt> <in.yaml> <out.yaml>: run the node manager's edits
+            // ExitLock.exe --edit-profile <ops.txt> <in.yaml> <out.yaml>: run the node manager's edits
             // without touching Clash Verge. ops.txt lines: add-jump=<link>, remove-jump=<name>,
             // exit=<host:port:user:pass> (replaces the first exit), add-exit=<residential>,
             // remove-exit=<name>, replace-exit=<name> | <residential>, add-route=<host>,
@@ -130,12 +130,12 @@ namespace ClashGuard
             // (no credentials, addresses masked) or <out>.error.txt.
             if (args.Length >= 4 && args[0] == "--edit-profile") return EditProfile(args[1], args[2], args[3]);
 
-            // ClashGuard.exe --forget-selected <profiles.yaml> <group>: drops Clash Verge's recorded
+            // ExitLock.exe --forget-selected <profiles.yaml> <group>: drops Clash Verge's recorded
             // selection of <group> from the current profile item of a copy of profiles.yaml (what
             // 「用这个」 does to the real one). Writes <profiles.yaml>.result.txt.
             if (args.Length >= 3 && args[0] == "--forget-selected") return ForgetSelected(args[1], args[2]);
 
-            // ClashGuard.exe --core-log <latest.log> <yyyy-MM-dd HH:mm:ss> <out.txt>: what a Clash Verge log
+            // ExitLock.exe --core-log <latest.log> <yyyy-MM-dd HH:mm:ss> <out.txt>: what a Clash Verge log
             // says about starting the core since that time (0 nothing, 1 started, 2 failed, 3 gave up)
             // and the old core's process id it names, as "state=N pid=M".
             if (args.Length >= 4 && args[0] == "--core-log")
@@ -147,26 +147,26 @@ namespace ClashGuard
                 return 0;
             }
 
-            // ClashGuard.exe --exit-watch <in.txt> <out.txt>: feeds the exit-IP change logic one check per
+            // ExitLock.exe --exit-watch <in.txt> <out.txt>: feeds the exit-IP change logic one check per
             // line ("<ip> <country> <0|1 switching in 管理节点>") and writes one event per line.
             if (args.Length >= 3 && args[0] == "--exit-watch") return ExitWatchTest(args[1], args[2]);
 
-            // ClashGuard.exe --update-selftest <outdir>: the whole update path against the latest release,
+            // ExitLock.exe --update-selftest <outdir>: the whole update path against the latest release,
             // whatever its version: check, download, verify, unpack, and copy it over this folder once
             // this process exits; the copied exe then renders --preview-glyphs into <outdir>\started.png.
             // For a scratch copy of the program only (it replaces the folder it runs from).
             if (args.Length >= 2 && args[0] == "--update-selftest") return UpdateSelfTest(args[1]);
 
-            // ClashGuard.exe --preview-nodes <profile.yaml> [<out.png> [ops.txt]]: the node manager
+            // ExitLock.exe --preview-nodes <profile.yaml> [<out.png> [ops.txt]]: the node manager
             // without the tray; never writes. With a png path it renders one screenshot and exits.
             if (args.Length >= 2 && args[0] == "--preview-nodes") return PreviewNodes(args);
 
-            // ClashGuard.exe --connections <out.txt> [address]: what the 连接 page reads (the core's connections
+            // ExitLock.exe --connections <out.txt> [address]: what the 连接 page reads (the core's connections
             // per program, the Claude ones that miss the residential exit) and, with an address, where it goes
             // (one CONNECT through the proxy port). Changes nothing.
             if (args.Length >= 2 && args[0] == "--connections") return ConnectionsTest(args[1], args.Length >= 3 ? args[2] : null);
 
-            // ClashGuard.exe --diagnostics <dir>: write the diagnostics zip into <dir> and exit.
+            // ExitLock.exe --diagnostics <dir>: write the diagnostics zip into <dir> and exit.
             if (args.Length >= 2 && args[0] == "--diagnostics")
             {
                 try
@@ -183,7 +183,7 @@ namespace ClashGuard
                 }
             }
 
-            // ClashGuard.exe --preview-wizard <page 0-6> [<out.png>] [chain|direct|jump|resume]: show the
+            // ExitLock.exe --preview-wizard <page 0-6> [<out.png>] [chain|direct|jump|resume]: show the
             // wizard without running anything; with a png path it renders one screenshot and exits.
             if (args.Length >= 2 && args[0] == "--preview-wizard")
             {
@@ -212,7 +212,7 @@ namespace ClashGuard
                 return Previews.Glyphs(args[1]);
             }
 
-            // ClashGuard.exe --run <off|on|restore|acceptance>: open just the runner window.
+            // ExitLock.exe --run <off|on|restore|acceptance>: open just the runner window.
             if (args.Length >= 2 && args[0] == "--run")
             {
                 ScriptAction a = args[1] == "off" ? ScriptAction.Off() : args[1] == "on" ? ScriptAction.On() :
@@ -225,12 +225,12 @@ namespace ClashGuard
                 return form.ExitCode ?? 1223;
             }
 
-            // ClashGuard.exe --wfp-remove: the last resort when off.ps1 cannot run (PowerShell or its
+            // ExitLock.exe --wfp-remove: the last resort when off.ps1 cannot run (PowerShell or its
             // C# compiler blocked): stops the watchdog and removes the WFP kill switch filters with
             // the code compiled into this exe. Asks for admin rights (UAC) itself.
             if (args.Length >= 1 && args[0] == "--wfp-remove") return WfpRemove();
 
-            // ClashGuard.exe --relaunch <pid>: started by 设置 → 语言's restart. Waits for the old
+            // ExitLock.exe --relaunch <pid>: started by 设置 → 语言's restart. Waits for the old
             // instance to exit (it holds the tray mutex), then runs as the tray.
             if (args.Length >= 2 && args[0] == "--relaunch")
             {
@@ -248,8 +248,8 @@ namespace ClashGuard
             if (args.Length > 0 && args[0].StartsWith("--")) return 64;
 
             bool created;
-            using (var mutex = new Mutex(true, @"Local\ClashGuardTray", out created))
-            using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ClashGuardShow"))
+            using (var mutex = new Mutex(true, @"Local\ExitLockTray", out created))
+            using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ExitLockShow"))
             {
                 if (!created)
                 {
@@ -263,12 +263,16 @@ namespace ClashGuard
                 Application.ThreadException += (s, e) => Crash(e.Exception);
                 AppDomain.CurrentDomain.UnhandledException += (s, e) => Crash(e.ExceptionObject as Exception);
 
+                // The old tray program (from when this was called ClashGuard) first: it holds the old
+                // data folder, which Paths.DataDir then moves to the new one.
+                Legacy.StopOldTray();
                 string marker = Path.Combine(Paths.DataDir, "first-run.done");
                 bool firstRun = !File.Exists(marker);
                 // (uptime: a start within a few minutes of boot was the login autostart)
                 App.Log("start " + App.Version + " scripts=" + (Paths.ScriptsDir ?? "none") + " firstRun=" + firstRun +
                         " uptime=" + (int)Diagnostics.Uptime.TotalMinutes + "m verge=" + (System.Diagnostics.Process.GetProcessesByName("clash-verge").Length > 0 ? "running" : "closed"));
                 try { if (firstRun) File.WriteAllText(marker, DateTime.Now.ToString("o")); } catch { }
+                if (Legacy.DataDirMoved != null) App.Log(Legacy.DataDirMoved);
 
                 Application.Run(new TrayApp(show, firstRun));
                 GC.KeepAlive(mutex);
@@ -454,7 +458,7 @@ namespace ClashGuard
                 }
                 catch (Exception e)
                 {
-                    MessageBox.Show(L.T("需要管理员权限才能删除断网保护规则（", "Removing the protection filters needs administrator rights (") + e.Message + L.T("）。", ")."), "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(L.T("需要管理员权限才能删除断网保护规则（", "Removing the protection filters needs administrator rights (") + e.Message + L.T("）。", ")."), "ExitLock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return 1;
                 }
             }
@@ -465,17 +469,17 @@ namespace ClashGuard
                 // The watchdog would put the filters back within a minute: stand it down first.
                 Directory.CreateDirectory(Paths.GuardDir);
                 File.WriteAllText(Paths.OffFlag, "");
-                foreach (string task in new[] { "ClashGuard", "ClashGuardRepair" })
+                foreach (string task in new[] { "ExitLock", "ExitLockRepair" })
                 {
                     using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("schtasks.exe", "/Delete /TN " + task + " /F")
                     { UseShellExecute = false, CreateNoWindow = true }))
                         p.WaitForExit(15000);
                 }
-                int n = ClashGuardWfp.Guard.Remove();
-                ClashGuardWfp.State s = ClashGuardWfp.Guard.Read();
+                int n = ExitLockWfp.Guard.Remove();
+                ExitLockWfp.State s = ExitLockWfp.Guard.Read();
                 bool gone = s.Known && !s.SubLayer && s.Filters == 0 && s.BootFilters == 0;
                 if (!gone) code = 1;
-                msg = gone ? L.T("断网保护已关闭：删除了 ", "Protection is off: removed ") + n + L.T(" 条 WFP 过滤规则，自愈任务也已停止。\n如需重新开启，请在 ClashGuard 中打开「断网保护」开关。", " WFP filters and stopped the watchdog.\nTo turn it back on, switch Protection on in ClashGuard.")
+                msg = gone ? L.T("断网保护已关闭：删除了 ", "Protection is off: removed ") + n + L.T(" 条 WFP 过滤规则，自愈任务也已停止。\n如需重新开启，请在 ExitLock 中打开「断网保护」开关。", " WFP filters and stopped the watchdog.\nTo turn it back on, switch Protection on in ExitLock.")
                            : L.T("删除了 ", "Removed ") + n + L.T(" 条，但仍有残留：", ", but some are left: ") + s;
             }
             catch (Exception e)
@@ -483,7 +487,7 @@ namespace ClashGuard
                 code = 1;
                 msg = L.T("删除断网保护规则失败：", "Could not remove the protection filters: ") + e.Message;
             }
-            MessageBox.Show(msg, "ClashGuard", MessageBoxButtons.OK, code == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+            MessageBox.Show(msg, "ExitLock", MessageBoxButtons.OK, code == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Error);
             return code;
         }
 
@@ -557,9 +561,9 @@ namespace ClashGuard
             Action<bool, string> check = (ok, what) => { if (!ok) fails.Add(what); };
 
             // core-host.txt, as corehost.ps1 writes it
-            CoreHost b = CoreHost.Parse(new[] { "# made by core_install.ps1", "kind=builtin", "name=ClashGuard", "task=ClashGuardCore", "tun=ClashGuard", "port=7897",
-                                                "controller=http:127.0.0.1:47897", @"allow=C:\x\a.exe", @"allow=C:\x\b.exe", "coreproc=clashguard-mihomo", "bogus" });
-            check(b != null && b.IsBuiltin && b.Tun == "ClashGuard" && b.Allow.Count == 2 && b.MixedPort == 7897 && b.Task == "ClashGuardCore" && b.CoreProcs.Count == 1, "builtin host");
+            CoreHost b = CoreHost.Parse(new[] { "# made by core_install.ps1", "kind=builtin", "name=ExitLock", "task=ExitLockCore", "tun=ExitLock", "port=7897",
+                                                "controller=http:127.0.0.1:47897", @"allow=C:\x\a.exe", @"allow=C:\x\b.exe", "coreproc=exitlock-mihomo", "bogus" });
+            check(b != null && b.IsBuiltin && b.Tun == "ExitLock" && b.Allow.Count == 2 && b.MixedPort == 7897 && b.Task == "ExitLockCore" && b.CoreProcs.Count == 1, "builtin host");
             CoreHost c = CoreHost.Parse(new[] { "kind=client", "name=Mihomo Party", @"controller=pipe:MihomoParty\mihomo", "port=7890", "guiproc=Mihomo Party", "port=99999" });
             check(c != null && c.IsClient && c.Name == "Mihomo Party" && c.MixedPort == 7890 && c.GuiProcs.Count == 1, "client host");
             check(CoreHost.Parse(new[] { "kind=verge", "name=x" }) == null && CoreHost.Parse(new string[0]) == null, "no host");
@@ -576,11 +580,24 @@ namespace ClashGuard
             check(CoreHost.YamlTop(composed, "external-controller") == "127.0.0.1:47897", "controller");
             check(CoreHost.YamlTop(composed, "secret") == "0123456789abcdef0123456789abcdef", "secret");
             check(CoreHost.YamlTop(composed, "mixed-port") == "7897" && Regex.Matches(composed, @"(?m)^mixed-port:").Count == 1, "one mixed-port");
-            check(Regex.Matches(composed, @"(?m)^tun:").Count == 1 && Regex.Matches(composed, @"(?m)^  device: ClashGuard$").Count == 1, "tun device");
+            check(Regex.Matches(composed, @"(?m)^tun:").Count == 1 && Regex.Matches(composed, @"(?m)^  device: ExitLock$").Count == 1, "tun device");
             check(Regex.Matches(composed, @"(?m)^proxies:").Count == 1 && Regex.Matches(composed, @"(?m)^rules:").Count == 1, "profile kept");
             check(CoreHost.ComposeBuiltin(composed, "0123456789abcdef0123456789abcdef", 7897) == composed, "composed twice");
             check(CoreHost.YamlTop(composed, "geo-auto-update") == "true" && CoreHost.YamlTop(composed, "geo-update-interval") == "168" &&
                   Regex.Matches(composed, @"(?m)^geo-auto-update:").Count == 1, "geo databases updated weekly");
+
+            // from before the rename (ClashGuard): the markers it wrote are still recognised
+            check(CoreHost.ComposeBuiltin(Legacy.ComposedHeader + " written by ClashGuard from profile.yaml\n" + profile, "0123456789abcdef0123456789abcdef", 7897) == composed &&
+                  !composed.Contains("ClashGuard"), "old composed header dropped");
+            check(ProfileBuilder.IsGenerated("# Generated by ClashGuard 0.12.1 (chain) on 2026-01-01 10:00") && ProfileBuilder.IsGenerated("﻿" + ProfileBuilder.Header + " 0.13.0 (direct)") &&
+                  ProfileBuilder.IsGenerated(profile.Substring(0, profile.IndexOf('\n'))) && !ProfileBuilder.IsGenerated("# Generated by Clash Verge") && !ProfileBuilder.IsGenerated(null), "generated header, old and new");
+            ProfileEditor saver = ProfileEditor.Load(profilePath);
+            saver.AddSaver();
+            string oldSaver = saver.ToText().Replace(ProfileEditor.SaverMark, Legacy.SaverMark);
+            saver = new ProfileEditor(profilePath, new UTF8Encoding(false).GetBytes(oldSaver));
+            bool saverWasOn = saver.SaverOn && oldSaver.Contains(Legacy.SaverMark);
+            saver.RemoveSaver();
+            check(saverWasOn && saver.Problem == null && !saver.SaverOn && !saver.ToText().Contains("saver (") && saver.ToText().Replace("\r\n", "\n") == profile.Replace("\r\n", "\n"), "old saving rules turned off");
 
             // subscriptions: Clash YAML (one-line and block items, nested options), and Base64 share links
             int unknown;
@@ -635,7 +652,7 @@ namespace ClashGuard
             synced.RemoveJump("HK 01");
             SubscriptionSync.Prune(stored, synced);
             check(stored[0].Nodes.Count == 2 && !stored[0].Nodes.Any(n => n.Key == "HK 01"), "prune");
-            // 切换内核: ClashGuard's own profile carries over to the new core; another config never does
+            // 切换内核: ExitLock's own profile carries over to the new core; another config never does
             BackupContent carried = WizardForm.Carried(new UTF8Encoding(false).GetString(ed.ToBytes()));
             check(carried != null && carried.Editor().Jumps.Count(j => j.IsProxy && !j.Dead) == before + 6, "carried over");
             check(WizardForm.Carried(composed) == null && WizardForm.Carried(File.ReadAllText(Path.Combine(testdata, "subscription.yaml"), Encoding.UTF8)) == null && WizardForm.Carried("") == null, "others not carried");
@@ -752,7 +769,7 @@ namespace ClashGuard
                 "无法上网且托盘程序无法打开时，双击它并在管理员确认中选择「是」。",
                 "本机 DNS 由 Clash 接管（fake-ip），查询不会直接发给运营商。",
                 "Newark, New Jersey · AS64500 Example Cable Communications",
-                "界面语言，重新启动 ClashGuard 后生效。「跟随系统」：Windows 为中文时显示中文，否则显示英文。",
+                "界面语言，重新启动 ExitLock 后生效。「跟随系统」：Windows 为中文时显示中文，否则显示英文。",
                 "海外出口 IP 已变为 203.0.113.88（US），确认之前 Claude 的连接被拒绝，其他网站不受影响。",
             };
             bool kinsoku = true, whole = true, words = true, widows = true;
@@ -852,7 +869,7 @@ namespace ClashGuard
             {
                 Dialog.Show((e == null ? L.T("未知错误", "Unknown error") : e.Message) + L.T("\n\n详情记录于 ", "\n\nDetails are in ") + App.LogPath +
                                 L.T("\n断网保护本身不受影响（它由系统计划任务维持）。", "\nProtection itself is not affected (a system task keeps it in place)."),
-                    L.T("ClashGuard · 程序出错", "ClashGuard · Something went wrong"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    L.T("ExitLock · 程序出错", "ExitLock · Something went wrong"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             catch { }
         }

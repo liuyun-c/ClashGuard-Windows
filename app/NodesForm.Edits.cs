@@ -8,7 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     sealed partial class NodesForm
     {
@@ -234,7 +234,7 @@ namespace ClashGuard
                 L.T("• 「跳板节点」将显示为「直连节点」，在其中选择要使用的节点（默认为当前标记「使用中」的节点）\n", "• Jump nodes become Direct nodes; pick the one to use there (the one marked In use now)\n") +
                 L.T("• 住宅出口会保留，选择「链式代理」并点击「保存并生效」即可切换回来\n\n", "• The residential exits all stay; pick Chained and click Save and apply to switch back\n\n") +
                 L.T("切换过程中断网保护始终开启，真实 IP 不会泄漏。", "Protection stays on throughout, so the real IP does not leak."),
-                L.T("ClashGuard · 切换到直连？", "ClashGuard · Switch to Direct?"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
+                L.T("ExitLock · 切换到直连？", "ExitLock · Switch to Direct?"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
                 L.T("切换到直连", "Switch to Direct"), L.T("取消", "Cancel")) == DialogResult.Yes;
         }
 

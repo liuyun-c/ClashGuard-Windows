@@ -3,13 +3,13 @@ using System.Drawing;
 using System.Media;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// The app's message box: the calls of MessageBox.Show, drawn in the theme instead of the
     /// system's white box. A state mark and a heading, the text with "• " lines as an indented
-    /// list, and the buttons on the dark footer. A caption "ClashGuard · 标题" gives the title
-    /// bar "ClashGuard" and the heading "标题"; without one, a short first paragraph becomes the
+    /// list, and the buttons on the dark footer. A caption "ExitLock · 标题" gives the title
+    /// bar "ExitLock" and the heading "标题"; without one, a short first paragraph becomes the
     /// heading. <paramref name="yes"/> / <paramref name="no"/> rename the first two buttons, so a
     /// question can be answered with verbs (关闭保护 / 先不关) rather than 是 / 否.
     /// The default button is the green one; with a warning whose default is the second button,
@@ -70,7 +70,7 @@ namespace ClashGuard
             Theme.Window(this);
             _icon = icon;
             text = (text ?? "").Replace("\r\n", "\n").Trim('\n');
-            string title = string.IsNullOrEmpty(caption) ? "ClashGuard" : caption, heading = null;
+            string title = string.IsNullOrEmpty(caption) ? "ExitLock" : caption, heading = null;
             _copy = title + "\r\n\r\n" + text.Replace("\n", "\r\n");
             int dot = title.IndexOf(" · ", StringComparison.Ordinal);
             if (dot >= 0)

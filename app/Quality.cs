@@ -8,7 +8,7 @@ using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>One day of the exit checks: how many, how many failed, how long the good ones took.</summary>
     sealed class QualityDay
@@ -165,7 +165,7 @@ namespace ClashGuard
         protected override string Tip(int day)
         {
             QualityDay d = _days[day];
-            if (!d.Any) return L.T("无记录：断网保护未开启，或 ClashGuard 未运行", "No record: protection was off, or ClashGuard was not running");
+            if (!d.Any) return L.T("无记录：断网保护未开启，或 ExitLock 未运行", "No record: protection was off, or ExitLock was not running");
             return (d.Median > 0 ? L.T("中位延迟 " + d.Median + " ms，90% 的检查在 " + d.P90 + " ms 内", "Median " + d.Median + " ms, 90% of checks within " + d.P90 + " ms") + "\n"
                                  : L.T("没有成功的检查", "No check worked") + "\n") +
                    L.T("检查 " + d.Checks + " 次，失败 " + d.Fails + " 次，可用率 " + Percent(d.Availability),

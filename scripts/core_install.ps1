@@ -1,11 +1,11 @@
 #Requires -RunAsAdministrator
 <#
-  ClashGuard's own core: mihomo, run as SYSTEM by the scheduled task ClashGuardCore at
+  ExitLock's own core: mihomo, run as SYSTEM by the scheduled task ExitLockCore at
   startup, so its TUN works without Clash Verge or any other client.
 
     core_install.ps1 -ConfigFile <config.yaml> -ProfileFile <profile.yaml> -UserSid <sid>
-        puts the core in C:\Program Files\ClashGuard\core (admin-only), its home with the
-        config in C:\ProgramData\ClashGuard\core (the signed-in user may change it: ClashGuard
+        puts the core in C:\Program Files\ExitLock\core (admin-only), its home with the
+        config in C:\ProgramData\ExitLock\core (the signed-in user may change it: ExitLock
         writes the profile there and reloads the core through its API), registers and starts the
         task, waits for the TUN, then records the choice in core-host.txt (corehost.ps1).
         Clash Verge is quit first (window, service, core) and kept from starting at login.
@@ -28,13 +28,13 @@ param(
     [string]$ConfigFile = '',
     [string]$ProfileFile = '',
     # Windows on ARM: the arm64 build in core\arm64\ (PowerShell may run emulated there, so both variables).
-    [string]$CoreSource = (Join-Path (Split-Path -Parent $PSScriptRoot) $(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'core\arm64\clashguard-mihomo.exe' } else { 'core\clashguard-mihomo.exe' })),
+    [string]$CoreSource = (Join-Path (Split-Path -Parent $PSScriptRoot) $(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'core\arm64\exitlock-mihomo.exe' } else { 'core\exitlock-mihomo.exe' })),
     [string]$UserSid = '',
     # The signed-in user's AppData\Roaming: Clash Verge's geo databases are copied from there when
     # it has them (the core would download them on its first start otherwise).
     [string]$UserAppData = $env:APPDATA,
     [switch]$Update,
-    # -Update: the SHA-256 the new core must have (ClashGuard checked the download against GitHub's).
+    # -Update: the SHA-256 the new core must have (ExitLock checked the download against GitHub's).
     [string]$Sha256 = '',
     [switch]$Client,
     [switch]$Restart,
@@ -42,8 +42,15 @@ param(
     [switch]$Purge
 )
 $ErrorActionPreference = 'Stop'
+# An install from when this program was called ClashGuard: taken over before the folders below
+# are made (migrate_legacy.ps1; nothing to do returns at once).
+if (-not $Update -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'migrate_legacy.ps1'))) {
+    $global:LASTEXITCODE = 0
+    & (Join-Path $PSScriptRoot 'migrate_legacy.ps1')
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Write-Host 'FAIL: taking over the ClashGuard install failed'; exit 1 }
+}
 . (Join-Path $PSScriptRoot 'corehost.ps1')
-$guard = 'C:\Program Files\ClashGuard'
+$guard = 'C:\Program Files\ExitLock'
 $log = Join-Path $guard 'core-install.log'
 New-Item -ItemType Directory -Path $guard -Force | Out-Null
 function Log($m) {
@@ -94,7 +101,7 @@ function Register-CoreTask {
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -DontStopOnIdleEnd `
         -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -Priority 4
     Register-ScheduledTask -TaskName $BuiltinTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
-        -Description 'ClashGuard core (mihomo, GPL-3.0)' -Force | Out-Null
+        -Description 'ExitLock core (mihomo, GPL-3.0)' -Force | Out-Null
 }
 
 # Started: the core runs, its TUN is up and its proxy port listens. '' or what is missing.
@@ -182,16 +189,16 @@ function Restore-Verge {
 function Update-Filters($H) {
     $src = Join-Path $guard 'wfp.cs'
     if (-not (Test-Path -LiteralPath $src)) { return }
-    if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path $src }
-    $s = [ClashGuardWfp.Guard]::Read()
+    if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path $src }
+    $s = [ExitLockWfp.Guard]::Read()
     if (-not $s.SubLayer -and $s.Filters -eq 0) { return }
     $direct = @()
     $directFile = Join-Path $guard 'direct-apps.txt'
     if (Test-Path -LiteralPath $directFile) {
         $direct = @(Get-Content -LiteralPath $directFile -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     }
-    $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]@($H.allow), $H.tun, [string[]]$direct)
-    [ClashGuardWfp.Guard]::Apply($plan)
+    $plan = [ExitLockWfp.Guard]::MakePlan([string[]]@($H.allow), $H.tun, [string[]]$direct)
+    [ExitLockWfp.Guard]::Apply($plan)
     Log ('WFP filters now permit ' + (@($H.allow) -join ', '))
 }
 
@@ -236,7 +243,7 @@ if ($Client) {
 if ($Restart) {
     Log 'core restart start'
     if (-not (Get-ScheduledTask -TaskName $BuiltinTask -ErrorAction SilentlyContinue)) {
-        if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $config)) { Fail 'ClashGuard core is not installed' }
+        if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $config)) { Fail 'ExitLock core is not installed' }
         # 0.12.0's off.ps1 removed this task along with the watchdog's: registered again.
         Register-CoreTask
         Log ('task ' + $BuiltinTask + ' was missing; registered again')
@@ -256,7 +263,7 @@ if ($Restart) {
 if ($Update) {
     Log ('core update start: ' + $CoreSource)
     if (-not (Test-Path -LiteralPath $CoreSource)) { Fail ('new core missing: ' + $CoreSource) }
-    if (-not (Test-Path -LiteralPath $exe)) { Fail 'ClashGuard core is not installed' }
+    if (-not (Test-Path -LiteralPath $exe)) { Fail 'ExitLock core is not installed' }
     # Into the admin-only folder before anything runs it: the source is in the user's data folder.
     # Named .new.exe: PowerShell runs only an .exe as a program (an .exe.new opens as a document).
     $new = [IO.Path]::ChangeExtension($exe, '.new.exe')
@@ -288,7 +295,7 @@ if ($Update) {
 }
 
 Log 'core install start'
-if (-not (Test-Path -LiteralPath $CoreSource)) { Fail ('core missing next to ClashGuard: ' + $CoreSource) }
+if (-not (Test-Path -LiteralPath $CoreSource)) { Fail ('core missing next to ExitLock: ' + $CoreSource) }
 if (-not $ConfigFile -or -not (Test-Path -LiteralPath $ConfigFile)) { Fail ('config missing: ' + $ConfigFile) }
 Stop-Verge
 # (a config test, -t, is not a core that runs: it ends by itself)
@@ -342,7 +349,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'corehost.ps1') -Destination (Jo
 Update-Filters $h
 Register-CoreTask
 Start-ScheduledTask -TaskName $BuiltinTask
-Log 'task ClashGuardCore registered and started'
+Log 'task ExitLockCore registered and started'
 $miss = Wait-CoreUp $port 40
 if ($miss) {
     Log ('the core did not come up: ' + $miss)

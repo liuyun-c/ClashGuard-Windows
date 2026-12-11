@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// Line breaking for wrapped text, with the Chinese rules GDI's word break does not keep: no

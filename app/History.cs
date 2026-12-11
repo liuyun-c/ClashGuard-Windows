@@ -8,7 +8,7 @@ using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>One line of the protection history.</summary>
     sealed class HistoryEvent
@@ -16,11 +16,11 @@ namespace ClashGuard
         public DateTime Time;
         /// <summary>A state (ok, cut, leak, warn, off), or start, stop, sleep, exit, verge.</summary>
         public string Kind = "";
-        /// <summary>exit: "switched" when it was 管理节点; start: the ClashGuard version; verge: the new Clash Verge version; off: "paused" for 暂停保护.</summary>
+        /// <summary>exit: "switched" when it was 管理节点; start: the ExitLock version; verge: the new Clash Verge version; off: "paused" for 暂停保护.</summary>
         public string Arg = "";
     }
 
-    /// <summary>A stretch of the timeline in one state ("gap": ClashGuard not running, or the PC asleep).</summary>
+    /// <summary>A stretch of the timeline in one state ("gap": ExitLock not running, or the PC asleep).</summary>
     sealed class HistorySpan
     {
         public DateTime From, To;
@@ -31,7 +31,7 @@ namespace ClashGuard
     /// <summary>
     /// What the protection did over the last days, for 保护记录 on the 记录 page: a line in
     /// history.log (data folder) each time the state changes, when an exit IP changes, and when
-    /// ClashGuard starts, exits or the PC sleeps, and when Clash Verge is updated. Kept 31 days (30 are shown). No IPs and
+    /// ExitLock starts, exits or the PC sleeps, and when Clash Verge is updated. Kept 31 days (30 are shown). No IPs and
     /// no node names: the state, and for an exit change whether it was switched in 管理节点.
     /// </summary>
     static class History
@@ -200,7 +200,7 @@ namespace ClashGuard
                 case Leak: return L.T("IP 泄漏：海外网站看到了国内 IP", "IP leak: overseas sites saw the domestic IP");
                 case Warn: return L.T("保护不完整", "Protection incomplete");
                 case Off: return L.T("断网保护已关闭", "Protection off");
-                default: return L.T("ClashGuard 未运行，或电脑处于睡眠状态", "ClashGuard not running, or the PC asleep");
+                default: return L.T("ExitLock 未运行，或电脑处于睡眠状态", "ExitLock not running, or the PC asleep");
             }
         }
 
@@ -545,7 +545,7 @@ namespace ClashGuard
             {
                 HistoryDay d = _days[day];
                 string text = DayName(d.From) + (day == Days - 1 ? L.T("（今天）", " (today)") : "") + "\n";
-                if (!d.Any) text += L.T("无记录：ClashGuard 未运行，或电脑处于睡眠状态", "No record: ClashGuard was not running, or the PC was asleep");
+                if (!d.Any) text += L.T("无记录：ExitLock 未运行，或电脑处于睡眠状态", "No record: ExitLock was not running, or the PC was asleep");
                 else
                 {
                     List<HistorySpan> cuts = d.Cuts;

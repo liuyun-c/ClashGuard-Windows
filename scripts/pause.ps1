@@ -1,6 +1,6 @@
 ﻿#Requires -RunAsAdministrator
 <#
-  Pauses the ClashGuard kill switch for a while (the tray's 暂停保护), or ends a pause now.
+  Pauses the ExitLock kill switch for a while (the tray's 暂停保护), or ends a pause now.
 
   pause.ps1 -Minutes N   Writes when the pause ends to pause-until.txt in the admin-only guard dir,
                          stops a running watchdog and removes the WFP filters. The watchdog tasks stay
@@ -25,7 +25,7 @@ param(
     [string]$VergeQuit
 )
 $ErrorActionPreference = 'Stop'
-$guard = 'C:\Program Files\ClashGuard'
+$guard = 'C:\Program Files\ExitLock'
 $pauseFile = Join-Path $guard 'pause-until.txt'
 $quitFile = Join-Path $guard 'verge-closed.txt'     # the watchdog took the filters off: Clash Verge is quit
 $strictFile = Join-Path $guard 'strict-verge.txt'
@@ -40,7 +40,7 @@ function Fail($m) {
     exit 1
 }
 
-if (-not (Test-Path -LiteralPath (Join-Path $guard 'off.ps1'))) { Fail 'ClashGuard is not deployed on this machine' }
+if (-not (Test-Path -LiteralPath (Join-Path $guard 'off.ps1'))) { Fail 'ExitLock is not deployed on this machine' }
 if (Test-Path -LiteralPath (Join-Path $guard 'off.flag')) { Fail 'protection is turned off (off.flag): there is nothing to pause or resume' }
 if (-not $Resume -and -not $Helpers -and -not $VergeQuit -and ($Minutes -lt 1 -or $Minutes -gt 1440)) { Fail ('minutes must be 1-1440, not ' + $Minutes) }
 
@@ -61,13 +61,13 @@ foreach ($pair in $pairs) {
         Log ('updated ' + $to)
     }
 }
-try { if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $guard 'wfp.cs') } } catch { Fail ('cannot compile wfp.cs: ' + $_) }
+try { if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $guard 'wfp.cs') } } catch { Fail ('cannot compile wfp.cs: ' + $_) }
 
 if ($Helpers) {
     Log 'helpers start'
     # One watchdog run with the new copies: it checks (and if need be rewrites) the filters.
     & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $guard 'watchdog.ps1')
-    $s = [ClashGuardWfp.Guard]::Read()
+    $s = [ExitLockWfp.Guard]::Read()
     Log ('WFP filters: ' + $s)
     if (-not $s.On -and -not (Test-Path -LiteralPath $pauseFile) -and -not (Test-Path -LiteralPath $quitFile)) { Fail 'the filters are not in place after the watchdog run; it tries again every minute (see watchdog.log)' }
     Log 'helpers OK: the helper scripts are up to date'
@@ -81,7 +81,7 @@ if ($VergeQuit) {
     if ((Test-Path -LiteralPath $strictFile) -ne ($VergeQuit -eq 'Block')) { Fail 'could not change strict-verge.txt' }
     # One watchdog run: with Block and Clash Verge quit, it puts the filters back now.
     & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $guard 'watchdog.ps1')
-    $s = [ClashGuardWfp.Guard]::Read()
+    $s = [ExitLockWfp.Guard]::Read()
     Log ('WFP filters: ' + $s)
     if ($VergeQuit -eq 'Block' -and -not $s.On -and -not (Test-Path -LiteralPath $pauseFile)) { Fail 'the filters are not back; the watchdog tries again every minute (see watchdog.log)' }
     Log ('verge-quit OK: ' + $(if ($VergeQuit -eq 'Block') { 'the network stays cut while Clash Verge is quit' } else { 'direct access while Clash Verge is quit' }))
@@ -94,7 +94,7 @@ if ($Resume) {
     if (Test-Path -LiteralPath $pauseFile) { Fail 'could not remove pause-until.txt' }
     # The watchdog puts the filters back (the same code the tasks run every minute).
     & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $guard 'watchdog.ps1')
-    $s = [ClashGuardWfp.Guard]::Read()
+    $s = [ExitLockWfp.Guard]::Read()
     Log ('WFP filters: ' + $s)
     if (-not $s.On -and (Test-Path -LiteralPath $quitFile)) {
         Log 'resume OK: Clash Verge is quit, so the network stays direct; protection comes back when it runs again'
@@ -111,12 +111,12 @@ Log ('pause start: ' + $Minutes + ' min, until ' + $until.ToLocalTime().ToString
 [System.IO.File]::WriteAllText($pauseFile, $until.ToString('o'), (New-Object System.Text.UTF8Encoding($false)))
 # 2. One that is running already may be about to put filters back: stop it.
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match 'ClashGuard\\watchdog\.ps1' } |
+    Where-Object { $_.CommandLine -match 'ExitLock\\watchdog\.ps1' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 # 3. Remove the filters (all or none, in one transaction).
 try {
-    $n = [ClashGuardWfp.Guard]::Remove()
-    $s = [ClashGuardWfp.Guard]::Read()
+    $n = [ExitLockWfp.Guard]::Remove()
+    $s = [ExitLockWfp.Guard]::Read()
     Log ('WFP filters removed: ' + $n + '; now ' + $s)
     if (-not $s.Known -or $s.SubLayer -or $s.Filters -gt 0 -or $s.BootFilters -gt 0) { throw ('still there: ' + $s) }
 } catch {

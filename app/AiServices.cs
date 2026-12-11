@@ -1,10 +1,10 @@
 using System;
 using System.Linq;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
-    /// The AI services ClashGuard looks after: each has its own rules at the top of the profile, sent to a
+    /// The AI services ExitLock looks after: each has its own rules at the top of the profile, sent to a
     /// select group of [the exit group, REJECT] that AI 闸门 switches (see <see cref="AiGate"/>), and its
     /// own check on the overview: the address its edge saw (Cloudflare's trace) or, without one, the
     /// route the core gave a connection to it.

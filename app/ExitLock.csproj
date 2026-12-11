@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    ClashGuard tray app. Targets .NET Framework 4.8, which ships with
+    ExitLock tray app. Targets .NET Framework 4.8, which ships with
     Windows 10 1903+ and Windows 11, so users install no runtime.
     Build:  powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1
   -->
@@ -12,15 +12,15 @@
     <!-- C# 12: newer syntax compiles to the same .NET Framework 4.8 code; features that need a newer
          runtime (default interface members, ...) still do not work. Pinned, so every SDK builds the same. -->
     <LangVersion>12</LangVersion>
-    <AssemblyName>ClashGuard</AssemblyName>
-    <RootNamespace>ClashGuard</RootNamespace>
+    <AssemblyName>ExitLock</AssemblyName>
+    <RootNamespace>ExitLock</RootNamespace>
     <Version>0.13.0</Version>
-    <Product>ClashGuard</Product>
-    <Company>ClashGuard</Company>
-    <Description>ClashGuard tray: kill switch status, on/off, restore, diagnostics</Description>
+    <Product>ExitLock</Product>
+    <Company>ExitLock</Company>
+    <Description>ExitLock tray: kill switch status, on/off, restore, diagnostics</Description>
     <Copyright>MIT License</Copyright>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>ClashGuard.ico</ApplicationIcon>
+    <ApplicationIcon>ExitLock.ico</ApplicationIcon>
     <Deterministic>true</Deterministic>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>

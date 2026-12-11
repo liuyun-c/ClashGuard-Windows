@@ -84,7 +84,7 @@ curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/gene
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\killswitch_install.ps1
 ```
 
-它要求 `Meta` 是 Up、默认路由经过 `Meta`、`clash_verge_service` 在运行、7897 在监听、经 TUN 能拿到 204。日志在 `C:\Program Files\ClashGuard\killswitch-install.log`，最后一行应为 `killswitch install OK`。安装同时会把 `watchdog.ps1`、`off.ps1`、`restore.ps1`、`acceptance.ps1` 和 `wfp.cs` 复制到 `C:\Program Files\ClashGuard\`，并注册两个自愈任务。
+它要求 `Meta` 是 Up、默认路由经过 `Meta`、`clash_verge_service` 在运行、7897 在监听、经 TUN 能拿到 204。日志在 `C:\Program Files\ExitLock\killswitch-install.log`，最后一行应为 `killswitch install OK`。安装同时会把 `watchdog.ps1`、`off.ps1`、`restore.ps1`、`acceptance.ps1` 和 `wfp.cs` 复制到 `C:\Program Files\ExitLock\`，并注册两个自愈任务。
 
 Clash Verge 不在 `C:\Program Files\Clash Verge` 时，加 `-ClashVergeDir <安装目录>`。
 
@@ -95,8 +95,8 @@ curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/gene
 curl.exe -x http://127.0.0.1:7897 -s -o NUL -w "%{http_code}\n" https://www.google.com/generate_204
 
 # 规则状态（普通权限即可）：On=True，Filters 和 BootFilters 都等于 Slots
-Add-Type -Path 'C:\Program Files\ClashGuard\wfp.cs'
-[ClashGuardWfp.Guard]::Read()
+Add-Type -Path 'C:\Program Files\ExitLock\wfp.cs'
+[ExitLockWfp.Guard]::Read()
 ```
 
 前两个都应该是 204。
@@ -107,15 +107,15 @@ Add-Type -Path 'C:\Program Files\ClashGuard\wfp.cs'
 
 | 任务 | 触发 | 作用 |
 |---|---|---|
-| `ClashGuard` | 开机、每 1 分钟 | 运行 `C:\Program Files\ClashGuard\watchdog.ps1`：规则缺失、被禁用或与本机不符时整体重写；Clash Verge 服务停止超过 90 秒时重新启动它；另一个任务被删时重建 |
-| `ClashGuardRepair` | 开机、每 5 分钟 | 同一个脚本，作为备份 |
+| `ExitLock` | 开机、每 1 分钟 | 运行 `C:\Program Files\ExitLock\watchdog.ps1`：规则缺失、被禁用或与本机不符时整体重写；Clash Verge 服务停止超过 90 秒时重新启动它；另一个任务被删时重建 |
+| `ExitLockRepair` | 开机、每 5 分钟 | 同一个脚本，作为备份 |
 
-`C:\Program Files\ClashGuard\off.flag` 存在时，两个任务什么都不做。
+`C:\Program Files\ExitLock\off.flag` 存在时，两个任务什么都不做。
 
 ### 5.4 关闭
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\off.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ExitLock\off.ps1"
 ```
 
 它先写 `off.flag`、结束并删除两个自愈任务，再删除全部过滤规则。脚本无法运行时的办法见 `docs/emergency.md`。

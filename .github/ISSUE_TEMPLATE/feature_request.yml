@@ -1,0 +1,19 @@
+name: 功能建议 / Feature request
+description: 希望 ExitLock 增加或改变的地方 / Something you would like ExitLock to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: 你想解决的问题 / The problem
+      description: 你在做什么时遇到了不便？/ What were you doing when it got in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你的想法 / Your idea
+  - type: textarea
+    id: else
+    attributes:
+      label: 其他 / Anything else

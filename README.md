@@ -1,25 +1,28 @@
-# ClashGuard
+# ExitLock
 
 [English](README.en.md) | 中文
 
-[![Release](https://img.shields.io/github/v/release/liuyun-c/ClashGuard-Windows)](https://github.com/liuyun-c/ClashGuard-Windows/releases/latest)
+[![Release](https://img.shields.io/github/v/release/liuyun-c/ExitLock-Windows)](https://github.com/liuyun-c/ExitLock-Windows/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 
-ClashGuard 是 Windows 上配合 Mihomo 内核使用的防泄漏工具，内核可以由 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) 运行，也可以使用 ClashGuard 内置的内核，或 Mihomo Party、FlClash、Clash Nyanpasu 等客户端：国内网站直连，海外流量统一从住宅 IP 出口；代理一旦失效，整台电脑立即断网，任何程序都不会改用真实 IP 上网。
+**把电脑的海外出口锁在一个固定、干净的 IP 上：代理一断，整台电脑立即断网，任何程序都不会改用真实 IP；而且每一项都能验收给你看。**
 
-它由一个托盘程序和一组 PowerShell 脚本组成，负责部署、断网保护、泄漏监测和日常维护。部署全程在图形界面中完成，不需要编辑配置文件或输入命令。
+ExitLock 是 Windows 上的防泄漏工具，配合 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核使用：可以用它内置的内核，也可以配合 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev)、Mihomo Party、FlClash、Clash Nyanpasu 等客户端。国内网站直连，海外流量统一从你选定的出口（例如住宅 IP）出去。部署全程在图形界面中完成，不需要编辑配置文件或输入命令。
 
 <p align="center">
-  <img src="docs/images/ui-main.png" alt="ClashGuard 主界面" width="760">
+  <img src="docs/images/ui-main.png" alt="ExitLock 主界面" width="760">
 </p>
 
-> ClashGuard 不是 Clash Verge 官方项目，不提供任何节点、订阅或住宅代理。
+> ExitLock 原名 ClashGuard（0.12.1 及以前）。它不提供任何节点、订阅或住宅代理，也不是 Clash Verge 的官方项目。
 
 ---
 
 ## 目录
 
+- [和普通代理客户端有什么不同](#和普通代理客户端有什么不同)
+- [适合谁，不适合谁](#适合谁不适合谁)
+- [快速开始](#快速开始)
 - [主要功能](#主要功能)
 - [工作原理](#工作原理)
 - [系统要求](#系统要求)
@@ -31,16 +34,57 @@ ClashGuard 是 Windows 上配合 Mihomo 内核使用的防泄漏工具，内核�
 - [验收](#验收)
 - [应急与回滚](#应急与回滚)
 - [部署后系统中的变更](#部署后系统中的变更)
+- [从 ClashGuard 升级](#从-clashguard-升级)
 - [从源码构建](#从源码构建)
 - [文档](#文档)
 - [已知限制](#已知限制)
+- [常见问题与反馈](#常见问题与反馈)
 - [免责声明](#免责声明)
+
+## 和普通代理客户端有什么不同
+
+普通代理客户端的目标是「连得上」；ExitLock 的目标是「绝不漏、出口固定、能证明」。打开 TUN 模式的普通客户端在下面这些情况会让真实 IP 出去，ExitLock 逐一堵上：
+
+| 情况 | 常见代理客户端（默认设置） | ExitLock |
+|---|---|---|
+| 节点、代理内核或虚拟网卡失效 | Windows 回落到物理网卡，程序直接用真实 IP 联网 | 整台电脑断网，直到代理恢复 |
+| 开机后、代理启动之前 | 这段时间用真实 IP | 过滤规则开机即生效，没有空窗期 |
+| 程序绑定物理网卡，或带有防火墙「允许」规则 | 可以绕过虚拟网卡 | 在 Windows 筛选平台（WFP）的最高权重子层拦截，防火墙规则绕不过去 |
+| DNS（含浏览器自带的安全 DNS） | 取决于配置，浏览器的 DoH 常常绕过 | fake-ip + 域名嗅探，关闭浏览器自带的安全 DNS，拦截虚拟网卡以外的 DNS，每 30 分钟实测 |
+| WebRTC、QUIC 等 UDP | 代理不支持的 UDP 常被改走直连 | 去海外的 UDP 一律拒绝，浏览器策略只经代理，每 5 分钟用 STUN 实测 |
+| IPv6 | 可能直接出去 | 关闭并拦截 |
+| 出口 IP 变了 | 不知道 | 弹出提醒；可让 Claude、ChatGPT、Gemini 暂停，确认新 IP 后再恢复 |
+| 怎么证明没漏 | 没有办法 | 内置验收（普通 9 项，破坏性 3 项）和 30 天保护记录 |
+
+## 适合谁，不适合谁
+
+**适合：**
+
+- 需要一个固定、干净的海外出口（例如住宅 IP）来使用 Claude、ChatGPT、Gemini 等对 IP 敏感的服务，不希望真实 IP 或机房 IP 混进来的人。
+- 在乎「代理断开的那一刻」的人：宁可断网，也不能漏。
+- 需要证据的人：每一项防护都能运行验收，每天的保护、断网、泄漏情况都有记录。
+
+**不适合：**
+
+- 需要海外 UDP 的场景：海外游戏、语音和视频通话（住宅 SOCKS5 只支持 TCP，去海外的 UDP 会被拒绝；国内 UDP 不受影响）。
+- macOS、Linux、手机：只支持 Windows 10 22H2 及以上、Windows 11。
+- 不能接受断网的电脑：代理有问题时 ExitLock 会让整台电脑断网（可以把个别程序设为直连，或暂停保护）。
+- 没有管理员权限的电脑（例如公司统一管理的电脑）。
+- 只想要一个更快、更省事的代理客户端：那样的话普通客户端更合适。
+
+## 快速开始
+
+1. 从 [Releases](https://github.com/liuyun-c/ExitLock-Windows/releases/latest) 下载 `ExitLock-v*.zip`，解压到 `D:\ExitLock` 这样的固定位置（文件夹名以 ExitLock 开头，不要放在桌面）。
+2. 双击 `ExitLock.exe`，按部署向导操作：选择代理内核和连接方式，粘贴节点，开启保护。约 10 分钟。
+3. 部署完成后，托盘盾牌为绿色即表示保护中。上不了网时先看[应急与回滚](#应急与回滚)；桌面上的「ExitLock 恢复网络」可以在任何时候关闭保护。
+
+详细步骤见[安装与部署](#安装与部署)。
 
 ## 主要功能
 
 **断网保护**
 
-- 基于 Windows 筛选平台（WFP）。过滤规则位于 ClashGuard 自己的最高权重子层，先于 Windows 防火墙判定：其他程序的防火墙放行规则绕不过它，关闭 Windows 防火墙也不影响它。
+- 基于 Windows 筛选平台（WFP）。过滤规则位于 ExitLock 自己的最高权重子层，先于 Windows 防火墙判定：其他程序的防火墙放行规则绕不过它，关闭 Windows 防火墙也不影响它。
 - 只放行虚拟网卡（TUN）、代理内核、本机回环、局域网和 DHCP，其余出站一律拦截，包括 TUN 以外的 DNS 查询。
 - 规则持久保存，并带有开机副本：从系统启动的第一刻起就生效，不存在开机后的空窗期。
 - 两个以 SYSTEM 身份运行的计划任务每分钟核对一次，规则缺失时自动补回。
@@ -65,12 +109,12 @@ ClashGuard 是 Windows 上配合 Mihomo 内核使用的防泄漏工具，内核�
 - 「连接」页：按程序列出 Clash 内核当前的连接，以及每个连接命中的规则和经过的节点；Claude、ChatGPT、Gemini 的连接没有经过住宅出口时标红。「查询网址」经代理端口访问一次指定网址，显示它实际的走向。
 - 出口 IP 变化后暂停 AI 服务：海外出口变为未确认过的 IP 时（住宅服务商更换了 IP，或切换了住宅），只拒绝 Claude、ChatGPT、Gemini 的连接，其他网站照常；核对 IP 类型和评分后，在概览点击「确认使用此 IP」恢复。已确认的 IP 以后不再暂停。可在设置中关闭，也可单独关闭某个服务。Gemini 只暂停其自身的网址，Google 搜索、账号登录等其他 Google 服务不受影响。
 - 时区：检查 Windows 时区（网页可通过浏览器读取）。台北时间与北京时间相同（UTC+8），网页读到的是 Asia/Taipei，视为正常；北京时间（Asia/Shanghai）时提供「改为台北时区」，时间显示不变。与出口所在地时区一致同样视为正常。
-- 住宅流量：ClashGuard 运行时统计经过住宅出口的流量（估算），「记录」页显示每天的用量。
+- 住宅流量：ExitLock 运行时统计经过住宅出口的流量（估算），「记录」页显示每天的用量。
 
 **节点管理**
 
 - 粘贴分享链接添加跳板节点（Hysteria2、VLESS + REALITY、Trojan、Shadowsocks、VMess、TUIC v5、AnyTLS），粘贴 `host:port:用户名:密码` 更换住宅出口。
-- 订阅导入：在添加跳板的输入框粘贴订阅地址（`https://`），ClashGuard 下载一次订阅（Clash 配置或 Base64 分享链接列表），勾选要添加的节点即可。ClashGuard 记住订阅地址和所选节点：托盘每天经代理检查一次订阅（设置中可关闭），所选跳板的设置有变化（如更换密码、端口）或已从订阅中删除时会通知；打开「管理节点」时同样会检查，改动列在下方，点击「保存并生效」后才写入（先经内核校验）。未勾选的节点不会自动加入；再次导入同一地址时，已在列表中的节点不会重复添加。
+- 订阅导入：在添加跳板的输入框粘贴订阅地址（`https://`），ExitLock 下载一次订阅（Clash 配置或 Base64 分享链接列表），勾选要添加的节点即可。ExitLock 记住订阅地址和所选节点：托盘每天经代理检查一次订阅（设置中可关闭），所选跳板的设置有变化（如更换密码、端口）或已从订阅中删除时会通知；打开「管理节点」时同样会检查，改动列在下方，点击「保存并生效」后才写入（先经内核校验）。未勾选的节点不会自动加入；再次导入同一地址时，已在列表中的节点不会重复添加。
 - 支持多个住宅出口、跳板与住宅测速、在三种连接方式之间切换。保存前用 Mihomo 内核校验，无需关闭断网保护。
 - 跳板自动切换：有两个以上跳板时，可让当前跳板失效时按顺序换用下一个；住宅出口不变，网站看到的 IP 也不变（直连模式下不可用）。
 - 省流（仅链式代理）：YouTube、Netflix、Steam 下载、GitHub 下载等视频和下载网站只经过跳板、不经过住宅，节省住宅流量；这些网站看到的是跳板的 IP，AI 服务和其他网站不受影响。
@@ -84,7 +128,7 @@ ClashGuard 是 Windows 上配合 Mihomo 内核使用的防泄漏工具，内核�
 - Clash Verge 自动更新后，托盘程序等它运行稳定，在后台运行一次普通验收 1-9 并通知结果（更新有时会关闭虚拟网卡或服务模式）。可在设置中关闭。
 - 一键关闭与开启保护、恢复到部署前、桌面「恢复网络」快捷方式、导出脱敏的诊断包、在线检查和安装更新（安装前核对发布者签名，未签名或签名不符的版本不会安装）。
 - 界面支持中文和英文，默认跟随 Windows 的显示语言，可在「设置 → 语言」中切换。
-- 程序文件夹只允许管理员、系统和当前用户修改：ClashGuard 会以管理员身份运行其中的脚本，其他账户能改动它就能借机提权。部署和开启保护时自动收紧，设置中也可以手动收紧。
+- 程序文件夹只允许管理员、系统和当前用户修改：ExitLock 会以管理员身份运行其中的脚本，其他账户能改动它就能借机提权。部署和开启保护时自动收紧，设置中也可以手动收紧。
 
 ## 工作原理
 
@@ -101,9 +145,9 @@ ClashGuard 是 Windows 上配合 Mihomo 内核使用的防泄漏工具，内核�
    → 代理或 TUN 失效时，普通程序直接断网，而不是回落到真实 IP
 ```
 
-单靠 TUN 只能把默认路由指向虚拟网卡，无法处理「出不去」的情况。ClashGuard 针对以下几类泄漏分别处理：
+单靠 TUN 只能把默认路由指向虚拟网卡，无法处理「出不去」的情况。ExitLock 针对以下几类泄漏分别处理：
 
-| 泄漏途径 | 发生的情况 | ClashGuard 的处理 |
+| 泄漏途径 | 发生的情况 | ExitLock 的处理 |
 |---|---|---|
 | 代理或 TUN 失效 | Windows 回落到物理网卡的默认路由，程序用真实 IP 联网 | 断网保护拦截 TUN 以外的全部出站 |
 | 防火墙放行规则 | 远程控制、商店应用等自带的「允许」规则优先于「默认阻止」 | 过滤规则位于最高权重的独立子层，先于 Windows 防火墙判定 |
@@ -119,7 +163,7 @@ ClashGuard 是 Windows 上配合 Mihomo 内核使用的防泄漏工具，内核�
 |---|---|
 | 操作系统 | Windows 11，或 Windows 10 22H2 及以上（所需的 .NET Framework 4.8 和 WebView2 运行库为系统自带） |
 | 权限 | 管理员账号：部署、开启或关闭断网保护时会请求管理员确认（UAC） |
-| 代理内核 | 以下任选其一（见[代理内核](#代理内核)）：Clash Verge Rev 2.x（服务模式，未安装时部署向导可以通过 winget 安装）；ClashGuard 内置内核；Mihomo Party、FlClash、Clash Nyanpasu 等使用 Mihomo 内核的客户端 |
+| 代理内核 | 以下任选其一（见[代理内核](#代理内核)）：Clash Verge Rev 2.x（服务模式，未安装时部署向导可以通过 winget 安装）；ExitLock 内置内核；Mihomo Party、FlClash、Clash Nyanpasu 等使用 Mihomo 内核的客户端 |
 | 节点 | 跳板节点的分享链接，和/或住宅 SOCKS5（`host:port:用户名:密码`，只使用 TCP），视连接方式而定 |
 
 部署前请退出 v2rayN 等不使用的代理软件，它们的虚拟网卡和系统代理会与所选内核冲突。
@@ -144,14 +188,14 @@ ClashGuard 是 Windows 上配合 Mihomo 内核使用的防泄漏工具，内核�
 
 | 内核 | 说明 |
 |---|---|
-| 内置内核（默认） | 无需安装其他代理软件。发布包附带 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核（`core\clashguard-mihomo.exe`，ARM 版 Windows 使用 `core\arm64\` 中的 arm64 版本，GPL-3.0），部署时安装到 `C:\Program Files\ClashGuard\core`，由计划任务 ClashGuardCore 在开机时以系统身份运行，虚拟网卡名为 ClashGuard，配置在 `C:\ProgramData\ClashGuard\core`。节点在「管理节点」中维护。「设置 → 代理内核」中可以重启内核、检查内核更新：新版本从 MetaCubeX/mihomo 的 GitHub 发布页下载，核对 SHA-256 并用新内核校验配置后才替换，失败时保留原内核。|
-| Clash Verge Rev | ClashGuard 把分流配置写入 Clash Verge，由 Clash Verge 服务运行内核。支持全部功能，包括破坏性验收和 Clash Verge 更新后的自动验收。 |
-| 其他客户端 | Mihomo Party、FlClash、Clash Nyanpasu 等使用 Mihomo 内核的客户端。部署前打开该客户端并开启虚拟网卡（TUN）模式，向导识别其内核后，断网保护只放行这个内核。节点和分流规则在该客户端中管理，ClashGuard 不修改其配置，向导跳过「连接方式」和「节点信息」。破坏性验收仅支持 Clash Verge Rev。 |
+| 内置内核（默认） | 无需安装其他代理软件。发布包附带 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核（`core\exitlock-mihomo.exe`，ARM 版 Windows 使用 `core\arm64\` 中的 arm64 版本，GPL-3.0），部署时安装到 `C:\Program Files\ExitLock\core`，由计划任务 ExitLockCore 在开机时以系统身份运行，虚拟网卡名为 ExitLock，配置在 `C:\ProgramData\ExitLock\core`。节点在「管理节点」中维护。「设置 → 代理内核」中可以重启内核、检查内核更新：新版本从 MetaCubeX/mihomo 的 GitHub 发布页下载，核对 SHA-256 并用新内核校验配置后才替换，失败时保留原内核。|
+| Clash Verge Rev | ExitLock 把分流配置写入 Clash Verge，由 Clash Verge 服务运行内核。支持全部功能，包括破坏性验收和 Clash Verge 更新后的自动验收。 |
+| 其他客户端 | Mihomo Party、FlClash、Clash Nyanpasu 等使用 Mihomo 内核的客户端。部署前打开该客户端并开启虚拟网卡（TUN）模式，向导识别其内核后，断网保护只放行这个内核。节点和分流规则在该客户端中管理，ExitLock 不修改其配置，向导跳过「连接方式」和「节点信息」。破坏性验收仅支持 Clash Verge Rev。 |
 
 ## 安装与部署
 
-1. 从 [Releases](https://github.com/liuyun-c/ClashGuard-Windows/releases/latest) 下载 `ClashGuard-v*.zip`，解压到 `D:\ClashGuard` 这类固定位置，单独一个文件夹，名字以 ClashGuard 开头。请勿放在桌面：部分安全软件会限制桌面上的程序及其启动的脚本。部署时会收紧这个文件夹的权限，只允许管理员、系统和你的账户修改。
-2. 双击 `ClashGuard.exe`。程序没有代码签名，如出现 SmartScreen 提示，选择「更多信息 → 仍要运行」。
+1. 从 [Releases](https://github.com/liuyun-c/ExitLock-Windows/releases/latest) 下载 `ExitLock-v*.zip`，解压到 `D:\ExitLock` 这类固定位置，单独一个文件夹，名字以 ExitLock 开头。请勿放在桌面：部分安全软件会限制桌面上的程序及其启动的脚本。部署时会收紧这个文件夹的权限，只允许管理员、系统和你的账户修改。
+2. 双击 `ExitLock.exe`。程序没有代码签名，如出现 SmartScreen 提示，选择「更多信息 → 仍要运行」。
 3. 首次运行会打开部署向导，按页面提示完成以下步骤，全程约 10 分钟：
 
    | 步骤 | 内容 |
@@ -174,7 +218,7 @@ ClashGuard 是 Windows 上配合 Mihomo 内核使用的防泄漏工具，内核�
 
 ## 日常使用
 
-ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
+ExitLock 常驻系统托盘，盾牌图标的颜色表示当前状态：
 
 | 图标 | 含义 |
 |---|---|
@@ -204,15 +248,15 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 
 **直连程序**：断网保护会拦截所有绕过代理的连接，ToDesk、Steam 这类需要直接联网的程序因此可能无法使用。在概览的「直连程序」卡片中点击「添加程序…」选择它的 `.exe`，即可单独放行：该程序将绕过代理、使用真实 IP 联网，其他程序仍受保护。放行按程序路径匹配；Windows 自带的程序（如 svchost.exe、powershell.exe）会替很多程序联网，不能设为直连。添加和移除都需要管理员确认，列表在关闭再开启保护、开机和自愈时都会保留。
 
-**记录**：按天显示最近 30 天的状态，点击某一天可查看当天 0 点到 24 点的时间轴，运行时长、断网次数、IP 泄漏次数和出口 IP 变化次数，以及当天的事件：断网和恢复、暂停、出口 IP 变化、Clash Verge 和 ClashGuard 的更新、验收和其他操作的结果（可直接打开对应日志）、自愈任务的修复、断网保护拦截的连接。页面下方按程序汇总最近 30 天被拦截的连接，并显示出口质量（每天的中位延迟和检查失败次数）和住宅流量（每天经过住宅出口的流量）。拦截记录由自愈任务写入 `C:\Program Files\ClashGuard\blocked.log`，出口质量记录在 `%APPDATA%\ClashGuard\exit-quality.log`，住宅流量记录在 `%APPDATA%\ClashGuard\residential-traffic.txt`，其余事件由已有的日志整理而来。
+**记录**：按天显示最近 30 天的状态，点击某一天可查看当天 0 点到 24 点的时间轴，运行时长、断网次数、IP 泄漏次数和出口 IP 变化次数，以及当天的事件：断网和恢复、暂停、出口 IP 变化、Clash Verge 和 ExitLock 的更新、验收和其他操作的结果（可直接打开对应日志）、自愈任务的修复、断网保护拦截的连接。页面下方按程序汇总最近 30 天被拦截的连接，并显示出口质量（每天的中位延迟和检查失败次数）和住宅流量（每天经过住宅出口的流量）。拦截记录由自愈任务写入 `C:\Program Files\ExitLock\blocked.log`，出口质量记录在 `%APPDATA%\ExitLock\exit-quality.log`，住宅流量记录在 `%APPDATA%\ExitLock\residential-traffic.txt`，其余事件由已有的日志整理而来。
 
 **侧边栏状态**：侧边栏底部始终显示当前的保护状态和海外出口，切换到其他页面时也能看到；点击它回到概览。
 
-关闭主窗口后程序继续在托盘运行；右键托盘图标选择「退出 ClashGuard」才会退出。托盘程序以普通权限运行，需要管理员权限的操作会单独请求 UAC。断网保护由系统计划任务维持，即使托盘程序未运行也始终有效。
+关闭主窗口后程序继续在托盘运行；右键托盘图标选择「退出 ExitLock」才会退出。托盘程序以普通权限运行，需要管理员权限的操作会单独请求 UAC。断网保护由系统计划任务维持，即使托盘程序未运行也始终有效。
 
-断网保护只放行经过 Clash Verge 的流量。从托盘退出 Clash Verge 后（界面和内核都已退出），自愈任务约 1-2 分钟后自动放行，所有程序直接用真实 IP 上网；重新打开 Clash Verge，1 分钟内自动恢复保护，不用手动关闭再开启。以下情况照常断网：Clash Verge 开着但代理断线或内核崩溃、Clash Verge 正在安装或更新、刚登录 Windows 的 2 分钟内（留给 Clash Verge 自启动）。注意：直连期间没关掉的 Claude 网页或桌面版也会用真实 IP 连接。想让 Clash Verge 退出后也保持断网，在「设置 → 部署」关闭「退出 Clash Verge 后直接联网」（会弹出管理员确认）。保护开着时选择「退出 ClashGuard」，会提示选择「关闭保护并退出」或「保持保护并退出」：「关闭保护并退出」会同时退出 Clash Verge（和从它的托盘菜单退出一样，由它自己停止内核；内核仍由服务留在后台时，关掉它的虚拟网卡），之后所有程序直接上网。注意：只关 Clash Verge 的窗口时，内核仍由 Clash Verge 服务在后台运行，流量照常走代理，概览的虚拟网卡一栏会显示「界面已关，内核仍在运行」。从托盘或概览重新开启保护约需 10 秒（Clash Verge 没在运行时要先启动它，再多几秒），普通验收随后在后台运行（约 1 分钟，不会断网），有未通过的项目会提醒。Clash Verge 没有运行时，概览会直接说明原因，并提供「打开 Clash Verge」按钮。
+断网保护只放行经过 Clash Verge 的流量。从托盘退出 Clash Verge 后（界面和内核都已退出），自愈任务约 1-2 分钟后自动放行，所有程序直接用真实 IP 上网；重新打开 Clash Verge，1 分钟内自动恢复保护，不用手动关闭再开启。以下情况照常断网：Clash Verge 开着但代理断线或内核崩溃、Clash Verge 正在安装或更新、刚登录 Windows 的 2 分钟内（留给 Clash Verge 自启动）。注意：直连期间没关掉的 Claude 网页或桌面版也会用真实 IP 连接。想让 Clash Verge 退出后也保持断网，在「设置 → 部署」关闭「退出 Clash Verge 后直接联网」（会弹出管理员确认）。保护开着时选择「退出 ExitLock」，会提示选择「关闭保护并退出」或「保持保护并退出」：「关闭保护并退出」会同时退出 Clash Verge（和从它的托盘菜单退出一样，由它自己停止内核；内核仍由服务留在后台时，关掉它的虚拟网卡），之后所有程序直接上网。注意：只关 Clash Verge 的窗口时，内核仍由 Clash Verge 服务在后台运行，流量照常走代理，概览的虚拟网卡一栏会显示「界面已关，内核仍在运行」。从托盘或概览重新开启保护约需 10 秒（Clash Verge 没在运行时要先启动它，再多几秒），普通验收随后在后台运行（约 1 分钟，不会断网），有未通过的项目会提醒。Clash Verge 没有运行时，概览会直接说明原因，并提供「打开 Clash Verge」按钮。
 
-自愈任务和应急脚本复制在 `C:\Program Files\ClashGuard\`，更新 ClashGuard 不会替换它们；概览发现它们比当前版本旧时，会提供「更新自愈任务」按钮（需要管理员确认，保护不中断）。自愈任务每分钟检查一次，Clash Verge 服务停止超过 90 秒时会把它重新启动。
+自愈任务和应急脚本复制在 `C:\Program Files\ExitLock\`，更新 ExitLock 不会替换它们；概览发现它们比当前版本旧时，会提供「更新自愈任务」按钮（需要管理员确认，保护不中断）。自愈任务每分钟检查一次，Clash Verge 服务停止超过 90 秒时会把它重新启动。
 
 ## 检测项目与隐私
 
@@ -230,10 +274,10 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 | 版本更新 | GitHub API | 每天一次，可在设置中关闭 |
 
 - 所有检测请求都经过代理发出，第三方服务只能看到出口 IP，也就是任何网站都能看到的那个地址。
-- ip.net.coffee 的检测页会把它查到的 IP（包括国内 IP）回传给网站；在 ClashGuard 中打开时，这个回传请求会被拦截。
+- ip.net.coffee 的检测页会把它查到的 IP（包括国内 IP）回传给网站；在 ExitLock 中打开时，这个回传请求会被拦截。
 - 内嵌检测页中的 WebRTC 只允许经中继（TURN）连接，效果与部署时为浏览器做的设置相同。
 - 「出口质量」使用每分钟一次的海外出口检测结果，不另外发出请求；「住宅流量」只读取本机 Clash 内核的连接列表；时区检查使用 ip-api.com 查询结果中的出口所在地时区，不另外发出请求。「连接」页只读取本机 Clash 内核的连接列表；「查询网址」会经代理向该网址建立一次连接（只完成代理握手，不发送请求内容）。
-- 日志、运行记录和「保护记录」只保存在本机（保留 31 天）。迁移文件包含节点和住宅的账号密码，使用导出时设置的密码加密（PBKDF2-SHA256 + AES-256，带完整性校验），ClashGuard 不保存该密码。导出的诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段。
+- 日志、运行记录和「保护记录」只保存在本机（保留 31 天）。迁移文件包含节点和住宅的账号密码，使用导出时设置的密码加密（PBKDF2-SHA256 + AES-256，带完整性校验），ExitLock 不保存该密码。导出的诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段。
 
 ## 验收
 
@@ -258,12 +302,12 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 
 ## 应急与回滚
 
-开着 ClashGuard 无法上网时，多数是代理本身出了问题，断网保护正在正常工作。请依次尝试：
+开着 ExitLock 无法上网时，多数是代理本身出了问题，断网保护正在正常工作。请依次尝试：
 
 1. 打开 Clash Verge，等待约 1 分钟。
 2. 在主界面关闭「断网保护」开关。
-3. 托盘程序无法打开时，双击桌面上的「ClashGuard 恢复网络」。
-4. 脚本无法运行时，运行 `ClashGuard.exe --wfp-remove`。
+3. 托盘程序无法打开时，双击桌面上的「ExitLock 恢复网络」。
+4. 脚本无法运行时，运行 `ExitLock.exe --wfp-remove`。
 
 完整步骤（包括全部手动命令）见 [`docs/emergency.md`](docs/emergency.md)，建议部署后拍照保存。
 
@@ -271,44 +315,54 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 
 ```powershell
 # 关闭断网保护（Clash Verge 继续使用）
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\off.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ExitLock\off.ps1"
 
 # 恢复到部署前（原来使用 v2rayN 的会切换回 v2rayN）
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\restore.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ExitLock\restore.ps1"
 ```
 
 ## 部署后系统中的变更
 
 | 位置 | 内容 |
 |---|---|
-| `C:\Program Files\ClashGuard\` | 自愈任务、关闭和恢复所用的脚本（`watchdog.ps1`、`off.ps1`、`restore.ps1`、`acceptance.ps1`、`wfp.cs`），首次备份的位置记录 `backup-path.txt`，直连程序列表 `direct-apps.txt`，以及各项日志 |
-| Windows 筛选平台 | ClashGuard 子层和其中的 22 条持久过滤规则，另有 22 条开机副本；设置了直连程序时再加 4 条放行规则及其开机副本。为生成拦截记录，网络事件收集（`FWPM_ENGINE_COLLECT_NET_EVENTS`，Windows 默认开启）若被关闭，自愈任务会将其开启，恢复到部署前时再关闭 |
-| 计划任务 | `ClashGuard`（每分钟）、`ClashGuardRepair`（每 5 分钟及开机时），以 SYSTEM 身份运行 |
+| `C:\Program Files\ExitLock\` | 自愈任务、关闭和恢复所用的脚本（`watchdog.ps1`、`off.ps1`、`restore.ps1`、`acceptance.ps1`、`wfp.cs`），首次备份的位置记录 `backup-path.txt`，直连程序列表 `direct-apps.txt`，以及各项日志 |
+| Windows 筛选平台 | ExitLock 子层和其中的 22 条持久过滤规则，另有 22 条开机副本；设置了直连程序时再加 4 条放行规则及其开机副本。为生成拦截记录，网络事件收集（`FWPM_ENGINE_COLLECT_NET_EVENTS`，Windows 默认开启）若被关闭，自愈任务会将其开启，恢复到部署前时再关闭 |
+| 计划任务 | `ExitLock`（每分钟）、`ExitLockRepair`（每 5 分钟及开机时），以 SYSTEM 身份运行；使用内置内核时另有 `ExitLockCore` |
 | Clash Verge | 配置 `guard` 设为当前；TUN、服务模式、开机自启开启；DNS 覆写、IPv6 关闭 |
-| 注册表 | Chrome 策略 `WebRtcIPHandling`、Edge 策略 `WebRtcLocalhostIpHandling`；Clash Verge 与 ClashGuard 的开机自启 |
-| Firefox | 每个配置文件的 `user.js` 末尾加一段 `media.peerconnection.ice.relay_only`（以 ClashGuard 注释标记，保留文件中原有的内容） |
-| 桌面 | 「ClashGuard 恢复网络」快捷方式 |
-| 程序文件夹（如 `D:\ClashGuard`） | 权限改为管理员和 SYSTEM 完全控制、当前用户可修改、其他账户只读（不再继承上级文件夹的权限）；只改名字以 ClashGuard 开头、且只有发布包内容的文件夹 |
-| `%USERPROFILE%\clash-guard-backup\` | 部署前的完整备份，以及该备份专用的 `restore.ps1` |
-| `%APPDATA%\ClashGuard\` | 托盘程序的日志、验收与操作记录、保护记录和出口质量记录（最近 31 天）、住宅流量记录、已确认的出口 IP |
+| 注册表 | Chrome 策略 `WebRtcIPHandling`、Edge 策略 `WebRtcLocalhostIpHandling`，两者的 `DnsOverHttpsMode=off`；Clash Verge 与 ExitLock 的开机自启 |
+| Firefox | 每个配置文件的 `user.js` 末尾加一段 `media.peerconnection.ice.relay_only` 和 `network.trr.mode=5`（以 ExitLock 注释标记，保留文件中原有的内容） |
+| 桌面 | 「ExitLock 恢复网络」快捷方式 |
+| 程序文件夹（如 `D:\ExitLock`） | 权限改为管理员和 SYSTEM 完全控制、当前用户可修改、其他账户只读（不再继承上级文件夹的权限）；只改名字以 ExitLock 开头、且只有发布包内容的文件夹 |
+| `%USERPROFILE%\exitlock-backup\` | 部署前的完整备份，以及该备份专用的 `restore.ps1` |
+| `%APPDATA%\ExitLock\` | 托盘程序的日志、验收与操作记录、保护记录和出口质量记录（最近 31 天）、住宅流量记录、已确认的出口 IP |
 
-ClashGuard 不修改 Windows 防火墙。0.4 及更早的版本使用 Windows 防火墙实现断网保护；在 0.5 中关闭再重新开启保护，旧版改动的防火墙设置会被还原，并换用 WFP 方案。
+ExitLock 不修改 Windows 防火墙。0.4 及更早的版本使用 Windows 防火墙实现断网保护；在 0.5 中关闭再重新开启保护，旧版改动的防火墙设置会被还原，并换用 WFP 方案。
+
+## 从 ClashGuard 升级
+
+ExitLock 0.13 之前叫 ClashGuard。旧版的自动更新找不到改名后的发布包，请手动下载新版：
+
+1. 下载 `ExitLock-v*.zip`，解压到新文件夹（例如 `D:\ExitLock`），运行 `ExitLock.exe`。旧的托盘程序会自动退出。
+2. ExitLock 检测到旧版的安装，会询问是否接管。选择「接管」并在管理员确认中选择「是」，约半分钟。
+3. 接管时：计划任务 `ClashGuard*` 换成 `ExitLock*`，`C:\Program Files\ClashGuard`、`C:\ProgramData\ClashGuard` 改名为 `...\ExitLock`，内置内核及其虚拟网卡改用新名字，桌面快捷方式换成「ExitLock 恢复网络」，开机自启改为指向 ExitLock。节点、直连程序、设置、保护记录和首次部署前的备份全部保留，不需要重新部署。
+4. 断网保护的过滤规则在整个过程中一直生效：内核切换的几秒内会断网，但不会经真实 IP 联网。
+5. 确认一切正常后，可以删除旧的程序文件夹（例如 `D:\ClashGuard-v0.12.1`）。
 
 ## 从源码构建
 
 需要 [.NET SDK](https://dotnet.microsoft.com/download)（目标框架为 .NET Framework 4.8）：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1      # 生成 dist\ClashGuard\ 和 zip
+powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1      # 生成 dist\ExitLock\ 和 zip
 powershell -NoProfile -ExecutionPolicy Bypass -File app\test.ps1       # 回归测试
 powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1 # 用示例数据重新生成截图
 ```
 
-每次推送都会由 GitHub Actions 编译并运行回归测试；推送 `v*` 标签时自动打包并上传到对应的 Release。发布前，维护者在本机用自己的私钥运行 `app\sign-release.ps1 -Tag vX.Y.Z`，为 zip 生成签名文件并上传；应用内更新只安装签名有效的版本。如有代码签名证书，构建前设置 `CLASHGUARD_SIGN_PFX`（.pfx 文件）和 `CLASHGUARD_SIGN_PASSWORD`，`build.ps1` 会用 signtool（Windows SDK）为 ClashGuard.exe 本身签名，SmartScreen 便不再警告；未设置时 exe 保持未签名。
+每次推送都会由 GitHub Actions 编译并运行回归测试；推送 `v*` 标签时自动打包并上传到对应的 Release。发布前，维护者在本机用自己的私钥运行 `app\sign-release.ps1 -Tag vX.Y.Z`，为 zip 生成签名文件并上传；应用内更新只安装签名有效的版本。如有代码签名证书，构建前设置 `EXITLOCK_SIGN_PFX`（.pfx 文件）和 `EXITLOCK_SIGN_PASSWORD`，`build.ps1` 会用 signtool（Windows SDK）为 ExitLock.exe 本身签名，SmartScreen 便不再警告；未设置时 exe 保持未签名。
 
 ```
-ClashGuard-Windows/
-├─ app/        托盘程序 ClashGuard.exe（C#，.NET Framework 4.8）、构建与测试脚本
+ExitLock-Windows/
+├─ app/        托盘程序 ExitLock.exe（C#，.NET Framework 4.8）、构建与测试脚本
 ├─ scripts/    部署、断网保护（wfp.cs）、自愈、关闭、恢复与验收脚本
 ├─ config/     分流配置模板（链式代理 / 只用住宅），所有凭据均为占位符
 └─ docs/       设计说明、手动安装、验收说明、断网急救
@@ -323,6 +377,7 @@ ClashGuard-Windows/
 | [`docs/manual.md`](docs/manual.md) | 手动操作、添加跳板与更换住宅 |
 | [`docs/acceptance.md`](docs/acceptance.md) | 普通验收、破坏性验收与 DNS 泄漏检测的判定方法 |
 | [`docs/emergency.md`](docs/emergency.md) | 断网急救 |
+| [`docs/FAQ.md`](docs/FAQ.md) | 常见问题 |
 
 ## 已知限制
 
@@ -332,6 +387,12 @@ ClashGuard-Windows/
 - 住宅代理只支持 TCP，去海外的 UDP 一律拒绝：海外游戏、语音和视频通话等必须使用 UDP 的功能不可用（浏览器会自动改用 TCP，国内 UDP 不受影响）。
 - 发布的 exe 暂无代码签名（需要购买证书；配置证书后 `build.ps1` 会自动签名），首次运行可能出现 SmartScreen 提示。
 - 内嵌的 IP 检测页面需要 WebView2 运行库；缺少时只有这几个页面无法显示。
+
+## 常见问题与反馈
+
+常见问题（上不了网、某个程序不能用、杀毒软件提示、出口 IP 变化、卸载等）见 [`docs/FAQ.md`](docs/FAQ.md)。
+
+遇到问题请[提交 Issue](https://github.com/liuyun-c/ExitLock-Windows/issues/new/choose)，并附上诊断包：主界面「遇到问题 → 导出诊断包」。诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段；上传前也可以自己打开检查。
 
 ## 免责声明
 

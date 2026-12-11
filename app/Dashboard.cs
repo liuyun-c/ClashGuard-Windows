@@ -5,7 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     // The main window's own pieces: the side bar and its items, the status banner with its
     // route map, the three sites' scores under it and the "who sees what" rows.

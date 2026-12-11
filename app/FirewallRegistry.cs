@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using Microsoft.Win32;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// Reads the local firewall policy store straight from the registry. Used when
@@ -12,6 +12,12 @@ namespace ClashGuard
     static class FirewallRegistry
     {
         const string Root = @"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy";
+
+        /// <summary>
+        /// The rule groups of the Windows Firewall kill switch of 0.4 and earlier, when the program was
+        /// called ClashGuard. Only found to report and remove leftovers; nothing creates them now.
+        /// </summary>
+        public const string LegacyGroup = "ClashGuard", LegacyRepairGroup = "ClashGuardRepair";
 
         public sealed class Profile
         {
@@ -68,7 +74,7 @@ namespace ClashGuard
                     string raw = k.GetValue(valueName) as string;
                     if (raw == null) continue;
                     var r = new Rule { Raw = raw };
-                    // v2.xx|Action=Allow|Active=TRUE|Dir=Out|App=...|Name=...|EmbedCtxt=ClashGuard|
+                    // v2.xx|Action=Allow|Active=TRUE|Dir=Out|App=...|Name=...|EmbedCtxt=ExitLock|
                     foreach (string part in raw.Split('|'))
                     {
                         int eq = part.IndexOf('=');
@@ -106,8 +112,8 @@ namespace ClashGuard
             int guard = 0, other = 0;
             foreach (Rule r in Rules())
             {
-                if (r.Group == "ClashGuard") guard++;
-                else if (r.Outbound && r.Allow && r.Active && r.Group != "ClashGuardRepair") other++;
+                if (r.Group == LegacyGroup) guard++;
+                else if (r.Outbound && r.Allow && r.Active && r.Group != LegacyRepairGroup) other++;
             }
             s.GuardRules = guard;
             s.OtherOutboundAllow = other;

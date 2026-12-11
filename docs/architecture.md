@@ -41,7 +41,7 @@
  │          │                     Jump 组（HY2 / VLESS…）             │
  │          ▼                         ▼                             │
  │   ════ 物理网卡 WLAN / 以太网 ════════════════════                 │
- │   ④ WFP 断网保护（ClashGuard 子层，先于 Windows 防火墙判定）        │
+ │   ④ WFP 断网保护（ExitLock 子层，先于 Windows 防火墙判定）        │
  │      只放行：Mihomo/服务 exe、经 Meta 的流量、loopback、LAN、DHCP      │
  └──────────────────────────────────────────────────────────────────┘
           │ 国内站看到：家宽 IP          │ 海外站看到：住宅 IP
@@ -76,8 +76,8 @@ rules:
 
 - **⑤ 在 ⑥ 前面**：国内名单里混着一些海外统计/广告域名（`googletagmanager`、`doubleclick` 等），如果国内名单先命中，这些请求会用国内 IP 发出去，而它们恰恰是跨站追踪的那一批。
 - **③ 住宅服务器走 Jump**：如果本机有程序（例如 AdsPower 之类指纹浏览器）自己直接连住宅 SOCKS5，这个连接的目标是住宅服务器 IP，它会落到 ⑦ `MATCH,Overseas`，也就是“经住宅代理去连住宅代理自己”，表现为 TCP 能连、SOCKS5 握手立刻被关。单独给它一条走 `Jump` 的规则就好了。
-- **① 指向各服务的组**：Claude、ChatGPT、Gemini 各有一个同名的 select 组，成员只有 `Overseas` 和 `REJECT`，平时选 `Overseas`，与直接写 `Overseas` 没有区别。托盘程序发现海外出口变成了没确认过的 IP 时，经内核 API 把设置中选择的服务的组切到 `REJECT`，并关闭这些服务已有的连接；在概览点击「确认使用此 IP」后切回。其他网站不受影响。确认过的 IP 记在 `%APPDATA%\ClashGuard\confirmed-ips.txt`（第一次看到的 IP 自动算确认过）。内核记住组的选择（store-selected），所以内核重启后仍是 `REJECT`；托盘程序每次出口检查都核对一遍，不一致就改回来。没有这个组的旧配置，在「管理节点」中会作为待保存的改动自动加上（`ProfileEditor.AddAiGates`；0.9 的配置只有 Claude 组，ChatGPT 和 Gemini 的组和规则也这样补上，规则插在 Claude 规则之后）。验收 4 接受 `Claude[住宅]` 这样的链路。Gemini 只包含其自身的网址（`gemini.google.com`、`aistudio.google.com`、`generativelanguage.googleapis.com` 等），Google 搜索和账号登录仍走 ⑤。
-- **省流（可选，仅链式代理）**：在「管理节点」开启后，在 ⑤ 前面插入一组 `DOMAIN-SUFFIX,<视频/下载域名>,Jump`（以 `# ClashGuard saver` 注释标记，`ProfileEditor.SaverDomains`），这些网站只经过跳板、不消耗住宅流量，看到的是跳板的 IP。切到只用住宅时自动移除。
+- **① 指向各服务的组**：Claude、ChatGPT、Gemini 各有一个同名的 select 组，成员只有 `Overseas` 和 `REJECT`，平时选 `Overseas`，与直接写 `Overseas` 没有区别。托盘程序发现海外出口变成了没确认过的 IP 时，经内核 API 把设置中选择的服务的组切到 `REJECT`，并关闭这些服务已有的连接；在概览点击「确认使用此 IP」后切回。其他网站不受影响。确认过的 IP 记在 `%APPDATA%\ExitLock\confirmed-ips.txt`（第一次看到的 IP 自动算确认过）。内核记住组的选择（store-selected），所以内核重启后仍是 `REJECT`；托盘程序每次出口检查都核对一遍，不一致就改回来。没有这个组的旧配置，在「管理节点」中会作为待保存的改动自动加上（`ProfileEditor.AddAiGates`；0.9 的配置只有 Claude 组，ChatGPT 和 Gemini 的组和规则也这样补上，规则插在 Claude 规则之后）。验收 4 接受 `Claude[住宅]` 这样的链路。Gemini 只包含其自身的网址（`gemini.google.com`、`aistudio.google.com`、`generativelanguage.googleapis.com` 等），Google 搜索和账号登录仍走 ⑤。
+- **省流（可选，仅链式代理）**：在「管理节点」开启后，在 ⑤ 前面插入一组 `DOMAIN-SUFFIX,<视频/下载域名>,Jump`（以 `# ExitLock saver` 注释标记，`ProfileEditor.SaverDomains`），这些网站只经过跳板、不消耗住宅流量，看到的是跳板的 IP。切到只用住宅时自动移除。
 - **`no-resolve`**：IP 类规则遇到域名时不去本地解析，避免为了匹配规则而发出一次 DNS 查询。
 - **`Overseas` 组里只有住宅代理，没有 DIRECT**：所以住宅或跳板挂了，海外请求直接失败，而不是悄悄换成直连（验收 9 就是在验证这一点）。
 - **⑧ UDP 规则**：“第一条命中生效”对 UDP 有例外。规则指向的代理不支持 UDP（住宅是 `udp: false`）时，Mihomo 跳过这条规则继续往下找，全部跳过后用 `DIRECT`（`tunnel/tunnel.go` 的 `match()`）。没有 ⑧ 的话，去海外的 UDP 会跳过 ① ⑤ ⑦，由内核用真实 IP 直连送出；内核本身是断网保护放行的，拦不住。实测海外 STUN 看到的是家宽 IP。所以 ⑤ 前面先拒掉命中海外名单的 UDP，`MATCH` 前面拒掉剩下的 UDP；国内 UDP 在中间的国内规则里已经直连了，不受影响。NTP（123 端口）放在最前面直连，否则 Windows 对时会失败、时钟慢慢跑偏。验收 12 检查这一项。
@@ -136,9 +136,9 @@ rules:
 
 ### 内置内核与其他客户端（`scripts/corehost.ps1`、`scripts/core_install.ps1`）
 
-- 所用的内核记在 `C:\Program Files\ClashGuard\core-host.txt`（只有管理员能改）：`kind=builtin` 是内置内核，`kind=client` 是其他客户端，没有这个文件就是 Clash Verge。各脚本经 `corehost.ps1` 读取它，托盘程序经 `CoreHost.cs` 读取：断网保护放行的程序（`allow=`）、TUN 网卡名、代理端口、控制接口和要等待的进程都以它为准。
-- **内置内核**：`core_install.ps1` 把发布包中的 `core\clashguard-mihomo.exe` 复制到 `C:\Program Files\ClashGuard\core`，配置写在 `C:\ProgramData\ClashGuard\core\config.yaml`（由 `profile.yaml` 加上代理端口、TUN 网卡名 `ClashGuard` 和控制接口生成；控制接口只监听 `127.0.0.1:47897`，带随机密钥），并注册开机启动的 SYSTEM 计划任务 `ClashGuardCore`。更新内核时新文件先放在 `.new`，核对 SHA-256、用新内核 `-t` 校验配置后才替换，失败则保留旧内核。自愈任务把内核未运行视同服务停止，90 秒后启动该任务（第 7 节第 4 步）。
-- **其他客户端**：`core_install.ps1 -Client` 从正在运行的进程中找到 Mihomo Party、FlClash、Clash Nyanpasu 的内核，按其命令行（`-d`、`-f`、控制管道）读取配置所在位置，记下内核路径；断网保护只放行这个内核。ClashGuard 不修改它的配置。客户端的界面和内核都退出后，按第 7 节第 2 步与 Clash Verge 相同处理。
+- 所用的内核记在 `C:\Program Files\ExitLock\core-host.txt`（只有管理员能改）：`kind=builtin` 是内置内核，`kind=client` 是其他客户端，没有这个文件就是 Clash Verge。各脚本经 `corehost.ps1` 读取它，托盘程序经 `CoreHost.cs` 读取：断网保护放行的程序（`allow=`）、TUN 网卡名、代理端口、控制接口和要等待的进程都以它为准。
+- **内置内核**：`core_install.ps1` 把发布包中的 `core\exitlock-mihomo.exe` 复制到 `C:\Program Files\ExitLock\core`，配置写在 `C:\ProgramData\ExitLock\core\config.yaml`（由 `profile.yaml` 加上代理端口、TUN 网卡名 `ExitLock` 和控制接口生成；控制接口只监听 `127.0.0.1:47897`，带随机密钥），并注册开机启动的 SYSTEM 计划任务 `ExitLockCore`。更新内核时新文件先放在 `.new`，核对 SHA-256、用新内核 `-t` 校验配置后才替换，失败则保留旧内核。自愈任务把内核未运行视同服务停止，90 秒后启动该任务（第 7 节第 4 步）。
+- **其他客户端**：`core_install.ps1 -Client` 从正在运行的进程中找到 Mihomo Party、FlClash、Clash Nyanpasu 的内核，按其命令行（`-d`、`-f`、控制管道）读取配置所在位置，记下内核路径；断网保护只放行这个内核。ExitLock 不修改它的配置。客户端的界面和内核都退出后，按第 7 节第 2 步与 Clash Verge 相同处理。
 
 ## 6. 断网保护（`scripts/wfp.cs`、`scripts/killswitch_install.ps1`）
 
@@ -146,9 +146,9 @@ rules:
 
 0.4 及更早的版本用 Windows 防火墙实现：三个配置文件出站默认 Block，再加一组放行规则。它的问题在于防火墙的判定顺序是**显式 Block > 显式 Allow > 默认动作**：任何一条已有的出站 Allow 规则（商店应用、svchost、各种安装包自己加的，普通电脑上有上百条）都能绕过默认 Block，所以只能把它们全部禁用并持续盯防；关闭时还必须严格按顺序恢复，否则会出现“默认 Block + 零放行”的断网状态。
 
-Windows 防火墙本身也是建立在 Windows 筛选平台（WFP）之上的。0.5 起 ClashGuard 直接使用 WFP：
+Windows 防火墙本身也是建立在 Windows 筛选平台（WFP）之上的。0.5 起 ExitLock 直接使用 WFP：
 
-- 所有过滤规则放在 ClashGuard **自己的子层**里，子层权重为最高（0xFFFF），先于 Windows 防火墙的子层判定。这里的拦截不会被任何防火墙 Allow 规则推翻，关闭 Windows 防火墙也不影响它；这里的放行是“软放行”，防火墙或安全软件别处的拦截依然有效。
+- 所有过滤规则放在 ExitLock **自己的子层**里，子层权重为最高（0xFFFF），先于 Windows 防火墙的子层判定。这里的拦截不会被任何防火墙 Allow 规则推翻，关闭 Windows 防火墙也不影响它；这里的放行是“软放行”，防火墙或安全软件别处的拦截依然有效。
 - 规则是**持久**的：重启电脑、重启基础筛选引擎（BFE）后都还在。每条规则另有一份**开机副本**（BOOTTIME），从 TCP/IP 启动的那一刻生效，直到 BFE 接手，所以开机过程中没有空窗。
 - 每条规则的键由它的名字固定算出，普通权限也能判断它在不在（引擎对存在的对象回答“拒绝访问”，对不存在的回答“未找到”）。托盘程序就是这样在不提权的情况下显示「WFP 过滤规则 22/22 条」的。
 - 不修改 Windows 防火墙的任何设置，也不用停任何系统服务。
@@ -160,7 +160,7 @@ Windows 防火墙本身也是建立在 Windows 筛选平台（WFP）之上的。
 | 权重 | 规则 | 为什么 |
 |---|---|---|
 | 15 | 放行 Clash 内核与服务（按程序路径） | `verge-mihomo.exe`、服务程序和 Clash Verge 主程序要从物理网卡把代理流量发出去 |
-| 15 | 放行用户设置的直连程序（按程序路径，可选） | ToDesk、Steam 这类需要直接联网的程序。列表在 `C:\Program Files\ClashGuard\direct-apps.txt`（只有管理员能改），由主界面「直连程序」通过 `direct_apps.ps1` 写入；列表为空时没有这几条规则 |
+| 15 | 放行用户设置的直连程序（按程序路径，可选） | ToDesk、Steam 这类需要直接联网的程序。列表在 `C:\Program Files\ExitLock\direct-apps.txt`（只有管理员能改），由主界面「直连程序」通过 `direct_apps.ps1` 写入；列表为空时没有这几条规则 |
 | 14 | 放行本机回环 | 程序连本机 `7897` 代理端口等 |
 | 13 | 放行 TUN（按 TUN 的本机地址 `198.18.0.1`） | 普通程序经 `Meta` 的流量会进内核再出去。地址在 TUN 出现之前就能设好，TUN 消失后这条自然不再命中 |
 | 12 | 放行 DHCP / DHCPv6 | 不放行就拿不到 IP |
@@ -179,7 +179,7 @@ preflight：Meta Up、默认路由经 Meta、服务 Running、内核存在、789
   1. 按这台电脑生成计划：存在的内核 / 服务程序路径、TUN 的地址
   2. 一个事务里写入全部过滤规则：要么全部生效，要么一条都没有；写完逐条核对
   3. 验证：经 TUN 204、经 7897 代理 204（两个同时测），并且一个绑定物理网卡、绕过 TUN 的连接被拒绝
-  4. 复制 watchdog / off / restore / acceptance 和 wfp.cs 到 C:\Program Files\ClashGuard（只有管理员能改）
+  4. 复制 watchdog / off / restore / acceptance 和 wfp.cs 到 C:\Program Files\ExitLock（只有管理员能改）
   5. 从 0.4 升级的电脑：此时 WFP 已经接手，才把旧版改过的 Windows 防火墙恢复原样，再验证一次绕过被拒绝
   6. 注册两个自愈任务，删除 off.flag
   └─ 第 2 步之后任何一步失败 → 删除全部过滤规则（网络保持可用），安装报错退出
@@ -188,12 +188,12 @@ preflight：Meta Up、默认路由经 Meta、服务 Running、内核存在、789
 ### 6.4 关闭（`killswitch_off.ps1`）
 
 1. 写 `off.flag`、结束正在运行的 watchdog、删除两个计划任务（否则它会在关闭途中把规则补回去）；
-2. 一个事务里删除全部过滤规则和 ClashGuard 子层；失败时逐条删除，拦截规则优先；
+2. 一个事务里删除全部过滤规则和 ExitLock 子层；失败时逐条删除，拦截规则优先；
 3. 这台电脑还留有旧版防火墙方案时，一并恢复。
 
-WFP 的事务让开和关都是原子的，不存在旧方案那种“顺序错了就断网”的中间状态。托盘程序打不开、PowerShell 也被拦截时，`ClashGuard.exe --wfp-remove` 用编译进程序的同一份代码完成上面的步骤，见 [`emergency.md`](emergency.md)。
+WFP 的事务让开和关都是原子的，不存在旧方案那种“顺序错了就断网”的中间状态。托盘程序打不开、PowerShell 也被拦截时，`ExitLock.exe --wfp-remove` 用编译进程序的同一份代码完成上面的步骤，见 [`emergency.md`](emergency.md)。
 
-退出 ClashGuard 时选「关闭保护并退出」，运行的是 `quit_verge.ps1`（管理员）：
+退出 ExitLock 时选「关闭保护并退出」，运行的是 `quit_verge.ps1`（管理员）：
 1. 先运行上面的 `off.ps1`。失败就到此为止：不动 Clash Verge，`exit 1`。
 2. 用 Restart Manager 请 Clash Verge 的界面进程退出，方式和 Windows 注销时一样，不强制。它会像从托盘菜单退出一样让服务停掉内核；10 秒后界面进程仍在，才结束它。
 3. 之后还在运行的内核：
@@ -206,16 +206,16 @@ WFP 的事务让开和关都是原子的，不存在旧方案那种“顺序错�
 
 ## 7. 自愈（`killswitch_watchdog.ps1`）
 
-两个 SYSTEM 计划任务运行同一个脚本：`ClashGuard`（开机 + 每 1 分钟）和 `ClashGuardRepair`（开机 + 每 5 分钟，作为备份）。每次运行：
+两个 SYSTEM 计划任务运行同一个脚本：`ExitLock`（开机 + 每 1 分钟）和 `ExitLockRepair`（开机 + 每 5 分钟，作为备份）。每次运行：
 
 1. 有 `off.flag` → 什么都不做（用户主动关闭了）；`pause-until.txt` 未到期 → 规则保持删除（暂停中）。
 2. **退出 Clash Verge 后直接联网**（默认开启；`strict-verge.txt` 存在时关闭，由「设置 → 部署」经 `pause.ps1 -VergeQuit Direct|Block` 写入）：Clash Verge 界面、内核（`verge-mihomo*.exe`）和 TUN 都不在，说明用户从托盘退出了它（它退出时会让服务停掉内核）。第一次看到时记下时间（`verge-gone.txt`），相隔至少 50 秒的下一次仍是这样，就在一个事务里删除全部规则、写 `verge-closed.txt`，日志记 `Clash Verge was quit: WFP filters removed`；之后每次运行保持删除，直到界面、内核或 TUN 任一重新出现，再删掉这两个文件、在下面第 3 步把规则写回（`WFP filters back (running)`）。以下情况一律保留规则（判断不了就当作不能放行）：界面还开着而内核没了（崩溃、节点不通、TUN 被关，正是断网保护要管的）、进程或网卡列表读取失败、Clash Verge 安装程序或服务安装 / 卸载程序在运行（更新时会短暂关掉它）、没有用户登录（开机后登录前）、登录不满 2 分钟（留给 Clash Verge 自启动）。判断写在 `Get-VergeStep` 里，`app\test.ps1` 逐项测试。直连期间所有程序都用真实 IP，概览显示「Clash Verge 已退出，当前直连」；`off.ps1` 会删掉 `verge-closed.txt` 和 `verge-gone.txt`。
 3. 按这台电脑重新生成计划（Clash Verge 换了安装位置、内核换了路径、TUN 地址变了都会反映进来），和已装的规则逐条比较；有缺失、被禁用或不一致的，在一个事务里整体重写，并在 `watchdog.log` 记一行 `WFP filters repaired`。
 4. Clash Verge 服务（`clash_verge_service`）停止了：第一次看到时记下时间（`service-stopped.txt`），停满 90 秒仍未恢复就 `Start-Service`。启动方式为「禁用」、为「手动」且 Clash Verge 没开、正在运行 Clash Verge 的安装程序或服务安装/卸载程序、或破坏性验收 10 留下了 `service-test.txt`（10 分钟内）时不动它。判断写在 `Get-ServiceStep` 里，`app\test.ps1` 逐项测试。
 5. 两个计划任务互相检查，被删就重建。
-6. 拦截记录（最后一步，单独 try/catch，失败只记日志、不影响前面各步）：从 WFP 的网络事件中读取上次运行之后、由 ClashGuard 自己的 block 过滤规则造成的丢弃（classify drop，按过滤规则的运行时 ID 匹配，Windows 防火墙和其他过滤规则的丢弃不计），按程序汇总后追加到 `blocked.log`（UTC 时间、程序、次数、一个目标地址、最后一次的时间，由 `Format-Blocked` 生成，`app\test.ps1` 测试它与「记录」页的读取是否一致）；读到的位置记在 `blocked-since.txt`。引擎的网络事件收集若被关闭，就将其开启并写 `netevents-on.txt`，`restore.ps1` 据此再关闭。两个任务用命名互斥锁 `Global\ClashGuardBlockedLog` 避免重复写入。
+6. 拦截记录（最后一步，单独 try/catch，失败只记日志、不影响前面各步）：从 WFP 的网络事件中读取上次运行之后、由 ExitLock 自己的 block 过滤规则造成的丢弃（classify drop，按过滤规则的运行时 ID 匹配，Windows 防火墙和其他过滤规则的丢弃不计），按程序汇总后追加到 `blocked.log`（UTC 时间、程序、次数、一个目标地址、最后一次的时间，由 `Format-Blocked` 生成，`app\test.ps1` 测试它与「记录」页的读取是否一致）；读到的位置记在 `blocked-since.txt`。引擎的网络事件收集若被关闭，就将其开启并写 `netevents-on.txt`，`restore.ps1` 据此再关闭。两个任务用命名互斥锁 `Global\ExitLockBlockedLog` 避免重复写入。
 
-这些脚本复制在 `C:\Program Files\ClashGuard\`，更新 ClashGuard 不会替换它们。托盘程序比较 `watchdog.ps1`、`wfp.cs`、`off.ps1`、`acceptance.ps1`、`restore.ps1` 与程序文件夹里的版本，不一致时在概览提供「更新自愈任务」：以管理员身份运行 `pause.ps1 -Helpers`，复制这五个文件并运行一次自愈。
+这些脚本复制在 `C:\Program Files\ExitLock\`，更新 ExitLock 不会替换它们。托盘程序比较 `watchdog.ps1`、`wfp.cs`、`off.ps1`、`acceptance.ps1`、`restore.ps1` 与程序文件夹里的版本，不一致时在概览提供「更新自愈任务」：以管理员身份运行 `pause.ps1 -Helpers`，复制这五个文件并运行一次自愈。
 
 两个任务可能同时运行，日志写入用命名互斥锁串行化。
 
@@ -228,14 +228,14 @@ deploy.ps1（管理员）
  │                      （其他情况只停 v2rayN/sing-box、清系统代理，并在后台开始测 204）
  ├─ 0a. harden_appdir.ps1   程序文件夹只允许管理员、SYSTEM 和当前用户修改
  ├─ 1. preflight        Meta Up、服务 Running、7897 监听；204 在备份完成后取结果，不通过就停在这里
- ├─ 2. create_clash_guard_backup.ps1
+ ├─ 2. create_exitlock_backup.ps1
  │                      备份 v2rayN/Clash Verge 配置、防火墙配置、服务、系统代理、Chrome / Edge 策略到
- │                      %USERPROFILE%\clash-guard-backup\deploy-<时间>\，并生成该备份专用的 restore.ps1；
- │                      首次备份路径写入 C:\Program Files\ClashGuard\backup-path.txt
+ │                      %USERPROFILE%\exitlock-backup\deploy-<时间>\，并生成该备份专用的 restore.ps1；
+ │                      首次备份路径写入 C:\Program Files\ExitLock\backup-path.txt
  ├─ 2b. 浏览器 WebRTC   browsers.ps1：Chrome 策略 WebRtcIPHandling、Edge 策略 WebRtcLocalhostIpHandling
  │                      = disable_non_proxied_udp；当前用户每个 Firefox 配置文件的 user.js 写 relay_only
  ├─ 3. killswitch_install.ps1   见第 6 节
- ├─ 3b. 桌面快捷方式    「ClashGuard 恢复网络」：以管理员身份运行 off.ps1
+ ├─ 3b. 桌面快捷方式    「ExitLock 恢复网络」：以管理员身份运行 off.ps1
  └─ 4. acceptance.ps1   验收 1-8、12（界面上的普通验收 1-9）；带 -SkipAcceptance 时跳过
 ```
 
@@ -251,11 +251,11 @@ deploy.ps1（管理员）
 
 | 文件 | 写入者 | 用途 |
 |---|---|---|
-| `C:\Program Files\ClashGuard\backup-path.txt` | deploy（只写一次） | 部署前的备份目录，`restore.ps1` 默认用它 |
+| `C:\Program Files\ExitLock\backup-path.txt` | deploy（只写一次） | 部署前的备份目录，`restore.ps1` 默认用它 |
 | `...\off.flag` | off | 存在时 watchdog 不工作 |
 | `...\watchdog.log`、`killswitch-install.log`、`killswitch-off.log` | 各脚本 | 运行记录；诊断包会带上 |
 | `...\firewall-*.json` | 0.4 及更早版本的 install | 旧防火墙方案的原始状态；升级时用来恢复，之后不再使用 |
-| `%USERPROFILE%\clash-guard-backup\deploy-<时间>\` | backup | 客户端配置 + `state.json` + 专用 `restore.ps1` |
+| `%USERPROFILE%\exitlock-backup\deploy-<时间>\` | backup | 客户端配置 + `state.json` + 专用 `restore.ps1` |
 
 “只写一次”是刻意的：重复部署时机器已经处于保护状态，如果重新记录，就会把“已加固”当成“原始状态”。
 
@@ -281,7 +281,7 @@ deploy.ps1（管理员）
 
 - **局域网放行**：同一局域网里如果有别的设备做代理/网关，程序仍可经它出去。这是为了打印机、NAS 等可用而做的取舍。
 - **浏览器 WebRTC**：Chrome、Edge 用机器策略（只发经代理的 UDP），Firefox 没有对应的企业策略，改为在 `user.js` 里设 `media.peerconnection.ice.relay_only`（只经 TURN 中继）。代价是在 Firefox 里，没有配置 TURN 服务器的网页通话可能连不上。设置在部署（或关闭再开启保护）时写入；之后新建的 Firefox 配置文件、其他 Windows 用户的 Firefox，以及其他 Chromium 内核浏览器（如 360、QQ 浏览器）没有这项设置：它们绑定物理网卡的 UDP 仍被断网保护拦掉，去海外 STUN 的 UDP 被规则 ⑧ 拒绝，但网页如果指定国内 STUN 服务器，就能拿到真实 IP。
-- **直连程序**按程序路径放行，绕过代理、使用真实 IP，这正是它的用途；放行后该程序的全部流量都不受断网保护限制。Windows 目录下的程序（svchost、powershell 等会替其他程序联网）、Clash Verge 和 ClashGuard 自己的程序不能加入。程序换了安装位置需要重新添加；通过其他进程联网的程序，那些进程也要分别添加。
+- **直连程序**按程序路径放行，绕过代理、使用真实 IP，这正是它的用途；放行后该程序的全部流量都不受断网保护限制。Windows 目录下的程序（svchost、powershell 等会替其他程序联网）、Clash Verge 和 ExitLock 自己的程序不能加入。程序换了安装位置需要重新添加；通过其他进程联网的程序，那些进程也要分别添加。
 - **UDP 应用**（ToDesk、Steam、部分游戏）：程序经 TUN 去海外的 UDP 被规则 ⑧ 拒绝（住宅不支持 UDP），程序自己直连的 UDP 被断网保护拦。把程序设为直连程序（或关掉断网保护）只恢复后者：它自己绑定物理网卡发出的连接可以通过，经 TUN 的海外 UDP 仍然不通。
 - **管理员级恶意程序**不在防护范围内：拿到管理员权限的程序可以删掉过滤规则。放行内核是按程序路径匹配的，可选的 `harden_paths.ps1` 会收紧 Clash Verge 目录权限，防止普通进程替换被放行的 exe。
 - 原需求里的 `isp.ac` DNS 泄漏 API 已失效（NXDOMAIN），验收 5 改用内核日志证据；端到端的 DNS 泄漏测试由托盘程序做，见 [`acceptance.md`](acceptance.md)。

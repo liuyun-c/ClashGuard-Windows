@@ -9,7 +9,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 
-namespace ClashGuard
+namespace ExitLock
 {
     public enum Glyph { None, Check, Bang, Dash }
 

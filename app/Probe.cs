@@ -14,7 +14,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.Win32;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>Machine state that can be read quickly without admin rights.</summary>
     sealed class LocalState
@@ -27,9 +27,9 @@ namespace ClashGuard
         public string FirewallDetail = "";
         public string FirewallError;   // set when the state could not be read at all
         public string FirewallSource = "防火墙接口"; // or 注册表 when the COM API was blocked
-        public int GuardRules = -1;    // rules in group ClashGuard (persistent store)
-        public int OtherOutboundAllow = -1; // enabled outbound Allow outside ClashGuard
-        public ClashGuardWfp.State Wfp;    // the WFP kill switch (scripts\wfp.cs), read without admin
+        public int GuardRules = -1;    // rules in group ExitLock (persistent store)
+        public int OtherOutboundAllow = -1; // enabled outbound Allow outside ExitLock
+        public ExitLockWfp.State Wfp;    // the WFP kill switch (scripts\wfp.cs), read without admin
         public bool TunUp;
         public string TunName = "Meta"; // the adapter's name (Meta unless renamed in Clash Verge)
         public bool ServiceInstalled;
@@ -71,9 +71,9 @@ namespace ClashGuard
         public bool ProtectionOn { get { return Deployed && !OffFlag && (KillSwitchOn || VergeQuit); } }
 
         /// <summary>Direct programs whose file is gone (an update moved them): they cannot go direct now.</summary>
-        public List<string> MissingDirectApps { get { return DirectApps.Where(p => !ClashGuard.DirectApps.Exists(p)).ToList(); } }
+        public List<string> MissingDirectApps { get { return DirectApps.Where(p => !ExitLock.DirectApps.Exists(p)).ToList(); } }
 
-        /// <summary>The Windows Firewall kill switch of ClashGuard 0.4 and earlier (outbound Block plus its rule group).</summary>
+        /// <summary>The Windows Firewall kill switch of ExitLock 0.4 and earlier (outbound Block plus its rule group).</summary>
         public bool LegacyFirewall { get { return FirewallBlock && GuardRules > 0; } }
 
         /// <summary>The kill switch is in place: the WFP filters, or the old Windows Firewall kill switch.</summary>
@@ -381,10 +381,10 @@ namespace ClashGuard
                 }
             }
 
-            try { s.Wfp = ClashGuardWfp.Guard.Read(); }
+            try { s.Wfp = ExitLockWfp.Guard.Read(); }
             catch (Exception e)
             {
-                s.Wfp = new ClashGuardWfp.State { Error = e.GetType().Name + " " + e.Message };
+                s.Wfp = new ExitLockWfp.State { Error = e.GetType().Name + " " + e.Message };
             }
 
             try
@@ -615,9 +615,9 @@ namespace ClashGuard
                     {
                         Type rt = r.GetType();
                         string g = GetProp(rt, r, "Grouping") as string;
-                        if (g == "ClashGuard") guard++;
+                        if (g == FirewallRegistry.LegacyGroup) guard++;
                         else if (Convert.ToInt32(GetProp(rt, r, "Direction")) == 2 && Convert.ToInt32(GetProp(rt, r, "Action")) == 1 &&
-                                 Convert.ToBoolean(GetProp(rt, r, "Enabled")) && g != "ClashGuardRepair") other++;
+                                 Convert.ToBoolean(GetProp(rt, r, "Enabled")) && g != FirewallRegistry.LegacyRepairGroup) other++;
                     });
                 }
                 finally { Marshal.ReleaseComObject(rules); }
@@ -994,7 +994,7 @@ namespace ClashGuard
             req.Timeout = timeoutMs;
             req.ReadWriteTimeout = timeoutMs;
             req.KeepAlive = false;
-            req.UserAgent = "ClashGuard/" + App.Version;
+            req.UserAgent = "ExitLock/" + App.Version;
             req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             using (var resp = (HttpWebResponse)req.GetResponse())
             using (Stream s = resp.GetResponseStream())
@@ -1372,7 +1372,7 @@ namespace ClashGuard
             {
                 v.Severity = Severity.Info;
                 v.UpdateHelpers = true;
-                v.Advice += L.T("\n自愈任务仍在使用旧版本的脚本（更新 ClashGuard 不会替换这些脚本），请点击「更新自愈任务」，将弹出管理员确认。", "\nThe watchdog still runs the scripts of an older version (updating ClashGuard does not replace them): click Update the watchdog; Windows asks for administrator approval.");
+                v.Advice += L.T("\n自愈任务仍在使用旧版本的脚本（更新 ExitLock 不会替换这些脚本），请点击「更新自愈任务」，将弹出管理员确认。", "\nThe watchdog still runs the scripts of an older version (updating ExitLock does not replace them): click Update the watchdog; Windows asks for administrator approval.");
             }
             string others = OthersAdvice(l, "");
             if (others != null)
@@ -1463,7 +1463,7 @@ namespace ClashGuard
         public static string FolderText(FolderAcl.Result f)
         {
             return L.T("其他账户（", "Other accounts (") + string.Join(L.T("、", ", "), f.Writers.Take(3)) + (f.Writers.Count > 3 ? L.T(" 等", " etc.") : "") + L.T("）也可以修改程序文件夹 ", ") can change the program folder ") + f.Dir +
-                   L.T("，而 ClashGuard 会以管理员身份运行其中的脚本。请在「设置」中点击「收紧权限」。", ", and ClashGuard runs its scripts as administrator. Click Tighten in Settings.");
+                   L.T("，而 ExitLock 会以管理员身份运行其中的脚本。请在「设置」中点击「收紧权限」。", ", and ExitLock runs its scripts as administrator. Click Tighten in Settings.");
         }
     }
 }

@@ -1,6 +1,6 @@
-// ClashGuard kill switch on the Windows Filtering Platform (WFP).
+// ExitLock kill switch on the Windows Filtering Platform (WFP).
 //
-// Every filter sits in ClashGuard's own sublayer at the highest weight (0xFFFF), which is
+// Every filter sits in ExitLock's own sublayer at the highest weight (0xFFFF), which is
 // judged before Windows Firewall's. A block here cannot be undone by a Windows Firewall
 // Allow rule or by switching Windows Firewall off. Permits here are soft, so a block
 // elsewhere (Windows Firewall, antivirus) still applies.
@@ -25,7 +25,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace ClashGuardWfp
+namespace ExitLockWfp
 {
     public sealed class WfpException : Exception
     {
@@ -475,7 +475,7 @@ namespace ClashGuardWfp
     }
 
     /// <summary>What is in the engine now.</summary>
-    /// <summary>One connection ClashGuard's block filters stopped (a classify drop by one of them).</summary>
+    /// <summary>One connection ExitLock's block filters stopped (a classify drop by one of them).</summary>
     public sealed class Drop
     {
         public DateTime Time;          // UTC
@@ -582,13 +582,16 @@ namespace ClashGuardWfp
         public const string DefaultTun = "198.18.0.1";
         public const string DefaultTunName = "Meta";
 
+        // The seed of every key (sublayer, filters). Frozen: it is still the one from when the program
+        // was called ClashGuard, so a new version finds and replaces the filters an older one put in
+        // place, in one transaction, with no moment unprotected. Changing it would orphan them.
         static string _ns = "ClashGuard/wfp/v1";
         static ushort _weight = 0xFFFF;
 
         /// <summary>Self-tests: other keys and a lower sublayer weight, so a test never touches a real install.</summary>
         public static void UseTestKeys()
         {
-            _ns = "ClashGuard/wfp-selftest/v1";
+            _ns = "ExitLock/wfp-selftest/v1";
             _weight = 0xFFFE;
         }
 
@@ -611,7 +614,7 @@ namespace ClashGuardWfp
         static readonly Guid[] V6 = { N.LAYER_CONNECT_V6, N.LAYER_RECV_ACCEPT_V6 };
         static readonly Guid[] Out = { N.LAYER_CONNECT_V4, N.LAYER_CONNECT_V6 };
 
-        // Same ranges as the old ClashGuard LAN firewall rule.
+        // Same ranges as the old ExitLock LAN firewall rule.
         static readonly uint[][] Lan =
         {
             new uint[] { 0x0A000000, 0xFF000000 }, // 10.0.0.0/8
@@ -893,7 +896,7 @@ namespace ClashGuardWfp
         // ------------------------------------------------------------------ change
 
         /// <summary>
-        /// Puts the plan in place in one transaction: whatever ClashGuard had in the engine is
+        /// Puts the plan in place in one transaction: whatever ExitLock had in the engine is
         /// replaced, so there is no moment without the block filters. Needs admin.
         /// </summary>
         public static void Apply(Plan p)
@@ -901,7 +904,7 @@ namespace ClashGuardWfp
             N.CheckLayout();
             using (var ids = new AppIds())
             using (var m = new Mem())
-            using (Engine e = Engine.Open(false, "ClashGuard kill switch"))
+            using (Engine e = Engine.Open(false, "ExitLock kill switch"))
             {
                 List<FilterDef> defs = Defs(p, ids);
                 e.Begin();
@@ -915,7 +918,7 @@ namespace ClashGuardWfp
 
                     var s = new N.FWPM_SUBLAYER0();
                     s.subLayerKey = k;
-                    s.displayData = m.Display("ClashGuard kill switch",
+                    s.displayData = m.Display("ExitLock kill switch",
                         "spec=" + p.Id + ";tun=" + p.TunV4 + ";core=" + p.CorePaths.Count + ";boot=" + (p.Boot ? 1 : 0) +
                         (p.DirectPaths.Count > 0 ? ";direct=" + p.DirectPaths.Count : ""));
                     s.flags = N.FWPM_SUBLAYER_FLAG_PERSISTENT;
@@ -949,7 +952,7 @@ namespace ClashGuardWfp
 
             var f = new N.FWPM_FILTER0();
             f.filterKey = d.Key;
-            f.displayData = m.Display("ClashGuard: " + d.Name + " (" + Tag(d.Layer) + (d.Boot ? ", boot-time" : "") + ")", null);
+            f.displayData = m.Display("ExitLock: " + d.Name + " (" + Tag(d.Layer) + (d.Boot ? ", boot-time" : "") + ")", null);
             f.flags = flags;
             f.layerKey = d.Layer;
             f.subLayerKey = subLayer;
@@ -962,12 +965,12 @@ namespace ClashGuardWfp
         }
 
         /// <summary>
-        /// Removes every ClashGuard filter and the sublayer; returns how many filters were deleted.
+        /// Removes every ExitLock filter and the sublayer; returns how many filters were deleted.
         /// One transaction first; if that fails, one by one, the block filters first. Needs admin.
         /// </summary>
         public static int Remove()
         {
-            using (Engine e = Engine.Open(false, "ClashGuard kill switch removal"))
+            using (Engine e = Engine.Open(false, "ExitLock kill switch removal"))
             {
                 e.Begin();
                 bool done = false;
@@ -999,7 +1002,7 @@ namespace ClashGuardWfp
         /// <summary>Self-tests: deletes only the persistent filters or only the boot-time copies. Needs admin.</summary>
         public static int DeleteCopies(bool boot)
         {
-            using (Engine e = Engine.Open(false, "ClashGuard self-test"))
+            using (Engine e = Engine.Open(false, "ExitLock self-test"))
             {
                 int n = 0;
                 foreach (string slot in AllSlots)
@@ -1046,7 +1049,7 @@ namespace ClashGuardWfp
             return n;
         }
 
-        /// <summary>Keys of every filter in the ClashGuard sublayer. Needs admin.</summary>
+        /// <summary>Keys of every filter in the ExitLock sublayer. Needs admin.</summary>
         static List<Guid> EnumOurs(Engine e)
         {
             var list = new List<Guid>();
@@ -1208,7 +1211,7 @@ namespace ClashGuardWfp
         }
 
         /// <summary>
-        /// The connections ClashGuard's own block filters dropped from <paramref name="sinceUtc"/> on, oldest
+        /// The connections ExitLock's own block filters dropped from <paramref name="sinceUtc"/> on, oldest
         /// first, at most <paramref name="max"/>. Drops by Windows Firewall or other filters are left out.
         /// Needs admin, and net event collection on (see <see cref="SetNetEvents"/>).
         /// </summary>
@@ -1428,7 +1431,7 @@ namespace ClashGuardWfp
         public static Engine BlockRemote(string[] ips)
         {
             N.CheckLayout();
-            Engine e = Engine.Open(true, "ClashGuard acceptance test");
+            Engine e = Engine.Open(true, "ExitLock acceptance test");
             try
             {
                 using (var m = new Mem())
@@ -1436,7 +1439,7 @@ namespace ClashGuardWfp
                     e.Begin();
                     var s = new N.FWPM_SUBLAYER0();
                     s.subLayerKey = Guid.NewGuid();
-                    s.displayData = m.Display("ClashGuard acceptance test", "removed when the test ends");
+                    s.displayData = m.Display("ExitLock acceptance test", "removed when the test ends");
                     s.weight = 0x8000;
                     Check(N.FwpmSubLayerAdd0(e.H, ref s, IntPtr.Zero), "add the test sublayer");
                     var d = new FilterDef { Slot = "test/out4", Name = "acceptance test: dead residential", Layer = N.LAYER_CONNECT_V4, Weight = 15, Permit = false, Key = Guid.NewGuid() };

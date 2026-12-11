@@ -3,12 +3,12 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// The UI language, Chinese or English. 设置 → 语言 chooses 跟随系统 (the default: Chinese when
     /// Windows is set to Chinese, English otherwise), 中文 or English; the choice takes effect when
-    /// ClashGuard starts again. Each text stays where it is used: L.T("中文", "English").
+    /// ExitLock starts again. Each text stays where it is used: L.T("中文", "English").
     /// Logs, the scripts and the profile written to Clash Verge are not translated.
     /// </summary>
     static class L
@@ -17,7 +17,7 @@ namespace ClashGuard
 
         static readonly bool _english = Decide();
 
-        /// <summary>The UI is in English (decided once, when ClashGuard starts).</summary>
+        /// <summary>The UI is in English (decided once, when ExitLock starts).</summary>
         public static bool English { get { return _english; } }
 
         /// <summary>The text for the UI language.</summary>
@@ -67,8 +67,8 @@ namespace ClashGuard
 
         static bool Decide()
         {
-            // CLASHGUARD_LANG=en|zh: for previews and tests, without touching the saved choice.
-            string env = Environment.GetEnvironmentVariable("CLASHGUARD_LANG");
+            // EXITLOCK_LANG=en|zh: for previews and tests, without touching the saved choice.
+            string env = Environment.GetEnvironmentVariable("EXITLOCK_LANG");
             if (!string.IsNullOrEmpty(env)) return EnglishFor(env.Trim().ToLowerInvariant());
             return EnglishFor(Choice);
         }

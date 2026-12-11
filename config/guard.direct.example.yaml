@@ -1,4 +1,4 @@
-# ClashGuard example profile — DIRECT mode: this machine connects straight to
+# ExitLock example profile — DIRECT mode: this machine connects straight to
 # the residential SOCKS5, with no jump node in front of it. Use
 # config/guard.example.yaml (chained mode) if your residential provider cannot
 # be reached directly from your network.
@@ -26,7 +26,7 @@ proxy-groups:
     type: select
     proxies:
       - "ResidentialSOCKS5"
-  # The AI services' rules come here, one group each. ClashGuard selects REJECT in them when
+  # The AI services' rules come here, one group each. ExitLock selects REJECT in them when
   # the exit IP changes, until the new IP is confirmed on its overview; Overseas otherwise.
   # Other sites are not affected.
   - name: "Claude"

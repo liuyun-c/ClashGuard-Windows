@@ -1,12 +1,12 @@
 ﻿#Requires -RunAsAdministrator
 <#
-  ClashGuard kill switch: WFP filters in ClashGuard's own sublayer (see wfp.cs).
+  ExitLock kill switch: WFP filters in ExitLock's own sublayer (see wfp.cs).
   Only traffic from the TUN, the Clash core and its service, loopback, DHCP and the local
   network gets out; everything else is refused, including DNS to the router. Windows
   Firewall is not touched: its rules and its on/off switch cannot get around these filters.
 
-  An upgrade from the Windows Firewall kill switch (ClashGuard 0.4 and earlier) first puts
-  the WFP filters in place, then puts Windows Firewall back the way it was before ClashGuard.
+  An upgrade from the Windows Firewall kill switch (ExitLock 0.4 and earlier) first puts
+  the WFP filters in place, then puts Windows Firewall back the way it was before ExitLock.
 #>
 param(
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
@@ -16,14 +16,14 @@ param(
     [int]$MixedPort = 7897
 )
 $ErrorActionPreference = 'Stop'
-$log = 'C:\Program Files\ClashGuard\killswitch-install.log'
+$log = 'C:\Program Files\ExitLock\killswitch-install.log'
 New-Item -ItemType Directory -Path (Split-Path $log) -Force | Out-Null
 # Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
 # config); its wintun description says Meta or Mihomo either way. Read-TunDevice gives the
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
-    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    # ExitLock's own core or another client's (corehost.ps1): the adapter it uses.
     if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
@@ -47,7 +47,7 @@ function Get-TunName([string]$Config) {
     return 'Meta'
 }
 $tunCfg = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml'
-# ClashGuard's own core or another client's (core-host.txt); $null: Clash Verge.
+# ExitLock's own core or another client's (core-host.txt); $null: Clash Verge.
 . (Join-Path $PSScriptRoot 'corehost.ps1')
 $coreHost = Read-CoreHost
 function Log($m) {
@@ -85,7 +85,7 @@ function Wait-Curl($P) {
 }
 
 Log 'killswitch install start'
-$guard = 'C:\Program Files\ClashGuard'
+$guard = 'C:\Program Files\ExitLock'
 $core = 'C:\ProgramData\clash-verge-service\cores\verge-mihomo.exe'
 if ((Get-NicStatus (Get-TunName $tunCfg)) -ne 'Up') { Fail 'Meta TUN not Up' }
 # The 204 through the TUN runs while the checks below and the compile go on.
@@ -113,7 +113,7 @@ $listen = Get-NetTCPConnection -LocalPort $MixedPort -State Listen -ErrorAction 
 if (-not $listen) { Fail ('proxy port ' + $MixedPort + ' not listening') }
 $src = Join-Path $PSScriptRoot 'wfp.cs'
 if (-not (Test-Path -LiteralPath $src)) { Fail ('wfp.cs missing: ' + $src) }
-try { if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path $src } } catch { Fail ('cannot compile wfp.cs: ' + $_) }
+try { if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path $src } } catch { Fail ('cannot compile wfp.cs: ' + $_) }
 if ($egress) {
     $code = Wait-Curl $egress
     if ($code -notmatch '^(204|200)$') { Fail "TUN egress test failed $code" }
@@ -144,7 +144,7 @@ $allowFile = Join-Path $guard 'firewall-allow-original.json'
 
 $applied = $false
 try {
-    $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, (Get-TunName $tunCfg), [string[]]$direct)
+    $plan = [ExitLockWfp.Guard]::MakePlan([string[]]$paths, (Get-TunName $tunCfg), [string[]]$direct)
     if ($plan.CorePaths.Count -eq 0) { throw 'no Clash core program found to permit' }
     Log ('plan: ' + $plan)
     foreach ($p in $plan.CorePaths) { Log ('  permit ' + $p) }
@@ -153,16 +153,16 @@ try {
 
     # One transaction: the filters are all there or none are.
     $applied = $true
-    [ClashGuardWfp.Guard]::Apply($plan)
-    $diff = [ClashGuardWfp.Guard]::Verify($plan)
+    [ExitLockWfp.Guard]::Apply($plan)
+    $diff = [ExitLockWfp.Guard]::Verify($plan)
     if ($diff) { throw ('filters not as planned: ' + $diff) }
-    Log ('WFP filters in place: ' + [ClashGuardWfp.Guard]::Read())
+    Log ('WFP filters in place: ' + [ExitLockWfp.Guard]::Read())
 
     # The proxy still works, through the TUN and through the proxy port (both at once), and a connection
     # that gets around the TUN is refused by a filter.
     $p1 = Start-Curl '--noproxy "*"' 25
     $p2 = Start-Curl ('-x http://127.0.0.1:' + $MixedPort) 25
-    $b = [ClashGuardWfp.Guard]::ProbeBypass(5000)
+    $b = [ExitLockWfp.Guard]::ProbeBypass(5000)
     # Meanwhile: is the old Windows Firewall kill switch (0.4 and earlier) here? Listing the
     # firewall rules takes about a second. It is replaced further down.
     $legacy = (Test-Path -LiteralPath $origFile) -or (Test-Path -LiteralPath $allowFile) -or
@@ -188,11 +188,11 @@ try {
     Log 'helper scripts copied'
 
     if ($legacy) {
-        # The WFP filters hold, so Windows Firewall can go back to how it was before ClashGuard:
+        # The WFP filters hold, so Windows Firewall can go back to how it was before ExitLock:
         # profiles, the outbound Allow rules and services the old kill switch turned off.
         & (Join-Path $guard 'off.ps1') -LegacyFirewallOnly
         if ($LASTEXITCODE -ne 0) { throw 'restoring the old Windows Firewall settings failed; see killswitch-off.log' }
-        $b2 = [ClashGuardWfp.Guard]::ProbeBypass(5000)
+        $b2 = [ExitLockWfp.Guard]::ProbeBypass(5000)
         Log ('bypass probe with Windows Firewall restored: ' + $b2)
         if (-not $b2.StartsWith('blocked')) { throw ('a connection around the TUN was not blocked: ' + $b2) }
         Log 'old Windows Firewall kill switch replaced'
@@ -200,13 +200,13 @@ try {
 
     # Watchdog tasks: startup + every minute; a second independent repair task.
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\watchdog.ps1"'
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ExitLock\watchdog.ps1"'
     $trigger1 = New-ScheduledTaskTrigger -AtStartup
     $trigger2 = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
     $trigger3 = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5)
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    Register-ScheduledTask -TaskName 'ClashGuard' -Action $action -Trigger @($trigger1, $trigger2) -Principal $principal -Settings $settings -Description 'ClashGuard kill switch watchdog' -Force | Out-Null
-    Register-ScheduledTask -TaskName 'ClashGuardRepair' -Action $action -Trigger @($trigger1, $trigger3) -Principal $principal -Settings $settings -Description 'ClashGuard independent repair task' -Force | Out-Null
+    Register-ScheduledTask -TaskName 'ExitLock' -Action $action -Trigger @($trigger1, $trigger2) -Principal $principal -Settings $settings -Description 'ExitLock kill switch watchdog' -Force | Out-Null
+    Register-ScheduledTask -TaskName 'ExitLockRepair' -Action $action -Trigger @($trigger1, $trigger3) -Principal $principal -Settings $settings -Description 'ExitLock independent repair task' -Force | Out-Null
     Log 'watchdog tasks registered'
 
     Remove-Item -LiteralPath (Join-Path $guard 'off.flag') -Force -ErrorAction SilentlyContinue

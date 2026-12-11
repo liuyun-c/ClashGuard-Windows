@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Win32;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// 时区: web pages read the Windows time zone (Intl in the browser), and Beijing time names

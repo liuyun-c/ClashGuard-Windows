@@ -7,13 +7,13 @@ using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 using Microsoft.Win32;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>Autostart, desktop shortcut, opening files and URLs.</summary>
     static class Shell
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        const string RunName = "ClashGuard";
+        const string RunName = "ExitLock";
 
         static string ExePath { get { return Process.GetCurrentProcess().MainModule.FileName; } }
 
@@ -37,11 +37,15 @@ namespace ClashGuard
             }
         }
 
-        /// <summary>Keep the Run entry pointing at this exe if the folder was moved.</summary>
+        /// <summary>
+        /// Keep the Run entry pointing at this exe if the folder was moved. The old version's entry
+        /// (from when this was called ClashGuard) becomes this one's: start at login stays on.
+        /// </summary>
         public static void RefreshAutostartPath()
         {
             try
             {
+                if (Legacy.RemoveAutostart()) { SetAutostart(true); App.Log("autostart: the ClashGuard entry replaced"); }
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey, true))
                 {
                     if (k == null) return;
@@ -54,7 +58,7 @@ namespace ClashGuard
             catch { }
         }
 
-        public const string EmergencyShortcutName = "ClashGuard 恢复网络.lnk";
+        public const string EmergencyShortcutName = "ExitLock 恢复网络.lnk";
 
         public static string EmergencyShortcutPath
         {
@@ -74,7 +78,7 @@ namespace ClashGuard
                 s.SetPath(Paths.PowerShellExe);
                 s.SetArguments("-NoProfile -ExecutionPolicy Bypass -NoExit -File \"" + Paths.OffScript + "\"");
                 s.SetWorkingDirectory(Paths.GuardDir);
-                s.SetDescription(L.T("ClashGuard：关闭断网保护，恢复网络", "ClashGuard: turn protection off and get the network back"));
+                s.SetDescription(L.T("ExitLock：关闭断网保护，恢复网络", "ExitLock: turn protection off and get the network back"));
                 string icon = RestoreIcon();
                 if (icon != null) s.SetIconLocation(icon, 0);
                 ((IPersistFile)s).Save(lnk, true);
@@ -92,7 +96,7 @@ namespace ClashGuard
 
         /// <summary>
         /// The 「恢复网络」 shortcut's icon: the shield in amber with a dash (protection off), written
-        /// once into the data folder. Its own icon, so it does not look like ClashGuard itself.
+        /// once into the data folder. Its own icon, so it does not look like ExitLock itself.
         /// Null when it cannot be written; the shortcut then shows PowerShell's.
         /// </summary>
         static string RestoreIcon()
@@ -111,7 +115,7 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// Shortcuts to ClashGuard on the Desktop that show a blank icon: the emergency one gets
+        /// Shortcuts to ExitLock on the Desktop that show a blank icon: the emergency one gets
         /// its icon again, and any of them marked low integrity gets the normal (medium) mark.
         /// Run at start; touches only shortcuts that need it.
         /// </summary>
@@ -121,6 +125,18 @@ namespace ClashGuard
             {
                 string desk = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 if (!Directory.Exists(desk)) return;
+                // The old version's emergency shortcut runs its own folder's script: once this
+                // version's is installed (migrate_legacy.ps1 usually renames it already), a new one.
+                if (File.Exists(Legacy.EmergencyShortcutPath) && File.Exists(Paths.OffScript))
+                {
+                    try
+                    {
+                        if (!File.Exists(EmergencyShortcutPath)) CreateEmergencyShortcut();
+                        File.Delete(Legacy.EmergencyShortcutPath);
+                        App.Log("shortcut: the ClashGuard emergency shortcut replaced");
+                    }
+                    catch (Exception e) { App.Log("legacy shortcut: " + e.Message); }
+                }
                 string me = ExePath;
                 foreach (string lnk in Directory.GetFiles(desk, "*.lnk"))
                 {
@@ -165,7 +181,7 @@ namespace ClashGuard
 
         // Shortcuts through the shell's own Unicode interface. WScript.Shell is not used: it saves
         // through the system's non-Unicode code page, so where that page has no Chinese characters
-        // 「ClashGuard 恢复网络.lnk」 became "ClashGuard ????.lnk" and could not be saved.
+        // 「ExitLock 恢复网络.lnk」 became "ExitLock ????.lnk" and could not be saved.
         [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
         class ShellLinkObject { }
 
@@ -252,7 +268,7 @@ namespace ClashGuard
 
         /// <summary>
         /// Windows 11 puts a new program's tray icon in the hidden area (the ^ flyout), and with
-        /// 「隐藏的图标菜单」 turned off it is not shown at all. ClashGuard's icon is its status, so
+        /// 「隐藏的图标菜单」 turned off it is not shown at all. ExitLock's icon is its status, so
         /// show it on the taskbar: Explorer keeps a key per icon under NotifyIconSettings, and
         /// IsPromoted = 1 is what 设置 → 个性化 → 任务栏 → 其他系统托盘图标 stores when it is
         /// switched on. Only when there is no value yet: a value there is the user's choice and

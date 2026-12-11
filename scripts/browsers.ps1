@@ -13,10 +13,10 @@
 # DIRECT) apply; with a browser's own DoH it would only see addresses. The lookups still leave
 # encrypted: the core resolves overseas names over DoH through the exit.
 
-$script:FirefoxBegin = '// ClashGuard begin: WebRTC through relay servers only, so a page cannot learn the real IP; DNS through Windows (the proxy)'
+$script:FirefoxBegin = '// ExitLock begin: WebRTC through relay servers only, so a page cannot learn the real IP; DNS through Windows (the proxy)'
 $script:FirefoxPref = 'user_pref("media.peerconnection.ice.relay_only", true);'
 $script:FirefoxTrrPref = 'user_pref("network.trr.mode", 5);'
-$script:FirefoxEnd = '// ClashGuard end'
+$script:FirefoxEnd = '// ExitLock end'
 
 # The folders of every Firefox profile listed in profiles.ini (Path= is relative to the
 # Firefox folder when IsRelative=1). Only folders that exist.
@@ -54,7 +54,7 @@ function Test-FirefoxRelayOnly([string]$ProfileDir) {
     return $text -match 'user_pref\(\s*"media\.peerconnection\.ice\.relay_only"\s*,\s*true\s*\)'
 }
 
-# Puts ClashGuard's block at the end of the profile's user.js (replacing an older one), and
+# Puts ExitLock's block at the end of the profile's user.js (replacing an older one), and
 # keeps whatever else is in the file.
 function Set-FirefoxRelayOnly([string]$ProfileDir) {
     $userJs = Join-Path $ProfileDir 'user.js'
@@ -62,8 +62,9 @@ function Set-FirefoxRelayOnly([string]$ProfileDir) {
     $kept = New-Object System.Collections.Generic.List[string]
     $inside = $false
     foreach ($line in ($old -split "`r?`n")) {
-        if ($line.StartsWith('// ClashGuard begin')) { $inside = $true; continue }
-        if ($inside) { if ($line.StartsWith($script:FirefoxEnd)) { $inside = $false }; continue }
+        # Also the block from when this program was called ClashGuard (0.12 and earlier).
+        if ($line.StartsWith('// ExitLock begin') -or $line.StartsWith('// ClashGuard begin')) { $inside = $true; continue }
+        if ($inside) { if ($line.StartsWith($script:FirefoxEnd) -or $line.StartsWith('// ClashGuard end')) { $inside = $false }; continue }
         $kept.Add($line)
     }
     while ($kept.Count -gt 0 -and $kept[$kept.Count - 1].Trim() -eq '') { $kept.RemoveAt($kept.Count - 1) }

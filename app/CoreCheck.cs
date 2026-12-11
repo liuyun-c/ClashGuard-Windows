@@ -10,7 +10,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>Checks used by the wizard: profile validation with mihomo, and TUN readiness.</summary>
     static class CoreCheck
@@ -25,7 +25,7 @@ namespace ClashGuard
 
         /// <summary>
         /// The core to check a profile with: verge-mihomo.exe next to clash-verge.exe, else the built-in
-        /// core (installed, or next to ClashGuard.exe); null when there is none.
+        /// core (installed, or next to ExitLock.exe); null when there is none.
         /// </summary>
         public static string FindCore()
         {
@@ -85,7 +85,7 @@ namespace ClashGuard
         public sealed class Readiness
         {
             public bool Service, Tun, Port, Rules, Egress;
-            /// <summary>The config the core runs has ClashGuard's Overseas group: Clash Verge loaded the profile written for it.</summary>
+            /// <summary>The config the core runs has ExitLock's Overseas group: Clash Verge loaded the profile written for it.</summary>
             public bool Loaded;
             /// <summary>clash-verge.exe runs. The core keeps running without it, but a newly written profile only loads when it starts.</summary>
             public bool Gui;
@@ -165,14 +165,14 @@ namespace ClashGuard
 
         /// <summary>
         /// The config Clash Verge last generated for the core (clash-verge.yaml, from its current profile) has
-        /// ClashGuard's Overseas group. False when Clash Verge could not read profiles.yaml and runs with no
+        /// ExitLock's Overseas group. False when Clash Verge could not read profiles.yaml and runs with no
         /// profile, or has not restarted since the profile was written. True when the file is missing (an
         /// unknown Clash Verge layout: the overseas test and the rule sets still tell).
         /// </summary>
         public static bool ProfileLoaded()
         {
             CoreHost host = CoreHost.Current;
-            if (host.IsClient) return true; // another client's profile need not be ClashGuard's
+            if (host.IsClient) return true; // another client's profile need not be ExitLock's
             try
             {
                 string f = host.IsBuiltin ? CoreHost.BuiltinConfigPath : Path.Combine(Paths.VergeDataDir, "clash-verge.yaml");
@@ -211,9 +211,9 @@ namespace ClashGuard
         static bool IsOurs(string n)
         {
             CoreHost h = CoreHost.Current;
-            // The core ClashGuard guards, and its window, are not "other" clients.
+            // The core ExitLock guards, and its window, are not "other" clients.
             if (!h.IsVerge && h.CoreProcs.Concat(h.GuiProcs).Any(x => string.Equals(x, n, StringComparison.OrdinalIgnoreCase))) return true;
-            return n.StartsWith("clash-verge", StringComparison.Ordinal) || n.StartsWith("verge-mihomo", StringComparison.Ordinal) || n == "clashguard" ||
+            return n.StartsWith("clash-verge", StringComparison.Ordinal) || n.StartsWith("verge-mihomo", StringComparison.Ordinal) || n == "exitlock" ||
                    n == Path.GetFileNameWithoutExtension(CoreHost.BuiltinExe);
         }
 

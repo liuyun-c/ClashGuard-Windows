@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 上不了网？先看断网急救 / Offline? Read the emergency guide first
+    url: https://github.com/liuyun-c/ExitLock-Windows/blob/main/docs/emergency.md
+    about: 多数情况是代理本身出了问题，断网保护在正常工作。/ Usually the proxy itself is down and the kill switch is doing its job.
+  - name: 常见问题 / FAQ
+    url: https://github.com/liuyun-c/ExitLock-Windows/blob/main/docs/FAQ.md
+    about: 某个程序用不了、杀毒软件提示、出口 IP 变化、卸载等。/ A program does not work, antivirus warnings, exit IP changes, uninstalling.

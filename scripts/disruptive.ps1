@@ -26,7 +26,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $ClashVergeDir 'clash-verge.exe'))) 
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
-    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    # ExitLock's own core or another client's (corehost.ps1): the adapter it uses.
     if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
@@ -230,7 +230,7 @@ function Resolve-ServerIPv4([string]$server) {
 # older version is removed first.
 function Test-9Direct($exit) {
     if (-not (Test-Admin)) { Log 'TEST9 SKIP direct mode needs admin'; return $false }
-    Get-NetFirewallRule -Group 'ClashGuardTest' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+    Get-NetFirewallRule -Group 'ExitLockTest' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
     $ips = @($exit.Servers | ForEach-Object { Resolve-ServerIPv4 $_ } | Select-Object -Unique)
     # Do not log the server or its IP; only how many addresses were blocked.
     Log ('TEST9 mode=direct ips=' + $ips.Count)
@@ -239,8 +239,8 @@ function Test-9Direct($exit) {
     $pass = $false
     $block = $null
     try {
-        if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
-        $block = [ClashGuardWfp.Guard]::BlockRemote([string[]]$ips)
+        if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
+        $block = [ExitLockWfp.Guard]::BlockRemote([string[]]$ips)
         Log 'TEST9 block filter added'
         Start-Sleep -Seconds 2
         $m = Measure-DeadExit
@@ -317,7 +317,7 @@ function Test-10 {
     $svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
     if (-not $svc) { Log 'TEST10 SKIP no service'; return $false }
     # The watchdog starts a stopped service again after 90 s; this marker tells it to leave it alone.
-    $marker = 'C:\Program Files\ClashGuard\service-test.txt'
+    $marker = 'C:\Program Files\ExitLock\service-test.txt'
     try { [System.IO.File]::WriteAllText($marker, (Get-Date).ToString('o')) } catch { Log ('TEST10 marker not written: ' + $_.Exception.Message) }
     Stop-Service -Name $svc.Name -Force -ErrorAction SilentlyContinue
     $down = $false

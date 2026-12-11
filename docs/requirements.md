@@ -1,4 +1,4 @@
-﻿# ClashGuard 需求（来自用户，原文是 macOS/Clash Verge 方案，本机需适配 Windows 11）
+﻿# ExitLock 需求（来自用户，原文是 macOS/Clash Verge 方案，本机需适配 Windows 11）
 
 > 这是项目最初的需求原文，保留作记录。文中的“防火墙”指断网开关：0.4 及更早的版本用 Windows 防火墙实现，0.5 起改用 Windows 筛选平台（WFP），见 [`architecture.md`](architecture.md) 第 6 节。
 
@@ -13,7 +13,7 @@
 5. 一条命令还原到动手前。
 6. 订阅文件本身不动，改动放在全局覆写/扩展里（Clash Verge 的 Merge.yaml / Script.js 或本地 profile）。
 7. 先只读体检，再一次问完用户，用户同意后才动手。
-8. 动手前完整备份客户端配置目录到 `~/clash-guard-backup/日期时间/`，写 `restore.sh`；Windows 对应 `%USERPROFILE%\clash-guard-backup\日期时间\restore.ps1`。备份没做完，不改任何东西。
+8. 动手前完整备份客户端配置目录到 `~/exitlock-backup/日期时间/`，写 `restore.sh`；Windows 对应 `%USERPROFILE%\exitlock-backup\日期时间\restore.ps1`。备份没做完，不改任何东西。
 9. 所有会断网的操作（退出/重开客户端、改配置、开关 TUN、装服务模式、装断网开关、切节点、演练、还原）写成脚本一次跑完；脚本自己判断成败，失败自动还原，保证结束时网是通的；日志落盘。
 10. 需要管理员的脚本交给用户在终端运行，不向用户要密码；发之前先做不需要 sudo/管理员的语法、路径、规则检查。
 11. 桌面写「断网急救.txt」并全文发给用户，用户手机拍照；按本机实际路径写。
@@ -48,7 +48,7 @@
 
 - 代理崩了、被退出、虚拟网卡没了时，系统防火墙拦住普通程序，流量出不了网卡，只有局域网能通。
 - 开机自动生效；被别的程序清掉会自己补回来。
-- macOS 原文用 pf + `com.apple/clash-guard` 锚点 + LaunchDaemon `local.clash-guard`；Windows 需用 Windows Firewall + 计划任务实现，名字可映射为 `ClashGuard`。
+- macOS 原文用 pf + `com.apple/exitlock` 锚点 + LaunchDaemon `local.exitlock`；Windows 需用 Windows Firewall + 计划任务实现，名字可映射为 `ExitLock`。
 - 必须等 TUN 起来后再装；`off.ps1` 一条命令解除。
 
 ## 备份/还原/急救
@@ -83,5 +83,5 @@
 
 ## 平台差异（必须审计）
 
-原文的 macOS 命令/路径不能直接用：`pf`、`pfctl`、`launchctl`、`networksetup`、`sudo sh`、`/Library/Application Support/clash-guard/`、`~/clash-guard-backup/`、`com.apple/clash-guard`、`local.clash-guard`。
+原文的 macOS 命令/路径不能直接用：`pf`、`pfctl`、`launchctl`、`networksetup`、`sudo sh`、`/Library/Application Support/exitlock/`、`~/exitlock-backup/`、`com.apple/exitlock`、`local.exitlock`。
 本机是 Windows 11 + Clash Verge 2.5.10 + Mihomo；需要 Windows Firewall/计划任务/PowerShell 等价实现，并明确哪些项做不到、原因是什么。

@@ -128,7 +128,7 @@ namespace WfpProto
             return e;
         }
 
-        /// <summary>The same programs ClashGuard's firewall rules let through, plus whatever core is running now.</summary>
+        /// <summary>The same programs ExitLock's firewall rules let through, plus whatever core is running now.</summary>
         void FindCore()
         {
             Action<string> add = p =>
@@ -194,7 +194,7 @@ namespace WfpProto
             Log.Line("系统：" + WindowsVersion());
             Log.Line("Clash Verge：" + (VergeExe != null ? VergeExe + (VergeVersion != null ? "（版本 " + VergeVersion + "）" : "") : "没找到"));
             Log.Line("Clash 内核：" + (CoreRunning ? "在运行" : "没在运行"));
-            Log.Line("会放行的程序（和 ClashGuard 现在的防火墙规则同一份名单）：");
+            Log.Line("会放行的程序（和 ExitLock 现在的防火墙规则同一份名单）：");
             if (CorePaths.Count == 0) Log.Line("  （一个也没找到）");
             foreach (string p in CorePaths) Log.Line("  " + p);
             Log.Line("TUN 网卡：" + (Tun != null ? Tun.Name + "（" + Tun.Description + "，" + (Tun.Up ? "已连接" : "未连接") + "）" : "没找到"));
@@ -281,7 +281,7 @@ namespace WfpProto
 
         static void Usage()
         {
-            Console.WriteLine("wfp-proto " + Version + "  ClashGuard 断网保护的 WFP 原型");
+            Console.WriteLine("wfp-proto " + Version + "  ExitLock 断网保护的 WFP 原型");
             Console.WriteLine("  (不带参数) / test   在虚拟机里一步步测试，结果写到桌面（要管理员）");
             Console.WriteLine("  info                看看找到的网卡、内核和防火墙状态（不改任何东西）");
             Console.WriteLine("  check               自检：规则只对本程序自己生效，不影响别的程序（要管理员）");
@@ -299,7 +299,7 @@ namespace WfpProto
         {
             Native.CheckLayout();
             InstallCleanupHandlers();
-            Log.Color(ConsoleColor.White, "ClashGuard 断网保护 WFP 原型测试 " + Version + "    " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            Log.Color(ConsoleColor.White, "ExitLock 断网保护 WFP 原型测试 " + Version + "    " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             Log.Line("规则放在 WFP 的临时会话里：这个窗口一关、程序一退出，规则就自动删除，网络回到原样。");
             Log.Line("最多开 " + o.Minutes + " 分钟，到时间自动关闭。随时可以按 Ctrl+C 结束。");
             Log.Line("TUN 的认法：" + (o.Tun == TunMatch.Address ? "按地址" : "按 LUID"));
@@ -315,8 +315,8 @@ namespace WfpProto
             if (env.CorePaths.Count == 0 || !env.CoreRunning)
                 return Stop(o, "没找到正在运行的 Clash 内核（verge-mihomo）。请先打开 Clash Verge。");
             if (WinFirewall.CurrentBlocksOutbound())
-                return Stop(o, "这台电脑的 Windows 防火墙出站默认是「阻止」，应该是部署过 ClashGuard 的断网保护。" +
-                               "请先关掉它（管理员运行 C:\\Program Files\\ClashGuard\\off.ps1），不然分不清是谁拦的。");
+                return Stop(o, "这台电脑的 Windows 防火墙出站默认是「阻止」，应该是部署过 ExitLock 的断网保护。" +
+                               "请先关掉它（管理员运行 C:\\Program Files\\ExitLock\\off.ps1），不然分不清是谁拦的。");
             Adapter tun0 = env.Tun;
 
             Section("第 0 步：还没开规则，先看现在的样子");
@@ -638,7 +638,7 @@ namespace WfpProto
         {
             try
             {
-                string dir = Path.Combine(Path.GetTempPath(), "clashguard-wfp-proto");
+                string dir = Path.Combine(Path.GetTempPath(), "exitlock-wfp-proto");
                 Directory.CreateDirectory(dir);
                 string outFile = Path.Combine(dir, "list-result.txt");
                 string cmdFile = Path.Combine(dir, "list-as-user.cmd");

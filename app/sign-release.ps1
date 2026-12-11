@@ -1,5 +1,5 @@
 <#
-  Signs a ClashGuard release zip for the in-app updater.
+  Signs an ExitLock release zip for the in-app updater.
 
   The updater (app\Updater.cs) downloads <zip>.sig from the same release and checks it with the
   public key compiled into the app (app\ReleaseSignature.cs). A release without a valid .sig is not
@@ -12,7 +12,7 @@
     app\sign-release.ps1 -Tag v0.6.1         # the zip CI attached to that (draft) release:
                                              # download it, sign it, upload the .sig (needs gh)
 
-  The signed text is "ClashGuard release", the zip's file name and its SHA-256 (lower-case hex),
+  The signed text is "ExitLock release", the zip's file name and its SHA-256 (lower-case hex),
   one per line (LF), as UTF-8; RSA PKCS#1 v1.5 with SHA-256. The file name carries the version,
   so a signed older release cannot be passed off as a newer one.
 
@@ -24,7 +24,7 @@ param(
     [switch]$NewKey,
     [string]$Zip,
     [string]$Tag,
-    [string]$KeyFile = (Join-Path $env:USERPROFILE '.clashguard\release-signing-key.xml'),
+    [string]$KeyFile = (Join-Path $env:USERPROFILE '.exitlock\release-signing-key.xml'),
     # Skip the check that the key matches the public key in app\ReleaseSignature.cs (tests only).
     [switch]$AnyKey
 )
@@ -85,9 +85,9 @@ if (-not $AnyKey) {
 $work = $null
 if ($Tag) {
     if (-not ($Tag -match '^v\d+\.\d+\.\d+$')) { throw "tag should look like v0.6.1: $Tag" }
-    $work = Join-Path ([IO.Path]::GetTempPath()) ('clashguard-sign-' + [Guid]::NewGuid().ToString('N'))
+    $work = Join-Path ([IO.Path]::GetTempPath()) ('exitlock-sign-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $work | Out-Null
-    $name = "ClashGuard-$Tag.zip"
+    $name = "ExitLock-$Tag.zip"
     & gh release download $Tag --pattern $name --dir $work
     if ($LASTEXITCODE -ne 0) { throw "gh release download $Tag failed" }
     $Zip = Join-Path $work $name
@@ -95,9 +95,9 @@ if ($Tag) {
 
 $Zip = (Resolve-Path -LiteralPath $Zip).Path
 $zipName = [IO.Path]::GetFileName($Zip)
-if (-not ($zipName -match '^ClashGuard-v\d+\.\d+\.\d+\.zip$')) { throw "unexpected zip name: $zipName" }
+if (-not ($zipName -match '^ExitLock-v\d+\.\d+\.\d+\.zip$')) { throw "unexpected zip name: $zipName" }
 $sha = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash.ToLowerInvariant()
-$message = [Text.Encoding]::UTF8.GetBytes("ClashGuard release`n$zipName`n$sha")
+$message = [Text.Encoding]::UTF8.GetBytes("ExitLock release`n$zipName`n$sha")
 $sig = $key.SignData($message, 'SHA256')
 
 # Check it the way the app will (public half only) before anything leaves this machine.

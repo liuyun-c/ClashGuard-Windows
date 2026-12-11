@@ -59,7 +59,7 @@ if ($null -eq $t) { $t = '' }
 # Clash Verge reads profiles.yaml with a strict YAML parser: a key that appears twice makes the
 # whole file unreadable, and Clash Verge then starts with no profile at all (its home page shows
 # "Import subscription"). A fresh install writes "current: null" and "items: null" (or "items: []"),
-# and ClashGuard up to 0.8.0 added a second "items:" after those. So drop every "current:" line and
+# and ExitLock up to 0.8.0 added a second "items:" after those. So drop every "current:" line and
 # every empty "items:" header, and put back one of each in front of the list.
 $lines = New-Object 'System.Collections.Generic.List[string]'
 foreach ($l in ($t -replace "`r`n", "`n") -split "`n") {

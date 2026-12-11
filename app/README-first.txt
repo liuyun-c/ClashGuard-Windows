@@ -1,11 +1,11 @@
-﻿ClashGuard —— 先看这里
+﻿ExitLock —— 先看这里
 
 1. 放在固定位置运行
-   把整个 ClashGuard 文件夹（连同 scripts、config）放到 D:\ClashGuard 这类位置，不要放在桌面。
+   把整个 ExitLock 文件夹（连同 scripts、config）放到 D:\ExitLock 这类位置，不要放在桌面。
    部分安全软件会限制桌面上的程序及其启动的脚本。
 
 2. 首次运行
-   双击 ClashGuard.exe。程序没有代码签名，如出现 SmartScreen 提示，选择「更多信息 → 仍要运行」。
+   双击 ExitLock.exe。程序没有代码签名，如出现 SmartScreen 提示，选择「更多信息 → 仍要运行」。
    还没有部署时会打开部署向导，按页面提示完成即可，全程约 10 分钟；中途关闭，下次从中断的步骤继续。
    代理内核（向导第一步选择）：
      - Clash Verge Rev：未安装时，向导可以安装；
@@ -13,7 +13,7 @@
      - 其他客户端：Mihomo Party、FlClash、Clash Nyanpasu 等，部署前打开它并开启虚拟网卡（TUN）模式，
        节点在该客户端中管理。
    请事先准备（使用其他客户端时不需要）：
-     - 跳板节点的分享链接（Hysteria2、VLESS + REALITY、Trojan、Shadowsocks、VMess）或订阅地址；
+     - 跳板节点的分享链接（Hysteria2、VLESS + REALITY、Trojan、Shadowsocks、VMess、TUIC v5、AnyTLS）或订阅地址；
      - 住宅 SOCKS5（host:端口:用户名:密码）。
    连接方式：
      - 链式代理（推荐）：本机 → 跳板 → 住宅 → 网站；
@@ -22,14 +22,14 @@
    部署前请退出 v2rayN 等不使用的代理软件。
 
 3. 托盘图标
-   ClashGuard 常驻系统托盘，盾牌图标的颜色表示状态：
+   ExitLock 常驻系统托盘，盾牌图标的颜色表示状态：
      绿色 √  保护中
      橙色 !  需要注意（节点或住宅不可用、TUN 未连接等；此时处于断网状态，不会泄漏 IP）
      橙色 —  断网保护已关闭
      红色 !  检测到泄漏，或断网保护异常
      灰色 —  尚未部署
    Windows 11 可能把图标收进任务栏右下角的 ^ 里，可以拖到任务栏上常驻。
-   找不到图标时，再次双击 ClashGuard.exe 即可打开主界面。
+   找不到图标时，再次双击 ExitLock.exe 即可打开主界面。
 
 4. 主界面
    单击托盘图标打开主界面，左侧栏切换页面：
@@ -44,20 +44,25 @@
      设置         开机自启、IP 变化提醒、自动检查更新、代理内核、部署向导、恢复到部署前、关于
    ToDesk、Steam 等程序被断网保护拦截而无法使用时，可在概览的「直连程序」中单独放行
    （放行后它们绕过代理、使用真实 IP 联网，其他程序仍受保护）。
-   关闭主窗口后程序继续在托盘运行；右键托盘图标选择「退出 ClashGuard」才会退出。
+   关闭主窗口后程序继续在托盘运行；右键托盘图标选择「退出 ExitLock」才会退出。
 
 5. 断网时
    多数是代理本身出了问题，断网保护正在正常工作。请依次尝试：
      1) 打开 Clash Verge（或所用的客户端），等待约 1 分钟；
         使用内置内核时，在「遇到问题」页点击「重启内核」；
      2) 在主界面关闭「断网保护」开关；
-     3) 托盘程序打不开时，双击桌面上的「ClashGuard 恢复网络」，在弹窗中选择「是」；
-     4) 仍无法恢复时，运行 ClashGuard.exe --wfp-remove。
+     3) 托盘程序打不开时，双击桌面上的「ExitLock 恢复网络」，在弹窗中选择「是」；
+     4) 仍无法恢复时，运行 ExitLock.exe --wfp-remove。
    完整步骤见 docs\emergency.md。
 
 6. 反馈问题
    在「遇到问题」页导出诊断包，把桌面上的 zip 发到 GitHub Issues：
-   https://github.com/liuyun-c/ClashGuard-Windows/issues
+   https://github.com/liuyun-c/ExitLock-Windows/issues
    诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段。
+
+7. 从 ClashGuard 升级
+   ExitLock 0.13 之前叫 ClashGuard。电脑上装的是旧版时，运行本程序会询问是否接管：
+   选择「接管」并在管理员确认中选择「是」即可，节点、直连程序、设置和记录都保留，无需重新部署。
+   确认正常后，可以删除旧的 ClashGuard 程序文件夹。
 
 完整说明见同目录的 README.md。

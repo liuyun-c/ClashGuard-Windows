@@ -7,7 +7,7 @@ using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>One "- ..." entry of a top-level YAML list (proxies or proxy-groups).</summary>
     sealed class YamlItem
@@ -86,7 +86,7 @@ namespace ClashGuard
     /// way out; one is in use at a time), and the rules that send other residential servers (the
     /// ones anti-detect browsers such as AdsPower connect to directly) through the
     /// jump. Every other line (rules, DNS, TUN, comments) stays byte-for-byte as it
-    /// was. It reads the block-style YAML that ClashGuard, AI deploys and Clash
+    /// was. It reads the block-style YAML that ExitLock, AI deploys and Clash
     /// Verge write, and refuses anything it does not recognise instead of guessing.
     /// </summary>
     sealed partial class ProfileEditor
@@ -143,7 +143,14 @@ namespace ClashGuard
         // Everything else, Claude and the services its pages use (sign-in, payment, Cloudflare's
         // checks) included, keeps going out through the residential.
         public bool SaverOn { get; private set; }
-        public const string SaverMark = "# ClashGuard saver (省流)";
+        public const string SaverMark = "# ExitLock saver (省流)";
+
+        /// <summary>The comment above the saving rules, as written here or by the old version (ClashGuard).</summary>
+        static bool IsSaverMark(string line)
+        {
+            string t = line.TrimStart();
+            return t.StartsWith(SaverMark, StringComparison.Ordinal) || t.StartsWith(Legacy.SaverMark, StringComparison.Ordinal);
+        }
         public static readonly string[] SaverDomains =
         {
             // video
@@ -424,7 +431,7 @@ namespace ClashGuard
                 throw new InvalidOperationException(L.T("跳板组「", "The jump group \"") + JumpGroup + L.T("」不是 select 类型，无法添加自动切换", "\" is not a select group, so automatic switching cannot be added"));
             List<string> real = Jumps.Where(j => !j.Dead && !j.Auto && j.IsProxy).Select(j => j.Name).ToList();
             if (real.Count < 2) throw new InvalidOperationException(L.T("至少需要两个跳板才能自动切换", "Automatic switching needs at least two jumps"));
-            if (jg.Flow) throw new InvalidOperationException(L.T("跳板组的写法无法识别，此类配置请在 Clash Verge 中手动修改", "The jump group is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+            if (jg.Flow) throw new InvalidOperationException(L.T("跳板组的写法无法识别，此类配置请在 Clash Verge 中手动修改", "The jump group is written in a way ExitLock does not know; change a profile like this in Clash Verge by hand"));
             var used = new HashSet<string>(AllNames(), StringComparer.OrdinalIgnoreCase);
             foreach (string r in new[] { "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL" }) used.Add(r);
             bool cn = Regex.IsMatch(JumpGroup, @"[^\x00-\x7F]");
@@ -490,7 +497,7 @@ namespace ClashGuard
                 {
                     if (gname == null) continue;
                     YamlItem g = Group(gname);
-                    if (g.Flow) throw new InvalidOperationException(L.T("「", "\"") + gname + L.T("」的写法无法识别，此类配置请在 Clash Verge 中手动修改", "\" is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+                    if (g.Flow) throw new InvalidOperationException(L.T("「", "\"") + gname + L.T("」的写法无法识别，此类配置请在 Clash Verge 中手动修改", "\" is written in a way ExitLock does not know; change a profile like this in Clash Verge by hand"));
                     // the members that are jumps take the new order, in the places jumps had
                     Queue<string> next = new Queue<string>(order.Where(g.Members.Contains));
                     List<string> members = g.Members.Select(m => order.Contains(m) ? next.Dequeue() : m).ToList();
@@ -528,7 +535,7 @@ namespace ClashGuard
             if (_rules.Any(r => RuleTarget(r) == name) || _proxies.Any(p => p.Get("dialer-proxy") == name) ||
                 _groups.Any(g => g != jg && g.Members.Contains(name)) || UsedOutsideSections(name))
                 throw new InvalidOperationException(L.T("配置中其他位置也引用了「", "Another part of the profile uses \"") + name + L.T("」，此类配置请在 Clash Verge 中手动修改", "\"; change a profile like this in Clash Verge by hand"));
-            if (auto.Flow) throw new InvalidOperationException(L.T("「", "\"") + name + L.T("」的写法无法识别，此类配置请在 Clash Verge 中手动修改", "\" is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+            if (auto.Flow) throw new InvalidOperationException(L.T("「", "\"") + name + L.T("」的写法无法识别，此类配置请在 Clash Verge 中手动修改", "\" is written in a way ExitLock does not know; change a profile like this in Clash Verge by hand"));
             Mutate(() =>
             {
                 var deletes = new List<int>();
@@ -610,7 +617,7 @@ namespace ClashGuard
             var deletes = new HashSet<int>(_saverLines);
             int rulesEnd = SectionEnd(_rulesKey);
             for (int i = _rulesKey + 1; i < rulesEnd; i++)
-                if (_lines[i].TrimStart().StartsWith(SaverMark, StringComparison.Ordinal)) deletes.Add(i);
+                if (IsSaverMark(_lines[i])) deletes.Add(i);
             foreach (int i in deletes.OrderByDescending(x => x)) _lines.RemoveAt(i);
         }
 
@@ -628,7 +635,7 @@ namespace ClashGuard
             if (missing.Count == 0)
                 throw new InvalidOperationException(ClaudeGroup != null ? L.T("已存在 AI 服务策略组", "The AI service groups are there already") : L.T("Claude 的规则不指向海外出口组，此类配置请在 Clash Verge 中手动修改", "The Claude rules do not point at the overseas exit group; change a profile like this in Clash Verge by hand"));
             YamlItem eg = Group(ExitGroup);
-            if (eg == null || eg.Flow) throw new InvalidOperationException(L.T("海外出口组的写法无法识别，此类配置请在 Clash Verge 中手动修改", "The overseas exit group is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+            if (eg == null || eg.Flow) throw new InvalidOperationException(L.T("海外出口组的写法无法识别，此类配置请在 Clash Verge 中手动修改", "The overseas exit group is written in a way ExitLock does not know; change a profile like this in Clash Verge by hand"));
             var names = new List<string>();
             Mutate(() =>
             {
@@ -1003,7 +1010,7 @@ namespace ClashGuard
             foreach (YamlItem x in _exits)
             {
                 int dl = KeyLineIndex(x, "dialer-proxy");
-                if (x.Flow || dl <= x.Start) throw new InvalidOperationException(L.T("住宅节点「", "The residential node \"") + x.Name + L.T("」的写法无法识别，此类配置请在 Clash Verge 中手动修改", "\" is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+                if (x.Flow || dl <= x.Start) throw new InvalidOperationException(L.T("住宅节点「", "The residential node \"") + x.Name + L.T("」的写法无法识别，此类配置请在 Clash Verge 中手动修改", "\" is written in a way ExitLock does not know; change a profile like this in Clash Verge by hand"));
                 dialerLines.Add(dl);
             }
 
@@ -1041,7 +1048,7 @@ namespace ClashGuard
             if (nodes == null || nodes.Count == 0) throw new InvalidOperationException(L.T("至少需要一个跳板节点", "At least one jump node is needed"));
             foreach (YamlItem x in _exits)
                 if (x.Flow || KeyLineIndex(x, "dialer-proxy") == x.Start)
-                    throw new InvalidOperationException(L.T("住宅节点「", "The residential node \"") + x.Name + L.T("」的写法无法识别，此类配置请在 Clash Verge 中手动修改", "\" is written in a way ClashGuard does not know; change a profile like this in Clash Verge by hand"));
+                    throw new InvalidOperationException(L.T("住宅节点「", "The residential node \"") + x.Name + L.T("」的写法无法识别，此类配置请在 Clash Verge 中手动修改", "\" is written in a way ExitLock does not know; change a profile like this in Clash Verge by hand"));
             if (_groups.Count == 0) throw new InvalidOperationException(L.T("配置中没有 proxy-groups", "The profile has no proxy-groups"));
 
             // Chinese names when the deploy used them (跳板 / 死节点), template names otherwise.

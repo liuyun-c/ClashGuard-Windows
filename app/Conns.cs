@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>One open connection of the Clash core (GET /connections).</summary>
     sealed class Conn
@@ -52,7 +52,7 @@ namespace ClashGuard
 
     /// <summary>
     /// The program behind a connection the core lists without one. Clash Verge's core looks the
-    /// program up only when a rule needs it (find-process-mode strict), and ClashGuard's profile
+    /// program up only when a rule needs it (find-process-mode strict), and ExitLock's profile
     /// has no program rules; so this does what it would: the connection's source address and port
     /// are a socket of that program in Windows' TCP or UDP table (on the TUN address, or 127.0.0.1
     /// for the proxy port).

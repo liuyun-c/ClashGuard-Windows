@@ -4,7 +4,7 @@
   tray's 直连程序 card): ToDesk, Steam and the like, which stop working while the kill switch
   blocks them. -ListFile names a UTF-8 file with one full .exe path per line (empty: none).
 
-  The list goes to C:\Program Files\ClashGuard\direct-apps.txt (admin-only, so no other
+  The list goes to C:\Program Files\ExitLock\direct-apps.txt (admin-only, so no other
   program can add itself). While the kill switch is on, the WFP filters are put in place with
   the new list in one transaction; the watchdog keeps them that way. While it is off, the
   list is only saved and used when it is turned on again.
@@ -14,7 +14,7 @@ param(
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge'
 )
 $ErrorActionPreference = 'Stop'
-$guard = 'C:\Program Files\ClashGuard'
+$guard = 'C:\Program Files\ExitLock'
 $log = Join-Path $guard 'direct-apps.log'
 New-Item -ItemType Directory -Path $guard -Force | Out-Null
 # Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
@@ -22,7 +22,7 @@ New-Item -ItemType Directory -Path $guard -Force | Out-Null
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
-    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    # ExitLock's own core or another client's (corehost.ps1): the adapter it uses.
     if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
@@ -46,7 +46,7 @@ function Get-TunName([string]$Config) {
     return 'Meta'
 }
 $tunCfg = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml'
-# ClashGuard's own core or another client's (core-host.txt); $null: Clash Verge.
+# ExitLock's own core or another client's (core-host.txt); $null: Clash Verge.
 . (Join-Path $PSScriptRoot 'corehost.ps1')
 $coreHost = Read-CoreHost
 function Log($m) {
@@ -96,8 +96,8 @@ if (Test-Path -LiteralPath (Join-Path $guard 'off.flag')) {
 
 $src = Join-Path $PSScriptRoot 'wfp.cs'
 if (-not (Test-Path -LiteralPath $src)) { Fail ('wfp.cs missing: ' + $src) }
-try { if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path $src } } catch { Fail ('cannot compile wfp.cs: ' + $_) }
-$before = [ClashGuardWfp.Guard]::Read()
+try { if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path $src } } catch { Fail ('cannot compile wfp.cs: ' + $_) }
+$before = [ExitLockWfp.Guard]::Read()
 if (-not $before.On) {
     Log ('kill switch not in place (' + $before + '): the list is used when it is turned on')
     Log 'direct programs: OK'
@@ -130,24 +130,24 @@ try {
         (Join-Path $ClashVergeDir 'clash-verge.exe')
     )
     if ($coreHost) { $paths = @($coreHost.allow) }
-    $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, (Get-TunName $tunCfg), [string[]]$list.ToArray())
+    $plan = [ExitLockWfp.Guard]::MakePlan([string[]]$paths, (Get-TunName $tunCfg), [string[]]$list.ToArray())
     if ($plan.CorePaths.Count -eq 0) { throw 'no Clash core program found to permit' }
     Log ('plan: ' + $plan)
 
     # One transaction: the old filters stay until the new ones are all in.
-    [ClashGuardWfp.Guard]::Apply($plan)
-    $diff = [ClashGuardWfp.Guard]::Verify($plan)
+    [ExitLockWfp.Guard]::Apply($plan)
+    $diff = [ExitLockWfp.Guard]::Verify($plan)
     if ($diff) { throw ('filters not as planned: ' + $diff) }
-    Log ('WFP filters in place: ' + [ClashGuardWfp.Guard]::Read())
+    Log ('WFP filters in place: ' + [ExitLockWfp.Guard]::Read())
 
     # Everything else is still blocked around the TUN.
-    $b = [ClashGuardWfp.Guard]::ProbeBypass(5000)
+    $b = [ExitLockWfp.Guard]::ProbeBypass(5000)
     Log ('bypass probe: ' + $b)
     if (-not $b.StartsWith('blocked')) { throw ('a connection around the TUN was not blocked: ' + $b) }
     Log 'direct programs: OK'
 } catch {
     Log ('FAIL: ' + $_)
-    Log ('now: ' + [ClashGuardWfp.Guard]::Read())
+    Log ('now: ' + [ExitLockWfp.Guard]::Read())
     exit 1
 }
 exit 0

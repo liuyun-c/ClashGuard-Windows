@@ -6,15 +6,15 @@ using System.IO.Compression;
 using System.Net;
 using System.Web.Script.Serialization;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// 设置 → 代理内核 → 检查更新 (内置内核 only): the latest mihomo release on GitHub
     /// (MetaCubeX/mihomo, windows-amd64-compatible), checked against the SHA-256 GitHub lists for it
-    /// and unpacked under ClashGuard's data folder. core_install.ps1 -Update then copies it into the
+    /// and unpacked under ExitLock's data folder. core_install.ps1 -Update then copies it into the
     /// admin-only folder, checks the hash again, tests the config with it, swaps it in and restarts
     /// the core, and puts the old one back if the new one does not come up.
-    /// Only GitHub is contacted, with a "ClashGuard/版本" user agent.
+    /// Only GitHub is contacted, with a "ExitLock/版本" user agent.
     /// </summary>
     static class CoreUpdate
     {
@@ -79,7 +79,7 @@ namespace ClashGuard
             req.Proxy = null; // TUN carries everything
             req.Timeout = 30000;
             req.ReadWriteTimeout = 30000;
-            req.UserAgent = "ClashGuard/" + App.Version;
+            req.UserAgent = "ExitLock/" + App.Version;
             using (var resp = (HttpWebResponse)req.GetResponse())
             using (Stream s = resp.GetResponseStream())
             using (FileStream f = File.Create(zip))

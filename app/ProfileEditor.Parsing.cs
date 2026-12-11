@@ -7,7 +7,7 @@ using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace ClashGuard
+namespace ExitLock
 {
     sealed partial class ProfileEditor
     {
@@ -57,12 +57,12 @@ namespace ClashGuard
             SnifferMissing = !_lines.Any(l => Regex.IsMatch(l, @"^sniffer\s*:"));
 
             Match mm = Regex.Match(_rules[_rules.Count - 1], @"^MATCH\s*,\s*(.+?)\s*$");
-            if (!mm.Success) { Problem = L.T("最后一条规则不是 MATCH，不符合 ClashGuard 的配置结构", "The last rule is not MATCH, so this is not ClashGuard's profile layout"); return; }
+            if (!mm.Success) { Problem = L.T("最后一条规则不是 MATCH，不符合 ExitLock 的配置结构", "The last rule is not MATCH, so this is not ExitLock's profile layout"); return; }
             ExitGroup = mm.Groups[1].Value;
             YamlItem eg = Group(ExitGroup);
             if (eg == null || eg.Members.Count == 0)
             {
-                Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」中没有住宅节点，不符合 ClashGuard 的配置结构", "\" has no residential node, so this is not ClashGuard's profile layout");
+                Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」中没有住宅节点，不符合 ExitLock 的配置结构", "\" has no residential node, so this is not ExitLock's profile layout");
                 return;
             }
             if (eg.Members.Distinct().Count() != eg.Members.Count)
@@ -83,7 +83,7 @@ namespace ClashGuard
                 if (dg != null) { jumpGroupName = d; jumpMembers.UnionWith(dg.Members); break; }
             }
             // Deployed with 「只用跳板」 and no residential yet: no SOCKS5 member at all, and the jump
-            // group is the member that holds ClashGuard's dead node (acceptance test 9 switches to
+            // group is the member that holds ExitLock's dead node (acceptance test 9 switches to
             // it). Any other group there (a subscription's node picker) is not ours.
             if (jumpGroupName == null && !eg.Members.Any(m => IsSocks(Proxy(m))))
             {
@@ -117,7 +117,7 @@ namespace ClashGuard
             // No residential is fine only with 「只用跳板」 (本机 → 跳板 → 网站).
             if (exits.Count == 0 && !JumpOnlyOption)
             {
-                Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」中没有住宅节点，不符合 ClashGuard 的配置结构", "\" has no residential node, so this is not ClashGuard's profile layout");
+                Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」中没有住宅节点，不符合 ExitLock 的配置结构", "\" has no residential node, so this is not ExitLock's profile layout");
                 return;
             }
             // Several exits: only a select group, so the IP never changes by itself.
@@ -205,7 +205,7 @@ namespace ClashGuard
 
             // AI 闸门: where each service's rules go. All to the exit group: its group is missing. All
             // to one select group of exactly [the exit group, REJECT]: that is it. None (a service after
-            // Claude): missing too, in a ClashGuard profile (its Claude rules go to the exit or a gate group).
+            // Claude): missing too, in an ExitLock profile (its Claude rules go to the exit or a gate group).
             foreach (AiService s in AiService.All)
             {
                 var info = new AiGroupInfo { Service = s };
@@ -568,7 +568,7 @@ namespace ClashGuard
             CoreHost host = CoreHost.Current;
             if (host.IsBuiltin)
             {
-                // The built-in core: the profile ClashGuard keeps next to its config.
+                // The built-in core: the profile ExitLock keeps next to its config.
                 if (File.Exists(CoreHost.BuiltinProfilePath)) return CoreHost.BuiltinProfilePath;
                 error = L.T("未找到内置内核的配置，请通过部署向导安装。", "The built-in core's profile was not found. Install it with the setup wizard.");
                 return null;
@@ -588,7 +588,7 @@ namespace ClashGuard
             foreach (string raw in File.ReadAllLines(py, Encoding.UTF8).Concat(new[] { "- uid: " }))
             {
                 Match m;
-                // Clash Verge cannot read a file with a top-level key twice (ClashGuard up to 0.8.0 wrote a
+                // Clash Verge cannot read a file with a top-level key twice (ExitLock up to 0.8.0 wrote a
                 // second "items:" into a fresh install's file) and then runs with no profile at all.
                 if ((m = Regex.Match(raw, @"^([^\s#-][^:]*):")).Success && !keys.Add(m.Groups[1].Value))
                 {

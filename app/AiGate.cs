@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// AI 闸门: when the overseas exit shows an IP that was never confirmed, the connections of the AI

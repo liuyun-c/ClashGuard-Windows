@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>A jump node as Mihomo proxy fields, ready to be written into the profile.</summary>
     sealed class JumpNode

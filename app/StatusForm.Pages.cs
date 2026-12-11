@@ -7,7 +7,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Timer = System.Windows.Forms.Timer;
 
-namespace ClashGuard
+namespace ExitLock
 {
     sealed partial class StatusForm
     {
@@ -156,7 +156,7 @@ namespace ClashGuard
         void FillRecords(FlowLayoutPanel col, int w)
         {
             // the 30 days, one at a time: when it was protected, cut off, leaking; how often the exit IP changed
-            var hist = new Section(w, L.T("保护记录", "Protection record"), L.T("绿色：保护中；橙色：断网（保护生效，未泄漏 IP）；红色：IP 泄漏；灰色：ClashGuard 未运行或电脑处于睡眠状态。点击日期可查看当天的时间轴和事件。", "Green is protected, orange is cut off (protection worked, the IP did not leak), red is an IP leak, gray is ClashGuard not running or the PC asleep. Click a day for its timeline and events; hover over the bar for the times."));
+            var hist = new Section(w, L.T("保护记录", "Protection record"), L.T("绿色：保护中；橙色：断网（保护生效，未泄漏 IP）；红色：IP 泄漏；灰色：ExitLock 未运行或电脑处于睡眠状态。点击日期可查看当天的时间轴和事件。", "Green is protected, orange is cut off (protection worked, the IP did not leak), red is an IP leak, gray is ExitLock not running or the PC asleep. Click a day for its timeline and events; hover over the bar for the times."));
             _recHistory = new HistoryView(hist.ContentWidth);
             _recHistory.Pick(_recDay);
             _recHistory.DayPicked += d => PickRecordDay(d, _recHistory);
@@ -191,7 +191,7 @@ namespace ClashGuard
 
             // how much went through the residentials (their plans are often by traffic)
             var traffic = new Section(w, L.T("住宅流量", "Residential traffic"),
-                L.T("ClashGuard 运行时，每 2 秒统计一次经过住宅出口的连接流量（上传与下载合计），为估算值，以服务商的数据为准。", "While ClashGuard runs, the traffic of the connections through the residential exits (up and down together) is counted every 2 seconds: an estimate; the provider's figure is what counts."));
+                L.T("ExitLock 运行时，每 2 秒统计一次经过住宅出口的连接流量（上传与下载合计），为估算值，以服务商的数据为准。", "While ExitLock runs, the traffic of the connections through the residential exits (up and down together) is counted every 2 seconds: an estimate; the provider's figure is what counts."));
             _recTraffic = new TrafficView(traffic.ContentWidth);
             _recTraffic.Pick(_recDay);
             _recTraffic.DayPicked += d => PickRecordDay(d, _recTraffic);
@@ -203,7 +203,7 @@ namespace ClashGuard
             var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, MaximumSize = new Size(raw.ContentWidth, 0), Margin = Padding.Empty };
             var files = new[]
             {
-                Tuple.Create(L.T("ClashGuard 日志", "ClashGuard log"), App.LogPath, Theme.GlyphLog),
+                Tuple.Create(L.T("ExitLock 日志", "ExitLock log"), App.LogPath, Theme.GlyphLog),
                 Tuple.Create(L.T("自愈任务日志", "Watchdog log"), Records.WatchdogLog, Theme.GlyphLog),
                 Tuple.Create(L.T("拦截记录", "Blocked log"), Records.BlockedLog, Theme.GlyphLog),
                 Tuple.Create(L.T("出口质量记录", "Exit quality log"), Quality.LogPath, Theme.GlyphLog),
@@ -294,7 +294,7 @@ namespace ClashGuard
             foreach (Control c in _recEvents.Controls.Cast<Control>().ToArray()) c.Dispose();
             _recEvents.Controls.Clear();
             if (events.Count == 0)
-                _recEvents.Controls.Add(Line(w, Mark.None, _recDay == DateTime.Today ? L.T("今天暂无事件。", "Nothing yet today.") : L.T("当天无记录：ClashGuard 未运行，或电脑处于关机、睡眠状态。", "No record that day: ClashGuard was not running, or the PC was off or asleep.")));
+                _recEvents.Controls.Add(Line(w, Mark.None, _recDay == DateTime.Today ? L.T("今天暂无事件。", "Nothing yet today.") : L.T("当天无记录：ExitLock 未运行，或电脑处于关机、睡眠状态。", "No record that day: ExitLock was not running, or the PC was off or asleep.")));
             const int most = 200;
             foreach (RecordEvent e in events.Take(most)) _recEvents.Controls.Add(EventRow(e, w));
             if (events.Count > most)
@@ -381,7 +381,7 @@ namespace ClashGuard
         public void OpenHelp()
         {
             if (_helpPage == null)
-                _helpPage = new CardPage(L.T("遇到问题", "Help"), L.T("开启 ClashGuard 后完全无法上网时，请按顺序尝试 1-4；其他问题请导出诊断包，发送给协助排查的人员。", "If you cannot get online at all with ClashGuard on, try 1-4 in order. For anything else, export diagnostics and send them to whoever helps you.")) { Fill = FillHelp };
+                _helpPage = new CardPage(L.T("遇到问题", "Help"), L.T("开启 ExitLock 后完全无法上网时，请按顺序尝试 1-4；其他问题请导出诊断包，发送给协助排查的人员。", "If you cannot get online at all with ExitLock on, try 1-4 in order. For anything else, export diagnostics and send them to whoever helps you.")) { Fill = FillHelp };
             else _helpPage.Rebuild();
             Show(_helpPage);
         }
@@ -396,7 +396,7 @@ namespace ClashGuard
 
         void ExportDiagnostics()
         {
-            if (_app == null) { _diagZip = "ClashGuard-diagnostics-preview.zip"; _diagError = null; }
+            if (_app == null) { _diagZip = "ExitLock-diagnostics-preview.zip"; _diagError = null; }
             else
             {
                 Cursor = Cursors.WaitCursor;
@@ -458,11 +458,11 @@ namespace ClashGuard
                 Step(col, w, "1", CoreHost.For(L.T("打开 Clash Verge，等待约 1 分钟", "Open Clash Verge and wait about a minute")), L.T("代理恢复后网络自动恢复。", "When the proxy is back, so is the network."),
                     Btn(L.T("打开 ", "Open ") + host.Name, ButtonKind.Primary, Theme.GlyphOpen, () => { if (_app != null) _app.OpenClashVerge(); }));
             Step(col, w, "2", L.T("仍未恢复：关闭断网保护", "Still down: turn protection off"),
-                canOff ? L.T("将弹出管理员确认（UAC），请选择「是」。ClashGuard 的过滤规则将被删除，此后代理断开时，程序会直接使用真实 IP 联网。", "Windows asks for administrator approval (UAC): choose Yes. ClashGuard's filters are removed, and after that programs use your real IP whenever the proxy drops.")
-                       : l == null ? L.T("正在检查保护状态…", "Checking protection…") : !l.Deployed ? L.T("尚未部署，无法上网并非 ClashGuard 导致。", "Not installed yet, so ClashGuard is not why you cannot get online.") : L.T("断网保护已关闭。", "Protection is off."),
+                canOff ? L.T("将弹出管理员确认（UAC），请选择「是」。ExitLock 的过滤规则将被删除，此后代理断开时，程序会直接使用真实 IP 联网。", "Windows asks for administrator approval (UAC): choose Yes. ExitLock's filters are removed, and after that programs use your real IP whenever the proxy drops.")
+                       : l == null ? L.T("正在检查保护状态…", "Checking protection…") : !l.Deployed ? L.T("尚未部署，无法上网并非 ExitLock 导致。", "Not installed yet, so ExitLock is not why you cannot get online.") : L.T("断网保护已关闭。", "Protection is off."),
                 canOff ? Btn(L.T("关闭断网保护…", "Turn protection off…"), ButtonKind.Danger, Theme.GlyphPower, () => { if (_app != null) _app.TurnOff(this); }) : null);
             bool shortcut = File.Exists(Shell.EmergencyShortcutPath);
-            Step(col, w, "3", L.T("无法打开本程序时", "ClashGuard will not open"), L.T("双击桌面上的「ClashGuard 恢复网络」，在弹窗中选择「是」。该快捷方式不依赖托盘程序。", "Double-click \"ClashGuard 恢复网络\" on the Desktop and choose Yes in the prompt. It does not need the tray program."),
+            Step(col, w, "3", L.T("无法打开本程序时", "ExitLock will not open"), L.T("双击桌面上的「ExitLock 恢复网络」，在弹窗中选择「是」。该快捷方式不依赖托盘程序。", "Double-click \"ExitLock 恢复网络\" on the Desktop and choose Yes in the prompt. It does not need the tray program."),
                 Btn(shortcut ? L.T("重新创建桌面快捷方式", "Recreate shortcut") : L.T("在桌面创建快捷方式", "Create shortcut"), ButtonKind.Secondary, Theme.GlyphLink,
                     () => { if (_app != null) _app.CreateShortcut(true); _helpPage.Rebuild(); }));
             string doc = Path.Combine(Paths.ExeDir, "docs", L.T("emergency.md", "emergency.en.md"));
@@ -541,7 +541,7 @@ namespace ClashGuard
                 sw.Enabled = scripts;
                 string desc = host.IsClient
                     ? L.T("代理端口 ", "Proxy port ") + host.MixedPort + L.T("，节点和订阅在 ", "; nodes and subscriptions are managed in ") + host.Name + L.T(" 中管理。", ".")
-                    : mihomo + L.T("，节点由 ClashGuard 写入。", "; ClashGuard writes the nodes.");
+                    : mihomo + L.T("，节点由 ExitLock 写入。", "; ExitLock writes the nodes.");
                 sec.Add(Setting(cw, host.IsClient ? host.Name : "Clash Verge Rev", desc, sw, true));
             }
             col.Controls.Add(sec);
@@ -595,7 +595,7 @@ namespace ClashGuard
             subT.Click += (s, e) => { if (_app != null) { _app.ToggleSubscriptionCheck(); subT.Checked = _app.SubscriptionCheckOn; } };
             general.Add(Setting(gw, L.T("每天检查订阅更新", "Check subscriptions daily"),
                 L.T("从订阅导入的跳板：每天经代理下载一次订阅，设置有变化或已被删除时通知，在「管理节点」中确认后生效。", "Jumps imported from a subscription: it is downloaded through the proxy once a day, and you are told when a jump changed or was removed there; the change goes in once you confirm it in Nodes."), subT, false));
-            general.Add(Setting(gw, "语言 · Language", L.T("重新启动 ClashGuard 后生效。", "Takes effect after a restart."), LanguagePicker(), false));
+            general.Add(Setting(gw, "语言 · Language", L.T("重新启动 ExitLock 后生效。", "Takes effect after a restart."), LanguagePicker(), false));
             bool shortcut = File.Exists(Shell.EmergencyShortcutPath);
             general.Add(Setting(gw, L.T("桌面「恢复网络」快捷方式", "Desktop \"Get the network back\" shortcut"),
                 (shortcut ? "" : L.T("尚未创建。", "Not created yet. ")) + L.T("托盘程序无法打开时，双击它可关闭断网保护。", "If the tray program will not open, double-click it to turn protection off."),
@@ -680,7 +680,7 @@ namespace ClashGuard
                 string text =
                     folder.Error != null ? L.T("检查失败：", "Check failed: ") + folder.Error :
                     L.T("其他账户（", "Other accounts (") + string.Join(L.T("、", ", "), folder.Writers) + L.T("）也可以修改程序文件夹，而其中的脚本会以管理员身份运行。", ") can change the program folder, whose scripts run as administrator.") +
-                    (folder.Refuse != null ? L.T("\n无法自动收紧：", "\nCannot tighten it automatically: ") + folder.Refuse + L.T("。请将 ClashGuard 移到单独的文件夹（例如 D:\\ClashGuard）后重新打开。", ". Move ClashGuard to a folder of its own (such as D:\\ClashGuard) and open it again.") : "");
+                    (folder.Refuse != null ? L.T("\n无法自动收紧：", "\nCannot tighten it automatically: ") + folder.Refuse + L.T("。请将 ExitLock 移到单独的文件夹（例如 D:\\ExitLock）后重新打开。", ". Move ExitLock to a folder of its own (such as D:\\ExitLock) and open it again.") : "");
                 deploy.Add(Setting(dw, L.T("程序文件夹权限", "Program folder permissions"), text, fix, false));
             }
             bool canRestore = _app == null || _app.RestoreAvailable;
@@ -696,7 +696,7 @@ namespace ClashGuard
             FlatButton check = upd != null
                 ? Btn(L.T("更新到 ", "Update to ") + upd.Tag, ButtonKind.Primary, Theme.GlyphDownload, () => { if (_app != null) _app.StartUpdate(this); })
                 : Btn(L.T("检查更新", "Check for updates"), ButtonKind.Secondary, Theme.GlyphRefresh, () => { if (_app != null) _app.CheckForUpdate(true, this); });
-            about.Add(Setting(about.ContentWidth, "ClashGuard " + App.Version + L.T(" · MIT 许可", " · MIT license"),
+            about.Add(Setting(about.ContentWidth, "ExitLock " + App.Version + L.T(" · MIT 许可", " · MIT license"),
                 (upd != null ? L.T("GitHub 上有新版本 ", "GitHub has a new version, ") + upd.Tag + L.T("。", ". ") : "") + L.T("更新会保留节点和设置。", "Updating keeps the nodes and settings."),
                 check, true));
             var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, MaximumSize = new Size(about.ContentWidth, 0), Margin = Ui.Pad(0, 4, 0, 0) };
@@ -707,7 +707,7 @@ namespace ClashGuard
             _settingsTips.SetToolTip(dataDir, Paths.DataDir);
             row.Controls.Add(exeDir);
             row.Controls.Add(dataDir);
-            row.Controls.Add(Btn(L.T("退出 ClashGuard", "Quit ClashGuard"), ButtonKind.Ghost, Theme.GlyphCancel, () => { if (_app != null) _app.Quit(this); }));
+            row.Controls.Add(Btn(L.T("退出 ExitLock", "Quit ExitLock"), ButtonKind.Ghost, Theme.GlyphCancel, () => { if (_app != null) _app.Quit(this); }));
             foreach (Control b in row.Controls) b.Margin = Ui.Pad(0, 0, 8, 0);
             about.Add(row);
             col.Controls.Add(about);
@@ -746,14 +746,14 @@ namespace ClashGuard
             try { L.SetChoice(code); }
             catch (Exception e)
             {
-                Dialog.Show(this, L.T("设置失败：", "Could not save the setting: ") + e.Message, "ClashGuard");
+                Dialog.Show(this, L.T("设置失败：", "Could not save the setting: ") + e.Message, "ExitLock");
                 return;
             }
             _settingsPage.Rebuild();
             if (L.EnglishFor(code) == L.English) return; // the same language on this machine
             // Both languages: the reader may only know the one being switched to.
-            if (Dialog.Show(this, "切换语言需要重新启动 ClashGuard。现在重新启动吗？\nClashGuard needs a restart to switch the language. Restart now?",
-                    "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1,
+            if (Dialog.Show(this, "切换语言需要重新启动 ExitLock。现在重新启动吗？\nExitLock needs a restart to switch the language. Restart now?",
+                    "ExitLock", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1,
                     "重新启动 · Restart", "稍后 · Later") == DialogResult.Yes && _app != null)
                 _app.Restart();
         }

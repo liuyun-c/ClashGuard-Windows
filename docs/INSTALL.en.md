@@ -11,7 +11,7 @@
 - Pick a connection mode first:
   - **Chained** (recommended): PC → jump node → residential. Also needs your jump node(s) (Hysteria2 / VLESS+REALITY, etc.).
   - **Residential only** ("只用住宅"): PC → residential. No jump; the provider must accept direct connections. SOCKS5 is not encrypted: the username/password and the domains you visit cross your local network in clear text, and the provider sees your real IP.
-  - **Direct** ("直连", jump only, no residential yet): PC → jump node → website. Only the jump node(s); websites see the jump's IP. Add a residential later in ClashGuard's node manager.
+  - **Direct** ("直连", jump only, no residential yet): PC → jump node → website. Only the jump node(s); websites see the jump's IP. Add a residential later in ExitLock's node manager.
 - Quit v2rayN and other proxy clients first: their TUN and system proxy take the traffic, and the checks after turning on TUN never pass.
 
 ## Steps
@@ -85,7 +85,7 @@ Get-NetTCPConnection -LocalPort 7897 -State Listen
 curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/generate_204
 ```
 
-7897 is Clash Verge's default proxy port; if you changed it in Clash Verge's settings, use yours (ClashGuard reads it by itself).
+7897 is Clash Verge's default proxy port; if you changed it in Clash Verge's settings, use yours (ExitLock reads it by itself).
 
 Note: Clash Verge's `config.yaml`/`dns_config.yaml` override the profile. If IPv6 is still on or `strict-route` is off after TUN comes up, set `ipv6: false`, `tun.strict-route: true`, `tun.stack: mixed`, `tun.dns-mode: hijack` and `dns.ipv6: false` in those files. `scripts/deploy.ps1` fixes and verifies them automatically.
 
@@ -97,7 +97,7 @@ As admin:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Mode chain   # direct (jump only): -Mode jump; residential only: -Mode direct
 ```
 
-It runs preflight → backup → the browsers' WebRTC settings (Chrome and Edge policies, Firefox's user.js) → kill switch (WFP filters and two self-healing tasks) → the desktop "ClashGuard 恢复网络" (restore network) shortcut → acceptance. It also stops v2rayN/sing-box, clears the system proxy and disables `singbox_tun` first, so Clash Verge is the only active client.
+It runs preflight → backup → the browsers' WebRTC settings (Chrome and Edge policies, Firefox's user.js) → kill switch (WFP filters and two self-healing tasks) → the desktop "ExitLock 恢复网络" (restore network) shortcut → acceptance. It also stops v2rayN/sing-box, clears the system proxy and disables `singbox_tun` first, so Clash Verge is the only active client.
 
 ### 6. Acceptance
 
@@ -106,8 +106,8 @@ It runs preflight → backup → the browsers' WebRTC settings (Chrome and Edge 
 
 ### 7. Roll back
 
-- Temporary off: `C:\Program Files\ClashGuard\off.ps1`
-- Back to v2rayN: `C:\Program Files\ClashGuard\restore.ps1`
+- Temporary off: `C:\Program Files\ExitLock\off.ps1`
+- Back to v2rayN: `C:\Program Files\ExitLock\restore.ps1`
 - No network: `docs/emergency.md`
 
 ## Notes

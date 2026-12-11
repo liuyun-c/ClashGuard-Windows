@@ -4,14 +4,14 @@ param(
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge'
 )
 $ErrorActionPreference = 'Stop'
-$log = 'C:\Program Files\ClashGuard\cutover.log'
+$log = 'C:\Program Files\ExitLock\cutover.log'
 New-Item -ItemType Directory -Path (Split-Path $log) -Force | Out-Null
 # Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
 # config); its wintun description says Meta or Mihomo either way. Read-TunDevice gives the
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
-    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    # ExitLock's own core or another client's (corehost.ps1): the adapter it uses.
     if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
@@ -77,16 +77,16 @@ function Get-NicStatus([string]$Name) {
     }
     return ''
 }
-# A ClashGuard scheduled task, and a Windows Firewall rule of the old kill switch (group
-# ClashGuard). Through COM these take a few ms; the cmdlets (the fallback) about a second each.
+# An ExitLock scheduled task, and a Windows Firewall rule of the old kill switch (group
+# ExitLock). Through COM these take a few ms; the cmdlets (the fallback) about a second each.
 function Test-GuardTask {
     try {
         $s = New-Object -ComObject Schedule.Service
         $s.Connect()
-        foreach ($t in $s.GetFolder('\').GetTasks(1)) { if ($t.Name -match '^ClashGuard') { return $true } }
+        foreach ($t in $s.GetFolder('\').GetTasks(1)) { if ($t.Name -match '^ExitLock') { return $true } }
         return $false
     } catch {
-        return [bool](Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' })
+        return [bool](Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ExitLock' })
     }
 }
 function Test-GuardFirewallRule {
@@ -184,8 +184,8 @@ if (-not (Test-Path 'C:\ProgramData\clash-verge-service\cores\verge-mihomo.exe')
 if (-not (Test-Path $profile)) { Fail 'profile guard.yaml missing' }
 $profilesYaml = Get-Content (Join-Path $verge 'profiles.yaml') -Raw
 if ($profilesYaml -notmatch 'current:\s*guard') { Fail 'current profile is not guard' }
-if (Test-GuardTask) { Fail 'ClashGuard task exists; run off.ps1 first' }
-if (Test-GuardFirewallRule) { Fail 'ClashGuard firewall rules exist; run off.ps1 first' }
+if (Test-GuardTask) { Fail 'ExitLock task exists; run off.ps1 first' }
+if (Test-GuardFirewallRule) { Fail 'ExitLock firewall rules exist; run off.ps1 first' }
 $rp1 = Join-Path $verge 'ruleset\loyalsoldier-direct.yaml'
 $rp2 = Join-Path $verge 'ruleset\loyalsoldier-cncidr.yaml'
 # Only required when the profile uses the Loyalsoldier rule providers; Mihomo

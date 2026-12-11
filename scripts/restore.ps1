@@ -2,11 +2,11 @@
 param(
     [string]$V2rayNDir = 'C:\Program Files\v2rayN',
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
-    [string]$BackupRoot = (Join-Path $env:USERPROFILE 'clash-guard-backup\latest')
+    [string]$BackupRoot = (Join-Path $env:USERPROFILE 'exitlock-backup\latest')
 )
 $ErrorActionPreference = 'Stop'
-$log = 'C:\Program Files\ClashGuard\restore.log'
-# ClashGuard's own core or another client's (core-host.txt, read by corehost.ps1 next to this
+$log = 'C:\Program Files\ExitLock\restore.log'
+# ExitLock's own core or another client's (core-host.txt, read by corehost.ps1 next to this
 # script); $null: Clash Verge, put back from the backup as before.
 $coreHost = $null
 $hostScript = Join-Path $PSScriptRoot 'corehost.ps1'
@@ -16,7 +16,7 @@ if (Test-Path -LiteralPath $hostScript) { . $hostScript; $coreHost = Read-CoreHo
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
-    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    # ExitLock's own core or another client's (corehost.ps1): the adapter it uses.
     if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
@@ -73,7 +73,7 @@ function Find-ExeDir([string]$exe, [string[]]$candidates) {
 # Default 'latest' does not exist after deploy.ps1; use the first backup that
 # deploy.ps1 recorded (the real pre-change state).
 if (-not $PSBoundParameters.ContainsKey('BackupRoot') -and -not (Test-Path -LiteralPath $BackupRoot)) {
-    $pointer = 'C:\Program Files\ClashGuard\backup-path.txt'
+    $pointer = 'C:\Program Files\ExitLock\backup-path.txt'
     if (Test-Path -LiteralPath $pointer) {
         $p = (Get-Content -LiteralPath $pointer -Raw -Encoding UTF8).Trim()
         if ($p -and (Test-Path -LiteralPath $p)) { $BackupRoot = $p }
@@ -108,7 +108,7 @@ $backupRoot = $BackupRoot
 $backupV2Gui = Join-Path $backupRoot 'v2rayN\guiConfigs'
 $backupV2Bin = Join-Path $backupRoot 'v2rayN\binConfigs'
 $backupVerge = Join-Path $backupRoot 'clash-verge\io.github.clash-verge-rev.clash-verge-rev'
-$guardDir = 'C:\Program Files\ClashGuard'
+$guardDir = 'C:\Program Files\ExitLock'
 $origFile = Join-Path $guardDir 'firewall-original.json'
 $allowFile = Join-Path $guardDir 'firewall-allow-original.json'
 $hasV2 = Test-Path -LiteralPath (Join-Path $v2rayDir 'v2rayN.exe')
@@ -134,15 +134,15 @@ Log 'preflight OK'
 #    until the firewall profiles are restored and egress is verified.
 New-Item -ItemType File -Path (Join-Path $guardDir 'off.flag') -Force | Out-Null
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match 'ClashGuard\\watchdog\.ps1' } |
+    Where-Object { $_.CommandLine -match 'ExitLock\\watchdog\.ps1' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' } | ForEach-Object {
+Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ExitLock' } | ForEach-Object {
     Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
 }
 Log 'watchdog stopped'
 
-# 2. Stop both clients (another client keeps running: it is the user's; ClashGuard's own core stops
+# 2. Stop both clients (another client keeps running: it is the user's; ExitLock's own core stops
 #    here, its task went above).
 if ($coreHost) {
     if ($coreHost.kind -eq 'builtin') { Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
@@ -152,27 +152,27 @@ if ($coreHost) {
     Start-Sleep -Seconds 3
 }
 
-# 3. Remove the WFP kill switch (ClashGuard 0.5 and later). wfp.cs is taken only from the
+# 3. Remove the WFP kill switch (ExitLock 0.5 and later). wfp.cs is taken only from the
 #    admin-only guard dir: this script runs elevated.
 $wfpSrc = Join-Path $guardDir 'wfp.cs'
 if (Test-Path -LiteralPath $wfpSrc) {
     try {
-        if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path $wfpSrc }
-        $n = [ClashGuardWfp.Guard]::Remove()
-        $ws = [ClashGuardWfp.Guard]::Read()
+        if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path $wfpSrc }
+        $n = [ExitLockWfp.Guard]::Remove()
+        $ws = [ExitLockWfp.Guard]::Read()
         Log ('WFP filters removed: ' + $n + '; now ' + $ws)
         # The watchdog turned the engine's drop event collection on (for 记录): back off.
         $neOn = Join-Path $guardDir 'netevents-on.txt'
         if (Test-Path -LiteralPath $neOn) {
-            try { [ClashGuardWfp.Guard]::SetNetEvents($false); Remove-Item -LiteralPath $neOn -Force; Log 'WFP drop event collection turned off again' }
+            try { [ExitLockWfp.Guard]::SetNetEvents($false); Remove-Item -LiteralPath $neOn -Force; Log 'WFP drop event collection turned off again' }
             catch { Log ('WFP drop event collection left on: ' + $_.Exception.Message) }
         }
     } catch { Fail ('could not remove the WFP filters: ' + $_) }
     if (-not $ws.Known -or $ws.SubLayer -or $ws.Filters -gt 0 -or $ws.BootFilters -gt 0) { Fail ('WFP filters still present: ' + $ws) }
 }
 
-# ClashGuard's own core or another client's: nothing of Clash Verge or v2rayN to put back. The
-# helpers and the choice of core go; ClashGuard's core program too (its profile stays).
+# ExitLock's own core or another client's: nothing of Clash Verge or v2rayN to put back. The
+# helpers and the choice of core go; ExitLock's core program too (its profile stays).
 if ($coreHost) {
     foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1', 'wfp.cs', 'direct-apps.txt', 'pause-until.txt', 'core-host.txt', 'corehost.ps1') {
         $p = Join-Path $guardDir $f
@@ -182,9 +182,9 @@ if ($coreHost) {
     # Clash Verge's service starts at boot again, if choosing this core stopped that.
     if (Get-Command Restore-VergeServiceStart -ErrorAction SilentlyContinue) { $m = Restore-VergeServiceStart; if ($m) { Log $m } }
     # And its start at login, in the signed-in user's Run key (this may run with an
-    # administrator's credentials). With ClashGuard's own core, which stopped Clash Verge, its
+    # administrator's credentials). With ExitLock's own core, which stopped Clash Verge, its
     # service and window come back now; another client keeps running, so Clash Verge waits for
-    # the next boot and sign-in next to it, as before ClashGuard.
+    # the next boot and sign-in next to it, as before ExitLock.
     $hadAutostart = $false
     if (Get-Command Restore-VergeAutostart -ErrorAction SilentlyContinue) {
         $hadAutostart = Test-Path -LiteralPath $VergeAutostartFile
@@ -208,7 +208,7 @@ if ($coreHost) {
     }
     if ($coreHost.kind -eq 'builtin') {
         Remove-Item -LiteralPath (Join-Path $guardDir 'core') -Recurse -Force -ErrorAction SilentlyContinue
-        Log 'ClashGuard core removed; its profile stays in C:\ProgramData\ClashGuard\core'
+        Log 'ExitLock core removed; its profile stays in C:\ProgramData\ExitLock\core'
     } else {
         Log ($coreHost.name + ' left as it is')
     }
@@ -216,7 +216,7 @@ if ($coreHost) {
     exit 0
 }
 
-# 3a. The old Windows Firewall kill switch (ClashGuard 0.4 and earlier), if this machine still
+# 3a. The old Windows Firewall kill switch (ExitLock 0.4 and earlier), if this machine still
 #     has it: restore the firewall from the recorded snapshot (or the known baseline). A WFP
 #     install never changed Windows Firewall, so it is left alone.
 $legacy = (Test-Path -LiteralPath $origFile) -or (Test-Path -LiteralPath $allowFile) -or

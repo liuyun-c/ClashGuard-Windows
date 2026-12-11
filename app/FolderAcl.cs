@@ -5,16 +5,16 @@ using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
-    /// Who else can change the program folder. ClashGuard runs the scripts in it with admin rights
+    /// Who else can change the program folder. ExitLock runs the scripts in it with admin rights
     /// (UAC), and turning protection on copies the kill switch's scripts from it into
-    /// C:\Program Files\ClashGuard, where SYSTEM runs them every minute: an account that can write
+    /// C:\Program Files\ExitLock, where SYSTEM runs them every minute: an account that can write
     /// here can get those rights. A folder made on a second drive usually inherits
     /// "Authenticated Users: Modify" from the drive's root.
     /// scripts\harden_appdir.ps1 (run by deploy.ps1, and by 设置 → 收紧权限) leaves write access to
-    /// administrators, SYSTEM and the user who runs ClashGuard. Keep its rules and these in step.
+    /// administrators, SYSTEM and the user who runs ExitLock. Keep its rules and these in step.
     /// </summary>
     static class FolderAcl
     {
@@ -153,16 +153,16 @@ namespace ClashGuard
 
         /// <summary>
         /// Why harden_appdir.ps1 would leave <paramref name="dir"/> alone (it changes only a folder of
-        /// ClashGuard's own); null when it would fix it. Same rules as the script's Get-Refusal.
+        /// ExitLock's own); null when it would fix it. Same rules as the script's Get-Refusal.
         /// </summary>
         public static string WhyNot(string dir)
         {
             string full = Path.GetFullPath(dir).TrimEnd('\\');
             if (!Directory.Exists(full)) return L.T("文件夹不存在", "the folder does not exist");
             if (string.Equals(Path.GetPathRoot(full).TrimEnd('\\'), full, StringComparison.OrdinalIgnoreCase)) return L.T("程序放在了磁盘的根目录", "the program is in the root of a drive");
-            if (!Path.GetFileName(full).StartsWith("ClashGuard", StringComparison.OrdinalIgnoreCase)) return L.T("程序所在文件夹的名称不以 ClashGuard 开头", "the program's folder name does not start with ClashGuard");
-            if (!File.Exists(Path.Combine(full, "ClashGuard.exe")) || !File.Exists(Path.Combine(full, "scripts", "deploy.ps1")))
-                return L.T("文件夹中没有 ClashGuard.exe 和 scripts\\deploy.ps1", "the folder does not hold ClashGuard.exe and scripts\\deploy.ps1");
+            if (!Path.GetFileName(full).StartsWith("ExitLock", StringComparison.OrdinalIgnoreCase)) return L.T("程序所在文件夹的名称不以 ExitLock 开头", "the program's folder name does not start with ExitLock");
+            if (!File.Exists(Path.Combine(full, "ExitLock.exe")) || !File.Exists(Path.Combine(full, "scripts", "deploy.ps1")))
+                return L.T("文件夹中没有 ExitLock.exe 和 scripts\\deploy.ps1", "the folder does not hold ExitLock.exe and scripts\\deploy.ps1");
             string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
             if ((full + "\\").StartsWith(windows, StringComparison.OrdinalIgnoreCase)) return L.T("程序放在了 Windows 文件夹中", "the program is inside the Windows folder");
             List<string> other = new DirectoryInfo(full).GetDirectories()

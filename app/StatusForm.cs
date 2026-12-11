@@ -7,7 +7,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Timer = System.Windows.Forms.Timer;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// The main window (tray icon click): an ordinary window that can be resized and
@@ -164,7 +164,7 @@ namespace ClashGuard
         public StatusForm(TrayApp app)
         {
             _app = app;
-            Text = "ClashGuard";
+            Text = "ExitLock";
             Theme.Window(this);
             StartPosition = FormStartPosition.Manual;
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
@@ -198,7 +198,7 @@ namespace ClashGuard
         void BuildSide()
         {
             _logo = new PictureBox { Size = Ui.Size(32, 32), SizeMode = PictureBoxSizeMode.Zoom, Image = Icons.Draw(Theme.Accent, Glyph.Check, Ui.Px(32)), BackColor = Color.Transparent };
-            _brand = new Label { Text = "ClashGuard", AutoSize = true, Font = Theme.H2, ForeColor = Theme.Text, BackColor = Color.Transparent };
+            _brand = new Label { Text = "ExitLock", AutoSize = true, Font = Theme.H2, ForeColor = Theme.Text, BackColor = Color.Transparent };
             _ver = new Label { Text = L.T("版本 ", "Version ") + App.Version, AutoSize = true, Font = Theme.Small, ForeColor = Theme.Faint, BackColor = Color.Transparent };
             _side.Controls.Add(_logo);
             _side.Controls.Add(_brand);
@@ -400,7 +400,7 @@ namespace ClashGuard
 
             NavItem nav = NavFor(page);
             foreach (NavItem n in AllNav) n.Selected = n == nav;
-            Text = nav == null || nav == _navHome ? "ClashGuard" : "ClashGuard · " + nav.Text;
+            Text = nav == null || nav == _navHome ? "ExitLock" : "ExitLock · " + nav.Text;
 
             var web = page as WebPage;
             if (web != null && Visible) web.Load();
@@ -498,8 +498,8 @@ namespace ClashGuard
             string err = L.T("预览模式下没有配置文件。", "Preview mode has no profile.");
             CoreHost host = CoreHost.Current;
             string path = null;
-            // Another client's nodes and subscriptions are its own: ClashGuard does not write them.
-            if (host.IsClient) err = L.T("当前使用 ", "ClashGuard guards ") + host.Name + L.T(" 的内核，节点和订阅请在 ", "'s core: manage the nodes and subscriptions in ") + host.Name + L.T(" 中管理。ClashGuard 负责断网保护和出口检查。", " itself. ClashGuard looks after protection and the exit checks.");
+            // Another client's nodes and subscriptions are its own: ExitLock does not write them.
+            if (host.IsClient) err = L.T("当前使用 ", "ExitLock guards ") + host.Name + L.T(" 的内核，节点和订阅请在 ", "'s core: manage the nodes and subscriptions in ") + host.Name + L.T(" 中管理。ExitLock 负责断网保护和出口检查。", " itself. ExitLock looks after protection and the exit checks.");
             else if (_app != null) path = ProfileEditor.CurrentProfilePath(out err);
             if (path == null)
             {

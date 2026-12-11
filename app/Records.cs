@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>One line of the 记录 page's event list.</summary>
     sealed class RecordEvent
@@ -25,7 +25,7 @@ namespace ClashGuard
     }
 
     /// <summary>
-    /// 记录: what happened on one day, put together from what ClashGuard keeps anyway:
+    /// 记录: what happened on one day, put together from what ExitLock keeps anyway:
     /// history.log (protection states, starts and exits, sleep, exit IP changes, Clash Verge
     /// updates), the script runs' logs in runs\ (acceptance, turning protection on and off,
     /// pauses...) and the watchdog's log in the guard dir (repairs, the end of a pause, errors).
@@ -114,7 +114,7 @@ namespace ClashGuard
                         list.Add(new RecordEvent
                         {
                             Time = e.Time, Mark = updated ? Mark.Info : Mark.None, Kind = "start",
-                            Text = updated ? L.T("ClashGuard 已更新到 " + e.Arg, "ClashGuard updated to " + e.Arg) : L.T("ClashGuard 启动", "ClashGuard started"),
+                            Text = updated ? L.T("ExitLock 已更新到 " + e.Arg, "ExitLock updated to " + e.Arg) : L.T("ExitLock 启动", "ExitLock started"),
                             Detail = updated ? L.T("从 " + version + " 更新", "From " + version) : e.Arg.Length > 0 ? L.T("版本 ", "Version ") + e.Arg : "",
                         });
                     }
@@ -127,7 +127,7 @@ namespace ClashGuard
                         list.Add(new RecordEvent
                         {
                             Time = e.Time, Mark = Mark.None, Kind = e.Kind,
-                            Text = e.Kind == "stop" ? L.T("ClashGuard 退出", "ClashGuard quit") : L.T("电脑进入睡眠", "The PC went to sleep"),
+                            Text = e.Kind == "stop" ? L.T("ExitLock 退出", "ExitLock quit") : L.T("电脑进入睡眠", "The PC went to sleep"),
                             Detail = e.Kind == "stop" ? L.T("断网保护和自愈任务不受影响，继续运行", "Protection and the watchdog keep running") : "",
                         });
                     broke = true;
@@ -289,7 +289,7 @@ namespace ClashGuard
             }
         }
 
-        static readonly Regex ExitLine = new Regex(@"__CLASHGUARD_EXIT__\s+(-?\d+)");
+        static readonly Regex ExitLine = new Regex(@"__(?:EXITLOCK|CLASHGUARD)_EXIT__\s+(-?\d+)"); // (CLASHGUARD: logs from before the rename)
         static readonly Regex PauseLine = new Regex(@"pause start: (\d+) min, until \d{4}-\d\d-\d\d (\d\d:\d\d)");
         static readonly Regex FailLine = new Regex(@"(?m)^(?:\d\d:\d\d:\d\d )?(?:FAIL|ERROR)\b[:\s]*(.+?)\s*$");
 
@@ -446,7 +446,7 @@ namespace ClashGuard
 
         /// <summary>
         /// blocked.log, which the watchdog writes once a minute: per program, how many connections
-        /// ClashGuard's block filters stopped since its last run (local times here). Oldest first.
+        /// ExitLock's block filters stopped since its last run (local times here). Oldest first.
         /// </summary>
         public static List<BlockedLine> BlockedLines()
         {

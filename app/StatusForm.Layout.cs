@@ -7,7 +7,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Timer = System.Windows.Forms.Timer;
 
-namespace ClashGuard
+namespace ExitLock
 {
     sealed partial class StatusForm
     {
@@ -78,7 +78,7 @@ namespace ClashGuard
             var bannerText = new Callout(w);
             bannerText.Set(Mark.Warn, TrayApp.RestrictedText);
             bannerText.Margin = Ui.Pad(0, 0, 0, 4);
-            var bannerLink = new FlatButton(L.T("打开 ClashGuard 所在文件夹", "Open ClashGuard's folder"), ButtonKind.Ghost, Theme.GlyphFolder) { Margin = Padding.Empty };
+            var bannerLink = new FlatButton(L.T("打开 ExitLock 所在文件夹", "Open ExitLock's folder"), ButtonKind.Ghost, Theme.GlyphFolder) { Margin = Padding.Empty };
             bannerLink.Click += (s, e) => Shell.Open(Paths.ExeDir);
             _banner.Controls.Add(bannerText);
             _banner.Controls.Add(bannerLink);
@@ -157,7 +157,7 @@ namespace ClashGuard
                 figures.Controls.Add(tiles[i]);
             }
             figures.Size = new Size(w, figures.Padding.Vertical + th * ((tiles.Length + per - 1) / per));
-            _pageTips.SetToolTip(_kSuper, L.T("IPSuper 综合安全分：由多个 IP 数据库加权得出，0-100，越高越好（80 以上为安全，50 以下为危险）。其查询接口有防机器人校验，程序不直接调用：点击后在右侧打开其页面（自动查询当前出口），结果记录在此处", "IPSuper's overall safety score, weighted from several IP databases: 0-100, higher is better (80 and up is safe, under 50 dangerous). Its lookup has a bot check, so ClashGuard does not call it directly: click to open its page on the right (it looks up the current exit), and the result is recorded here"));
+            _pageTips.SetToolTip(_kSuper, L.T("IPSuper 综合安全分：由多个 IP 数据库加权得出，0-100，越高越好（80 以上为安全，50 以下为危险）。其查询接口有防机器人校验，程序不直接调用：点击后在右侧打开其页面（自动查询当前出口），结果记录在此处", "IPSuper's overall safety score, weighted from several IP databases: 0-100, higher is better (80 and up is safe, under 50 dangerous). Its lookup has a bot check, so ExitLock does not call it directly: click to open its page on the right (it looks up the current exit), and the result is recorded here"));
             _pageTips.SetToolTip(_kPure, L.T("IPPure 风险系数：0-100，越低越纯净（my.ippure.com 公开接口）。点击后在右侧打开 ippure.com", "IPPure risk score: 0-100, lower is cleaner (my.ippure.com's public API). Click to open ippure.com on the right"));
             _pageTips.SetToolTip(_kTrust, L.T("ip.net.coffee 的 Claude 信任评分：0-100，越高越可信，同时检查 VPN、代理、Tor 和滥用记录。点击后在右侧打开其 Claude 检测页", "ip.net.coffee's Claude trust score: 0-100, higher is more trusted; it also checks for VPN, proxy, Tor and abuse records. Click to open its Claude check page on the right"));
             _main.Controls.Add(figures);

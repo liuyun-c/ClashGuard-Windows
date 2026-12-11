@@ -16,7 +16,7 @@ acl_*.txt
 taskcheck.txt
 断网急救.txt
 # backups
-clash-guard-backup/
+exitlock-backup/
 # local
 .vscode/
 .idea/

@@ -9,7 +9,7 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Timer = System.Windows.Forms.Timer;
 
-namespace ClashGuard
+namespace ExitLock
 {
     // The pages the side bar switches between, right of it in the main window: a web
     // page (WebView2), one of the tool windows set inside the main window, and a plain

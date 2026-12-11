@@ -135,7 +135,7 @@ namespace WfpProto
                    (h & 0xFFFF0000) == 0xA9FE0000 || (h & 0xFFC00000) == 0x64400000;
         }
 
-        /// <summary>Public IPs are shown with only the first two parts, like ClashGuard's 「隐藏 IP」.</summary>
+        /// <summary>Public IPs are shown with only the first two parts, like ExitLock's 「隐藏 IP」.</summary>
         public static string Mask(string ip)
         {
             if (string.IsNullOrEmpty(ip)) return "?";
@@ -309,7 +309,7 @@ namespace WfpProto
     /// <summary>Windows Firewall through its COM API (HNetCfg.FwPolicy2), for the test in question 4.</summary>
     static class WinFirewall
     {
-        public const string TestRuleName = "ClashGuard WFP 原型测试（放行本程序）";
+        public const string TestRuleName = "ExitLock WFP 原型测试（放行本程序）";
         public static readonly int[] Profiles = { 1, 2, 4 }; // domain, private, public
 
         static object Policy() { return Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2")); }
@@ -370,7 +370,7 @@ namespace WfpProto
             catch (Exception e) { return "读不到（" + e.Message + "）"; }
         }
 
-        /// <summary>True when a current profile is on with outbound blocked by default (ClashGuard's kill switch is deployed).</summary>
+        /// <summary>True when a current profile is on with outbound blocked by default (ExitLock's kill switch is deployed).</summary>
         public static bool CurrentBlocksOutbound()
         {
             try

@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// 管理节点 → 添加跳板 with a subscription address: the provider's list downloaded once (a Clash YAML
@@ -34,8 +34,9 @@ namespace ClashGuard
             req.Proxy = null;
             req.Timeout = 20000;
             req.ReadWriteTimeout = 20000;
-            // "Clash" in it: providers then answer with their Clash (mihomo) YAML.
-            req.UserAgent = "ClashGuard/" + App.Version + " (mihomo)";
+            // "clash" in it (the old name had it): providers then answer with their Clash YAML, and
+            // with "clash.meta" / "mihomo" with the mihomo kind (VLESS, Hysteria2, TUIC ...).
+            req.UserAgent = "ExitLock/" + App.Version + " (clash.meta; mihomo)";
             req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             using (var resp = (HttpWebResponse)req.GetResponse())
             using (Stream s = resp.GetResponseStream())
@@ -265,7 +266,7 @@ namespace ClashGuard
         SubscriptionPicker(List<JumpNode> nodes, string source)
         {
             _nodes = nodes;
-            Text = L.T("ClashGuard · 从订阅导入", "ClashGuard · Import from a subscription");
+            Text = L.T("ExitLock · 从订阅导入", "ExitLock · Import from a subscription");
             Theme.Window(this);
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;

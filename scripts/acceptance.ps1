@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Continue'
 $project = $PSScriptRoot
 $log = Join-Path $project 'acceptance.log'
 $verge = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
-$guard = 'C:\Program Files\ClashGuard'
+$guard = 'C:\Program Files\ExitLock'
 $results = New-Object System.Collections.ArrayList
 
 # Clash Verge's TUN adapter is named Meta unless renamed in its settings (tun.device in its
@@ -19,7 +19,7 @@ $results = New-Object System.Collections.ArrayList
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
-    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    # ExitLock's own core or another client's (corehost.ps1): the adapter it uses.
     if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
@@ -127,7 +127,7 @@ function Get-TopBlock([string]$Text, [string]$Key) {
 function Get-Secret([string]$Text) {
     return [regex]::Match([string]$Text, '(?m)^secret:[ \t]*["'']?([^"''\r\n]*?)["'']?[ \t]*\r?$').Groups[1].Value.Trim()
 }
-# ClashGuard's own core or another client's (core-host.txt, read by corehost.ps1 next to this
+# ExitLock's own core or another client's (core-host.txt, read by corehost.ps1 next to this
 # script); $null: Clash Verge.
 $coreHost = $null
 $hostScript = Join-Path $PSScriptRoot 'corehost.ps1'
@@ -242,7 +242,7 @@ $stack = $cfg -match 'stack:\s*mixed'
 $hijack = $cfg -match 'dns-mode:\s*hijack'
 $vergeOk = ($vy -match 'enable_tun_mode:\s*true') -and ($vy -match 'enable_auto_launch:\s*true')
 if ($coreHost) {
-    # ClashGuard's own core starts with Windows from its task; another client starts itself.
+    # ExitLock's own core starts with Windows from its task; another client starts itself.
     $vergeOk = $true
     $auto = $true
     if ($coreHost.task) {
@@ -328,7 +328,7 @@ $modeOk = ($Mode -eq 'auto') -or ($Mode -eq $exitMode)
 $inUse = if ($clashPipe -and $matchTarget -and $groupProxies.Count -gt 1) { Get-ClashNow $clashPipe $clashSecret $matchTarget } else { '' }
 $jumpOnlyInUse = $jumpGroup -and (($inUse -eq $jumpGroup) -or $noResidential)
 $t2 = ($matchTarget -ne '') -and $resOk -and $selectOk -and $sameWay -and $modeOk
-# (Another client's profile need not be ClashGuard's residential layout: shown, not failed.)
+# (Another client's profile need not be ExitLock's residential layout: shown, not failed.)
 Add-Result 2 $t2 ("lastRule=" + $lastRule + " proxies=" + ($groupProxies -join ',') + " mode=$exitMode expected=$Mode" +
     $(if ($groupProxies.Count -gt 1) { " select=$selectOk sameWay=$sameWay" } else { '' }) +
     $(if ($jumpGroup) { " jumpOnlyOption=$jumpGroup" } else { '' }) +
@@ -388,7 +388,7 @@ Add-Result 3 $t3 ("myip=" + ($myip.Body -replace '\s+', ' ').Trim() + " baidu=" 
 $eClaude = @(Get-ConnEvidence $ev 'claude.ai')
 $eIpinfo = @(Get-ConnEvidence $ev 'ipinfo.io')
 # Claude gate: the Claude rules may go to a select group of [the exit group, REJECT] that
-# ClashGuard switches to REJECT while a new exit IP waits for confirmation. The core logs such a
+# ExitLock switches to REJECT while a new exit IP waits for confirmation. The core logs such a
 # chain as "Claude[residential]" (the group the rule names, then the node), without the exit group.
 $claudeGate = ''
 $claudeNow = ''
@@ -410,7 +410,7 @@ $country = ($ipinfoCountry.Body -replace '\s+', '').Trim()
 $bad = ($country -eq '') -or ($country -in @('CN', 'HK', 'MO'))
 $t4 = $same -and (-not $bad) -and ($claude.Code -match '^(200|301|302|403)$') -and ($statsig.Code -match '^(200|301|302|403)$') -and ($gtm.Code -match '^(200|301|302|400|403|404)$') -and $log4
 Add-Result 4 $t4 ("ips=" + ($ips -join ',') + " country=$country claude=" + (CodeText $claude) + " statsig=" + (CodeText $statsig) + " gtm=" + (CodeText $gtm) + " log=" + $(if ($eClaude.Count) { $eClaude[0].Rule + '->' + $eClaude[0].Chain } else { 'n/a' }) + $note4 +
-    $(if ($claudeNow -eq 'REJECT') { ' (Claude gate closed: ClashGuard waits for the new exit IP to be confirmed on its overview)' } else { '' }))
+    $(if ($claudeNow -eq 'REJECT') { ' (Claude gate closed: ExitLock waits for the new exit IP to be confirmed on its overview)' } else { '' }))
 
 # Test 5: DNS is fake-ip, no AAAA, DoH via 海外出口, random name hits the core log.
 $fake = @($dns | Where-Object { $_.IPAddress -like '198.18.*' }).Count -gt 0
@@ -452,8 +452,8 @@ Add-Result 7 $t7 'latest install segment OK, no FAIL, off.flag absent'
 # Test 8: every WFP filter is in place (read without admin: each has a fixed key), a connection
 # bound to the physical adapter (getting around the TUN) is refused by a filter, and both
 # watchdog tasks are Ready. Leftover rules of the old Windows Firewall kill switch are listed.
-$task = Get-ScheduledTask -TaskName 'ClashGuard' -ErrorAction SilentlyContinue
-$repair = Get-ScheduledTask -TaskName 'ClashGuardRepair' -ErrorAction SilentlyContinue
+$task = Get-ScheduledTask -TaskName 'ExitLock' -ErrorAction SilentlyContinue
+$repair = Get-ScheduledTask -TaskName 'ExitLockRepair' -ErrorAction SilentlyContinue
 $watchdogLog = Join-Path $guard 'watchdog.log'
 $watchdogRecent = $false
 if (Test-Path -LiteralPath $watchdogLog) {
@@ -467,11 +467,11 @@ $wfpOk = $false
 $bypass = 'not run'
 $bypassOk = $false
 try {
-    if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
-    $ws = [ClashGuardWfp.Guard]::Read()
+    if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
+    $ws = [ExitLockWfp.Guard]::Read()
     $wfp = $ws.ToString()
     $wfpOk = $ws.On -and $ws.Filters -eq $ws.Slots -and $ws.BootFilters -eq $ws.Slots -and $ws.DirectFilters -eq $ws.DirectBootFilters
-    $bypass = [ClashGuardWfp.Guard]::ProbeBypass(5000)
+    $bypass = [ExitLockWfp.Guard]::ProbeBypass(5000)
     $bypassOk = $bypass.StartsWith('blocked')
 } catch { $wfp = 'error: ' + $_.Exception.Message }
 $taskOk = ($task -and ($task.State -in @('Ready', 'Running')) -and (-not [bool]$task.Settings.DisallowStartIfOnBatteries) -and (-not [bool]$task.Settings.StopIfGoingOnBatteries)) -or $watchdogRecent

@@ -1,12 +1,12 @@
 ﻿param(
     [string]$V2rayNDir = 'C:\Program Files\v2rayN',
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
-    [string]$BackupRoot = (Join-Path $env:USERPROFILE ('clash-guard-backup\' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
+    [string]$BackupRoot = (Join-Path $env:USERPROFILE ('exitlock-backup\' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 )
 $ErrorActionPreference = 'Stop'
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$root = Join-Path $env:USERPROFILE 'clash-guard-backup'
+$root = Join-Path $env:USERPROFILE 'exitlock-backup'
 $dest = $BackupRoot
 $v2rayDir = $V2rayNDir
 New-Item -ItemType Directory -Path $dest -Force | Out-Null
@@ -25,7 +25,7 @@ if ($hasV2) {
 }
 
 # Clash Verge config dir (includes profiles, verge.yaml, generated configs, geo data); none when
-# ClashGuard guards its own core or another client's.
+# ExitLock guards its own core or another client's.
 if (Test-Path -LiteralPath $vergeCfg) {
     Get-ChildItem $vergeCfg -Force | Copy-Item -Destination $vergeDest -Recurse -Force
 } else {
@@ -64,7 +64,7 @@ $log = Join-Path $PSScriptRoot 'restore.log'
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
-    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    # ExitLock's own core or another client's (corehost.ps1): the adapter it uses.
     if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
@@ -98,19 +98,19 @@ Log 'restore start'
 $state = Get-Content (Join-Path $PSScriptRoot 'state.json') -Raw | ConvertFrom-Json
 $v2rayDir = $state.v2rayDir
 $vergeCfg = $state.vergeCfg
-$guardDir = 'C:\Program Files\ClashGuard'
+$guardDir = 'C:\Program Files\ExitLock'
 $clashVergeDir = '__CLASH_VERGE_DIR__'
 $hasV2 = [bool]$state.v2rayPresent
 if ($null -eq $state.v2rayPresent) { $hasV2 = Test-Path -LiteralPath (Join-Path $v2rayDir 'v2rayN.exe') }
 
-# 0. Stand down the watchdog first: flag, process, and every ClashGuard task.
+# 0. Stand down the watchdog first: flag, process, and every ExitLock task.
 if (Test-Path -LiteralPath $guardDir) {
     New-Item -ItemType File -Path (Join-Path $guardDir 'off.flag') -Force | Out-Null
 }
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match 'ClashGuard\\watchdog\.ps1' } |
+    Where-Object { $_.CommandLine -match 'ExitLock\\watchdog\.ps1' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' } | ForEach-Object {
+Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ExitLock' } | ForEach-Object {
     Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
 }
@@ -121,14 +121,14 @@ Get-Process clash-verge, verge-mihomo -ErrorAction SilentlyContinue | Stop-Proce
 Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 
-# 1b. Remove the WFP kill switch (ClashGuard 0.5 and later). wfp.cs is taken only from the
+# 1b. Remove the WFP kill switch (ExitLock 0.5 and later). wfp.cs is taken only from the
 #     admin-only guard dir: this backup folder is user-writable and this script runs elevated.
 $wfpSrc = Join-Path $guardDir 'wfp.cs'
 if (Test-Path -LiteralPath $wfpSrc) {
     try {
-        if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path $wfpSrc }
-        $n = [ClashGuardWfp.Guard]::Remove()
-        Log ('WFP filters removed: ' + $n + '; now ' + [ClashGuardWfp.Guard]::Read())
+        if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path $wfpSrc }
+        $n = [ExitLockWfp.Guard]::Remove()
+        Log ('WFP filters removed: ' + $n + '; now ' + [ExitLockWfp.Guard]::Read())
     } catch { Log ('FAIL: could not remove the WFP filters: ' + $_); exit 1 }
 }
 

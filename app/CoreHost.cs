@@ -6,10 +6,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
-    /// The Clash core ClashGuard guards: Clash Verge's (the default, no core-host.txt), ClashGuard's own
+    /// The Clash core ExitLock guards: Clash Verge's (the default, no core-host.txt), ExitLock's own
     /// (内置内核, scripts\core_install.ps1) or another client's such as Mihomo Party or FlClash. The
     /// scripts read the same core-host.txt in the guard dir (scripts\corehost.ps1, which documents
     /// the keys); only an elevated script writes it.
@@ -31,16 +31,16 @@ namespace ClashGuard
         /// <summary>管理节点 can write and apply the profile: Clash Verge's local one, or the built-in core's.</summary>
         public bool CanEditProfile { get { return !IsClient; } }
 
-        public const string BuiltinDir = @"C:\Program Files\ClashGuard\core";
-        public const string BuiltinHome = @"C:\ProgramData\ClashGuard\core";
-        public const string BuiltinExe = "clashguard-mihomo.exe";
-        public const string BuiltinTask = "ClashGuardCore";
-        public const string BuiltinTun = "ClashGuard";
+        public const string BuiltinDir = @"C:\Program Files\ExitLock\core";
+        public const string BuiltinHome = @"C:\ProgramData\ExitLock\core";
+        public const string BuiltinExe = "exitlock-mihomo.exe";
+        public const string BuiltinTask = "ExitLockCore";
+        public const string BuiltinTun = "ExitLock";
         public const int BuiltinControllerPort = 47897;
 
         public static string FilePath { get { return Path.Combine(Paths.GuardDir, "core-host.txt"); } }
 
-        /// <summary>The core's name as the user sees it: 内置内核 for ClashGuard's own.</summary>
+        /// <summary>The core's name as the user sees it: 内置内核 for ExitLock's own.</summary>
         public string Display { get { return IsBuiltin ? L.T("内置内核", "the built-in core") : Name; } }
         /// <summary>The same at the start of a sentence.</summary>
         public string DisplayStart { get { return IsBuiltin ? L.T("内置内核", "The built-in core") : Name; } }
@@ -93,7 +93,7 @@ namespace ClashGuard
         {
             return Parse(new[]
             {
-                "kind=builtin", "name=ClashGuard", "task=" + BuiltinTask, "tun=" + BuiltinTun, "port=7897",
+                "kind=builtin", "name=ExitLock", "task=" + BuiltinTask, "tun=" + BuiltinTun, "port=7897",
                 "controller=http:127.0.0.1:" + BuiltinControllerPort, "config=" + Path.Combine(BuiltinHome, "config.yaml"),
                 "allow=" + Path.Combine(BuiltinDir, BuiltinExe), "coreproc=" + Path.GetFileNameWithoutExtension(BuiltinExe),
             });
@@ -143,7 +143,7 @@ namespace ClashGuard
             if (kind == "builtin") h.Kind = HostKind.Builtin;
             else if (kind == "client") h.Kind = HostKind.Client;
             else return null;
-            if (h.Name.Length == 0) h.Name = h.IsBuiltin ? "ClashGuard" : "Clash";
+            if (h.Name.Length == 0) h.Name = h.IsBuiltin ? "ExitLock" : "Clash";
             return h;
         }
 
@@ -284,7 +284,7 @@ namespace ClashGuard
         public static string BuiltinProfilePath { get { return Path.Combine(BuiltinHome, "profile.yaml"); } }
         public static string BuiltinConfigPath { get { return Path.Combine(BuiltinHome, "config.yaml"); } }
 
-        /// <summary>The core next to ClashGuard.exe (core\clashguard-mihomo.exe in the release zip), or null.</summary>
+        /// <summary>The core next to ExitLock.exe (core\exitlock-mihomo.exe in the release zip), or null.</summary>
         public static string BundledCore()
         {
             // Windows on ARM: the arm64 build (core\arm64\); an x64 core would run emulated, but its TUN driver would not load.
@@ -352,7 +352,7 @@ namespace ClashGuard
         /// own over it: the proxy port, its API on 127.0.0.1 with a secret, the chosen nodes kept across
         /// restarts, geo databases from a mirror reachable in China (updated weekly), and its own TUN adapter's name.
         /// </summary>
-        const string ComposedHeader = "# ClashGuard built-in core:";
+        const string ComposedHeader = "# ExitLock built-in core:";
 
         public static string ComposeBuiltin(string profile, string secret, int port)
         {
@@ -361,7 +361,7 @@ namespace ClashGuard
             blocks.Add(cur);
             foreach (string line in (profile ?? "").Replace("\r\n", "\n").Split('\n'))
             {
-                if (line.StartsWith(ComposedHeader, StringComparison.Ordinal)) continue; // composed before
+                if (line.StartsWith(ComposedHeader, StringComparison.Ordinal) || line.StartsWith(Legacy.ComposedHeader, StringComparison.Ordinal)) continue; // composed before
                 Match m = Regex.Match(line, @"^([A-Za-z0-9_-]+):");
                 if (m.Success)
                 {
@@ -371,7 +371,7 @@ namespace ClashGuard
                 cur.Value.Add(line);
             }
             var sb = new StringBuilder();
-            sb.Append(ComposedHeader).Append(" written by ClashGuard from profile.yaml (管理节点). Edit the nodes there.\n");
+            sb.Append(ComposedHeader).Append(" written by ExitLock from profile.yaml (管理节点). Edit the nodes there.\n");
             // the profile's own lines before its first key (its comments), then what the core needs
             foreach (string l in blocks[0].Value) sb.Append(l).Append('\n');
             sb.Append("mixed-port: ").Append(port).Append('\n');
@@ -411,12 +411,12 @@ namespace ClashGuard
         /// <summary>
         /// After 管理节点 wrote the profile: Clash Verge restarts to load it (<paramref name="whileStopped"/>
         /// runs while it is down), the built-in core reloads its config. Another client's profile is
-        /// not ClashGuard's to change. Returns an error, or null.
+        /// not ExitLock's to change. Returns an error, or null.
         /// </summary>
         public static string ApplyProfile(string profilePath, Action whileStopped, Action<string> progress)
         {
             CoreHost h = Current;
-            if (h.IsVerge) return ClashGuard.Verge.Restart(whileStopped, progress);
+            if (h.IsVerge) return ExitLock.Verge.Restart(whileStopped, progress);
             if (h.IsBuiltin) return ApplyBuiltin(profilePath, progress);
             return L.T("节点请在 ", "Change the nodes in ") + h.Name + L.T(" 中修改。", " itself.");
         }
@@ -456,7 +456,7 @@ namespace ClashGuard
             }
             catch (Exception e) { return L.T("无法写入内置内核的配置：", "Could not write the built-in core's config: ") + e.Message; }
             if (progress != null) progress(L.T("正在让内置内核加载新配置…", "Having the built-in core load the new config…"));
-            return ClashGuard.Verge.ReloadConfig(BuiltinConfigPath);
+            return ExitLock.Verge.ReloadConfig(BuiltinConfigPath);
         }
     }
 }

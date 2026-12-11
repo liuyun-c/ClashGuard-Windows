@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>A DNS server that looked up the test names (as bash.ws saw it).</summary>
     sealed class DnsServer
@@ -130,7 +130,7 @@ namespace ClashGuard
         /// <summary>Protection is on now: the WFP filters are in place.</summary>
         public static bool GuardOnNow()
         {
-            try { return ClashGuardWfp.Guard.Read().On; }
+            try { return ExitLockWfp.Guard.Read().On; }
             catch { return false; }
         }
     }

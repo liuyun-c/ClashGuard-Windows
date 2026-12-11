@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-  ClashGuard one-shot deploy: preflight -> backup -> kill switch -> acceptance.
+  ExitLock one-shot deploy: preflight -> backup -> kill switch -> acceptance.
 
 .DESCRIPTION
   Requires Clash Verge Rev already installed, service mode installed, TUN on,
@@ -16,7 +16,7 @@ param(
     # acceptance test 2; auto accepts any.
     [ValidateSet('auto', 'chain', 'direct', 'jump')][string]$Mode = 'auto',
     # The core to guard: keep (the one core-host.txt names, Clash Verge when none), verge
-    # (Clash Verge again), builtin (ClashGuard's own, installed by core_install.ps1) or client
+    # (Clash Verge again), builtin (ExitLock's own, installed by core_install.ps1) or client
     # (another client's core, found as it runs now).
     [ValidateSet('keep', 'verge', 'builtin', 'client')][string]$Core = 'keep',
     [string]$V2rayNDir = 'C:\Program Files\v2rayN',
@@ -30,7 +30,7 @@ param(
     # Turning protection back on from the tray: the acceptance (about a minute) is left out here,
     # and the tray runs it quietly once the filters are in.
     [switch]$SkipAcceptance,
-    [string]$BackupDir = (Join-Path $env:USERPROFILE ('clash-guard-backup\deploy-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
+    [string]$BackupDir = (Join-Path $env:USERPROFILE ('exitlock-backup\deploy-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,7 +43,7 @@ New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
 # configured name ('' when none); Get-TunName the adapter, one that is up first ('Meta' when
 # there is none, so checks and messages read as before).
 function Read-TunDevice([string]$Config) {
-    # ClashGuard's own core or another client's (corehost.ps1): the adapter it uses.
+    # ExitLock's own core or another client's (corehost.ps1): the adapter it uses.
     if ($script:coreHost -and $script:coreHost.tun) { return [string]$script:coreHost.tun }
     if (-not $Config -or -not (Test-Path -LiteralPath $Config)) { return '' }
     try {
@@ -91,16 +91,16 @@ function Get-NicStatus([string]$Name) {
     }
     return ''
 }
-# A ClashGuard scheduled task. Through COM this takes a few ms; Get-ScheduledTask (the
+# An ExitLock scheduled task. Through COM this takes a few ms; Get-ScheduledTask (the
 # fallback) most of a second.
 function Test-GuardTask {
     try {
         $s = New-Object -ComObject Schedule.Service
         $s.Connect()
-        foreach ($t in $s.GetFolder('\').GetTasks(1)) { if ($t.Name -match '^ClashGuard') { return $true } }
+        foreach ($t in $s.GetFolder('\').GetTasks(1)) { if ($t.Name -match '^ExitLock') { return $true } }
         return $false
     } catch {
-        return [bool](Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' })
+        return [bool](Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ExitLock' })
     }
 }
 # One 204 request in the background; Wait-Curl gives the HTTP code. Through the proxy chain it
@@ -142,12 +142,21 @@ if (-not (Test-Path -LiteralPath (Join-Path $ClashVergeDir 'clash-verge.exe'))) 
     if ($d) { $ClashVergeDir = $d }
 }
 
-Log 'ClashGuard deploy start'
+Log 'ExitLock deploy start'
 Log ('repo=' + $root)
 Log ('backup=' + $BackupDir)
 Log ('v2rayN=' + $V2rayNDir + ' clashVerge=' + $ClashVergeDir)
 
-# 0a. Which core: Clash Verge (no core-host.txt), ClashGuard's own (core_install.ps1 wrote
+# 0. An install from when this program was called ClashGuard: taken over first (its tasks, folders
+#    and core under the new names; the filters stay in place). Nothing to do returns at once.
+$migrate = Join-Path $root 'migrate_legacy.ps1'
+if (Test-Path -LiteralPath $migrate) {
+    $global:LASTEXITCODE = 0
+    & $migrate -LogFile $log
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Fail 'taking over the ClashGuard install failed (see the lines above); run this again' }
+}
+
+# 0a. Which core: Clash Verge (no core-host.txt), ExitLock's own (core_install.ps1 wrote
 #     core-host.txt) or another client's, found as it runs now (corehost.ps1).
 . (Join-Path $root 'corehost.ps1')
 $coreHost = $null
@@ -160,8 +169,8 @@ if ($Core -eq 'client') {
     foreach ($p in $found.allow) { Log ('  core program ' + $p) }
 } elseif ($Core -eq 'builtin') {
     $coreHost = Read-CoreHost
-    if (-not $coreHost -or $coreHost.kind -ne 'builtin') { Fail 'the ClashGuard core is not installed (core_install.ps1)' }
-    Log ('core: ClashGuard built-in, port ' + $coreHost.port)
+    if (-not $coreHost -or $coreHost.kind -ne 'builtin') { Fail 'the ExitLock core is not installed (core_install.ps1)' }
+    Log ('core: ExitLock built-in, port ' + $coreHost.port)
 } elseif ($Core -eq 'keep') {
     $coreHost = Read-CoreHost
     if ($coreHost) { Log ('core: ' + $coreHost.name + ' (' + $coreHost.kind + '), port ' + $coreHost.port) }
@@ -175,7 +184,7 @@ if ($Core -eq 'client') {
     }
 }
 
-# ClashGuard's own core stopped (Turn off and stop the built-in core): started again with protection.
+# ExitLock's own core stopped (Turn off and stop the built-in core): started again with protection.
 if ($coreHost -and $coreHost.task -and -not (Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue)) {
     if ($coreHost.kind -eq 'builtin' -and -not (Get-ScheduledTask -TaskName $coreHost.task -ErrorAction SilentlyContinue)) {
         # 0.12.0's off.ps1 removed the core's task with the watchdog's: core_install.ps1 -Restart
@@ -234,13 +243,13 @@ if ($coreHost) {
 
 # 0a. The program folder: this script and the kill switch's scripts (copied from here to run as
 #     SYSTEM) come from it, so only administrators, SYSTEM and the user may change it. Leaves
-#     anything but a ClashGuard release folder alone (the repo itself, for one).
+#     anything but an ExitLock release folder alone (the repo itself, for one).
 $harden = Join-Path $root 'harden_appdir.ps1'
 if (Test-Path -LiteralPath $harden) {
     & $harden -Dir (Split-Path -Parent $root) -UserSid $UserSid -LogFile $log
     $hc = $LASTEXITCODE
     if ($hc -eq 1) { Log 'WARN: program folder permissions not changed (see the lines above); protection continues' }
-    elseif ($hc -eq 2) { Log 'program folder left as it is (not a ClashGuard release folder)' }
+    elseif ($hc -eq 2) { Log 'program folder left as it is (not an ExitLock release folder)' }
 } else {
     Log 'WARN: harden_appdir.ps1 missing; program folder permissions not checked'
 }
@@ -252,7 +261,7 @@ if ($fullCutover) {
     Log 'cutover: start Clash Verge with hardened config'
     $global:LASTEXITCODE = 0
     & $cutover -V2rayNDir $V2rayNDir -ClashVergeDir $ClashVergeDir
-    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Fail 'cutover failed; see C:\Program Files\ClashGuard\cutover.log' }
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Fail 'cutover failed; see C:\Program Files\ExitLock\cutover.log' }
     Log 'cutover done'
 }
 
@@ -300,7 +309,7 @@ if (-not $listen) { Fail ('proxy port ' + $mixedPort + ' not listening.') }
 Log 'preflight OK'
 
 # 2. backup
-$backup = Join-Path $root 'create_clash_guard_backup.ps1'
+$backup = Join-Path $root 'create_exitlock_backup.ps1'
 if (Test-Path -LiteralPath $backup) {
     Log 'running backup'
     $global:LASTEXITCODE = 0
@@ -309,7 +318,7 @@ if (Test-Path -LiteralPath $backup) {
     Log 'backup done'
     # Remember the FIRST backup (the real pre-change state) for restore.ps1.
     # Never overwrite it: a re-deploy backs up an already-guarded machine.
-    $guardDir = 'C:\Program Files\ClashGuard'
+    $guardDir = 'C:\Program Files\ExitLock'
     $pointer = Join-Path $guardDir 'backup-path.txt'
     New-Item -ItemType Directory -Path $guardDir -Force | Out-Null
     if (-not (Test-Path -LiteralPath $pointer)) {
@@ -319,7 +328,7 @@ if (Test-Path -LiteralPath $backup) {
         Log ('restore backup kept: ' + (Get-Content -LiteralPath $pointer -Raw).Trim())
     }
 } else {
-    Log 'WARN: create_clash_guard_backup.ps1 missing; skipping backup'
+    Log 'WARN: create_exitlock_backup.ps1 missing; skipping backup'
 }
 
 # 1b. The 204 through the TUN started at the cutover: it must pass before the steps below
@@ -356,26 +365,26 @@ Log 'running kill switch install'
 $global:LASTEXITCODE = 0
 & $install -ClashVergeDir $ClashVergeDir -EgressChecked -MixedPort $mixedPort
 if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
-    Fail 'kill switch install failed; see C:\Program Files\ClashGuard\killswitch-install.log'
+    Fail 'kill switch install failed; see C:\Program Files\ExitLock\killswitch-install.log'
 }
 Log 'kill switch installed'
 
-# 3b. Desktop shortcut "ClashGuard <restore network>" that runs off.ps1 as admin.
+# 3b. Desktop shortcut "ExitLock <restore network>" that runs off.ps1 as admin.
 #     Explorer starts it, so it works even if the tray app is gone or boxed in by
 #     antivirus. The name is built from char codes: this file is not UTF-8 BOM.
 #     WScript.Shell saves through the system's non-Unicode code page, which may have no Chinese
-#     characters (it then saves "ClashGuard ????.lnk" and fails). So it saves under an ASCII
+#     characters (it then saves "ExitLock ????.lnk" and fails). So it saves under an ASCII
 #     path in the guard dir, and a copy (which takes the Desktop's permissions) gets the name.
 try {
     $desk = [Environment]::GetFolderPath('Desktop')
-    $lnk = Join-Path $desk ('ClashGuard ' + (-join [char[]](0x6062, 0x590D, 0x7F51, 0x7EDC)) + '.lnk')
-    $tmp = 'C:\Program Files\ClashGuard\restore-network.tmp.lnk'
+    $lnk = Join-Path $desk ('ExitLock ' + (-join [char[]](0x6062, 0x590D, 0x7F51, 0x7EDC)) + '.lnk')
+    $tmp = 'C:\Program Files\ExitLock\restore-network.tmp.lnk'
     $ws = New-Object -ComObject WScript.Shell
     $sc = $ws.CreateShortcut($tmp)
     $sc.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $sc.Arguments = '-NoProfile -ExecutionPolicy Bypass -NoExit -File "C:\Program Files\ClashGuard\off.ps1"'
-    $sc.WorkingDirectory = 'C:\Program Files\ClashGuard'
-    $sc.Description = 'ClashGuard: turn the kill switch off and restore the network'
+    $sc.Arguments = '-NoProfile -ExecutionPolicy Bypass -NoExit -File "C:\Program Files\ExitLock\off.ps1"'
+    $sc.WorkingDirectory = 'C:\Program Files\ExitLock'
+    $sc.Description = 'ExitLock: turn the kill switch off and restore the network'
     $sc.Save()
     # Byte 0x15 bit 0x20 = SLDF_RUNAS_USER (Run as administrator).
     $bytes = [IO.File]::ReadAllBytes($tmp)
@@ -391,7 +400,7 @@ try {
 $acceptance = Join-Path $root 'acceptance.ps1'
 $acc = 0
 if ($SkipAcceptance) {
-    Log 'acceptance: left to ClashGuard, which runs it in the background now'
+    Log 'acceptance: left to ExitLock, which runs it in the background now'
 } elseif (Test-Path -LiteralPath $acceptance) {
     Log 'running acceptance 1-8, 12'
     $global:LASTEXITCODE = 0
@@ -402,8 +411,8 @@ if ($SkipAcceptance) {
     Log 'WARN: acceptance.ps1 missing'
 }
 
-Log 'ClashGuard deploy done'
-Log 'off:    C:\Program Files\ClashGuard\off.ps1'
-Log 'restore:C:\Program Files\ClashGuard\restore.ps1'
+Log 'ExitLock deploy done'
+Log 'off:    C:\Program Files\ExitLock\off.ps1'
+Log 'restore:C:\Program Files\ExitLock\restore.ps1'
 if ($acc -ne 0) { exit $acc }
 exit 0

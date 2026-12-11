@@ -4,7 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     // Owner-drawn controls in the Theme look. Each is small and self-contained; the
     // forms only compose them.

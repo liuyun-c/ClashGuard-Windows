@@ -1,4 +1,4 @@
-# Builds the WFP prototype and packs dist\ClashGuard-wfp-proto.zip (the exe and the test notes).
+# Builds the WFP prototype and packs dist\ExitLock-wfp-proto.zip (the exe and the test notes).
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File proto\wfp\build.ps1
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -15,7 +15,7 @@ Copy-Item (Join-Path $here 'bin\Release\net48\wfp-proto.exe') $out
 Get-ChildItem $here -Filter '*.txt' | Copy-Item -Destination $out
 Get-ChildItem $here -Filter '*.cmd' | Copy-Item -Destination $out
 
-$zip = Join-Path $root 'dist\ClashGuard-wfp-proto.zip'
+$zip = Join-Path $root 'dist\ExitLock-wfp-proto.zip'
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($out, $zip, [IO.Compression.CompressionLevel]::Optimal, $false, [Text.Encoding]::UTF8)

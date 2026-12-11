@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// The browsers' WebRTC settings deploy.ps1 makes (scripts\browsers.ps1): the Chrome and
@@ -144,8 +144,8 @@ namespace ClashGuard
             if (path.StartsWith(windows, StringComparison.OrdinalIgnoreCase))
                 return L.T("Windows 自带的程序不能设为直连：svchost.exe、powershell.exe 等程序会代替许多其他程序联网，放行它们等同于关闭断网保护。", "Windows' own programs cannot go direct: programs like svchost.exe and powershell.exe connect on behalf of many others, so letting them through would turn protection off.");
             string name = Path.GetFileName(path).ToLowerInvariant();
-            if (name == "clashguard.exe" || name.StartsWith("verge-mihomo") || name.StartsWith("clash-verge"))
-                return L.T("无需设置 Clash Verge 和 ClashGuard 自身的程序，断网保护本身已放行代理内核。", "Clash Verge and ClashGuard's own programs need no setting: protection always lets the proxy core through.");
+            if (name == "exitlock.exe" || name.StartsWith("verge-mihomo") || name.StartsWith("clash-verge"))
+                return L.T("无需设置 Clash Verge 和 ExitLock 自身的程序，断网保护本身已放行代理内核。", "Clash Verge and ExitLock's own programs need no setting: protection always lets the proxy core through.");
             return null;
         }
 

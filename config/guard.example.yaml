@@ -1,4 +1,4 @@
-# ClashGuard example profile — replace every placeholder in angle brackets (e.g. <JUMP_1_HOST>) with your own values.
+# ExitLock example profile — replace every placeholder in angle brackets (e.g. <JUMP_1_HOST>) with your own values.
 # CHAINED mode: the residential SOCKS5 is reached through a jump node
 # (dialer-proxy). If your residential provider can be reached directly,
 # use config/guard.direct.example.yaml instead.
@@ -58,7 +58,7 @@ proxy-groups:
     type: select
     proxies:
       - "ResidentialSOCKS5"
-  # The AI services' rules come here, one group each. ClashGuard selects REJECT in them when
+  # The AI services' rules come here, one group each. ExitLock selects REJECT in them when
   # the exit IP changes, until the new IP is confirmed on its overview; Overseas otherwise.
   # Other sites are not affected.
   - name: "Claude"

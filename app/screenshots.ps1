@@ -1,15 +1,15 @@
 # Renders the README screenshots into docs\images\ui-*.png from sample data:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1
 # It builds a release folder under %TEMP% first (antivirus may box in programs run from the
-# Desktop), then runs ClashGuard.exe --preview-* there. The previews use example nodes and
+# Desktop), then runs ExitLock.exe --preview-* there. The previews use example nodes and
 # documentation IP ranges; nothing talks to Clash, the kill switch or the network.
 param([string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'docs\images'))
 $ErrorActionPreference = 'Stop'
 
-$work = Join-Path $env:TEMP 'clashguard-shots'
+$work = Join-Path $env:TEMP 'exitlock-shots'
 if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 & (Join-Path $PSScriptRoot 'build.ps1') -OutDir $work -NoZip | Out-Null
-$exe = Join-Path $work 'ClashGuard\ClashGuard.exe'
+$exe = Join-Path $work 'ExitLock\ExitLock.exe'
 
 function Q([string]$s) { '"' + $s + '"' }
 

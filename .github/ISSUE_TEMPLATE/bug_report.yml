@@ -1,0 +1,68 @@
+name: 问题反馈 / Bug report
+description: ExitLock 出错、误报或保护不符合预期 / Something is wrong, a false alarm, or protection does not behave as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **请不要贴出节点链接、订阅地址、住宅账号或完整的公网 IP。** 诊断包已经去掉了这些。
+        **Do not paste node links, subscription URLs, residential accounts or full public IPs.** The diagnostics leave them out already.
+  - type: input
+    id: version
+    attributes:
+      label: ExitLock 版本 / Version
+      description: 设置 → 关于 / Settings → About
+      placeholder: v0.13.0
+    validations:
+      required: true
+  - type: dropdown
+    id: core
+    attributes:
+      label: 代理内核 / Proxy core
+      options:
+        - 内置内核 / Built-in core
+        - Clash Verge Rev
+        - 其他客户端 / Another client (Mihomo Party, FlClash, Clash Nyanpasu ...)
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 连接方式 / Connection mode
+      options:
+        - 链式代理 / Chain
+        - 直连 / Direct
+        - 只用住宅 / Residential only
+        - 不清楚 / Not sure
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本 / Windows version
+      placeholder: Windows 11 24H2
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么 / What happened
+      description: 托盘图标的颜色、概览页的提示、出错的弹窗 / The tray icon's color, the advice on the Overview, any error dialog
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你期望的结果 / What you expected
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      placeholder: |
+        1.
+        2.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断包 / Diagnostics
+      description: |
+        主界面「遇到问题 → 导出诊断包」，把 zip 拖到这里。上传前可以自己解压检查。
+        Main window: Help → Export diagnostics, then drag the zip here. You can unzip it and check it first.
+    validations:
+      required: true

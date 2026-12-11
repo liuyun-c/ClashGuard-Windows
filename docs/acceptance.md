@@ -15,7 +15,7 @@
 | 5 | fake-ip/无 AAAA/DoH；DoH 查询的连接日志走海外出口 | PASS |
 | 6 | 1.1.1.1 trace 出口=住宅，loc 不是 CN；核心日志 `Match -> 海外出口` | PASS |
 | 7 | 安装段无 FAIL，off.flag 不存在 | PASS |
-| 8 | ClashGuard 的 WFP 过滤规则全部就位（含开机副本；设置了直连程序时，直连放行规则和它的开机副本条数一致）；绑定物理网卡、绕过 TUN 的连接被过滤规则拒绝；两个自愈任务都在。旧版防火墙方案留下的规则只记录条数 | PASS |
+| 8 | ExitLock 的 WFP 过滤规则全部就位（含开机副本；设置了直连程序时，直连放行规则和它的开机副本条数一致）；绑定物理网卡、绕过 TUN 的连接被过滤规则拒绝；两个自愈任务都在。旧版防火墙方案留下的规则只记录条数 | PASS |
 | 12 | 海外 UDP：国内 STUN（对照）有回应；海外 STUN 按域名、按真实 IP、绑物理网卡、IPv6 都没回应或只看到住宅 IP；Chrome、Edge 的 WebRTC 策略和 Firefox 的 relay_only 设置就位 | PASS |
 | 9 | 死节点：claude/ipify 失败、baidu 200、无 DIRECT 回退 | PASS |
 | 10 | 停代理服务（TUN 消失）：普通 curl 被拦（exit 6/7/28） | PASS |
@@ -31,7 +31,7 @@
 - 9：自动识别模式。链式代理：通过核心 API 把跳板组切到死节点（`Dead`/`死节点`）→ claude/ipify 失败、baidu 200 → 自动切回。只用住宅：没有跳板可切，在脚本自己的临时 WFP 会话里加一条过滤规则挡住住宅服务器地址，模拟住宅挂掉 → 同样检查 → 删除（脚本退出时会话结束，规则也随之消失）。住宅是域名时用 223.5.5.5 解析真实 IP（TUN 下系统 DNS 返回的是 fake-ip）；日志只写地址个数，不写 IP。
 - 10：停止 `clash_verge_service` → `Meta` 消失、普通 curl exit 7/28 → 自动启动服务并等 204。
 
-9/10 会短暂断网，脚本每步都会自动恢复；加 `-Only 9|10|11` 单独跑，日志在 `scripts/disruptive.log`。组名会自动识别（住宅 `dialer-proxy` 指向的组，或 `跳板`/`Jump`；死节点 `死节点`/`Dead`），其他名字用 `-JumpGroup <组> -DeadNode <节点>`；`config/guard.example.yaml` 已自带 `Dead`（`127.0.0.1:1`）。10 需要管理员权限（要 Stop-Service），只用住宅的 9 也要（要加 WFP 过滤规则），链式代理的 9 和 11 普通权限即可。旧版本留下的防火墙测试规则（组 `ClashGuardTest`）会在跑 9 时先清掉。
+9/10 会短暂断网，脚本每步都会自动恢复；加 `-Only 9|10|11` 单独跑，日志在 `scripts/disruptive.log`。组名会自动识别（住宅 `dialer-proxy` 指向的组，或 `跳板`/`Jump`；死节点 `死节点`/`Dead`），其他名字用 `-JumpGroup <组> -DeadNode <节点>`；`config/guard.example.yaml` 已自带 `Dead`（`127.0.0.1:1`）。10 需要管理员权限（要 Stop-Service），只用住宅的 9 也要（要加 WFP 过滤规则），链式代理的 9 和 11 普通权限即可。旧版本留下的防火墙测试规则（组 `ExitLockTest`）会在跑 9 时先清掉。
 
 ## 测试 12：海外 UDP 不漏真实 IP
 
@@ -71,4 +71,4 @@
 - 测试 9 手动做（`acceptance.ps1 -Disruptive`）时，需要你在 Clash Verge 里把跳板组（`跳板`/`Jump`）切到死节点（示例 profile 里的 `Dead`），测完切回。只用住宅没有跳板组，`acceptance.ps1 -Disruptive` 会把 9 标成 SKIP，改用管理员跑 `scripts/disruptive.ps1 -Only 9`。
 - 测试 10 需要你关掉 TUN；关掉后普通程序“没网”就是断网保护生效。
 - 测试 11 在服务模式下退 GUI 不会停核心/TUN；流量仍走代理（204），不是泄露。真正验证“核心/TUN 挂了会不会漏”的是测试 10。
-- 测试 8 的 task 检查在普通用户下可能读不到 SYSTEM 任务（`C:\Windows\System32\Tasks\ClashGuard` Access denied）；脚本用 5 分钟内的 `watchdog.log` 作为证据。
+- 测试 8 的 task 检查在普通用户下可能读不到 SYSTEM 任务（`C:\Windows\System32\Tasks\ExitLock` Access denied）；脚本用 5 分钟内的 `watchdog.log` 作为证据。

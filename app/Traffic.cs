@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>One day of traffic through the residentials.</summary>
     sealed class TrafficDay
@@ -255,7 +255,7 @@ namespace ClashGuard
         protected override string RowTitle(int row) { return L.T("每日经过住宅的流量（估算）", "Traffic through the residential per day (estimate)"); }
         protected override double Value(int row, int day) { return _days[day].Total; }
         protected override string ValueLabel(int row, double v) { return Traffic.Size((long)v); }
-        protected override string EmptyText { get { return L.T("暂无数据：ClashGuard 运行时统计经过住宅的流量。", "No data yet: traffic through the residential is counted while ClashGuard runs."); } }
+        protected override string EmptyText { get { return L.T("暂无数据：ExitLock 运行时统计经过住宅的流量。", "No data yet: traffic through the residential is counted while ExitLock runs."); } }
 
         protected override string RowSummary(int row)
         {
@@ -266,7 +266,7 @@ namespace ClashGuard
         protected override string Tip(int day)
         {
             TrafficDay d = _days[day];
-            if (!d.Any) return L.T("无记录：未经过住宅，或 ClashGuard 未运行", "No record: nothing went through the residential, or ClashGuard was not running");
+            if (!d.Any) return L.T("无记录：未经过住宅，或 ExitLock 未运行", "No record: nothing went through the residential, or ExitLock was not running");
             return Traffic.Size(d.Total) + L.T("（上传 ", " (up ") + Traffic.Size(d.Up) + L.T("，下载 ", ", down ") + Traffic.Size(d.Down) + L.T("）", ")");
         }
     }

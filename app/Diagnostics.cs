@@ -13,7 +13,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
-namespace ClashGuard
+namespace ExitLock
 {
     /// <summary>
     /// Builds a zip a user can attach to a GitHub issue. Works offline and without
@@ -28,7 +28,7 @@ namespace ClashGuard
         {
             Redactor red = Redactor.Build();
             string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            string name = "ClashGuard-diagnostics-" + stamp + ".zip";
+            string name = "ExitLock-diagnostics-" + stamp + ".zip";
 
             // Collect everything first, then write the zip in one go (no temp folder:
             // some antivirus blocks exes on the Desktop from writing to Temp).
@@ -139,9 +139,9 @@ namespace ClashGuard
         static string Summary(LocalState l, ExitState x, Verdict v)
         {
             var sb = new StringBuilder();
-            sb.AppendLine("ClashGuard 诊断包");
+            sb.AppendLine("ExitLock 诊断包");
             sb.AppendLine("生成时间: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss zzz"));
-            sb.AppendLine("ClashGuard 版本: " + App.Version);
+            sb.AppendLine("ExitLock 版本: " + App.Version);
             sb.AppendLine("系统: " + OsName());
             sb.AppendLine("脚本目录: " + (Paths.ScriptsDir ?? "未找到"));
             sb.AppendLine("程序位置: " + Paths.ExeDir + (Paths.OnDesktop ? "（在桌面上）" : ""));
@@ -170,7 +170,7 @@ namespace ClashGuard
                 if (host.IsBuiltin) sb.AppendLine("内置内核程序: " + (CoreHost.InstalledCore() ?? "未安装") + " " + CoreHost.CoreVersion(CoreHost.InstalledCore()) + "   运行: " + host.CoreRunning());
                 sb.AppendLine("WFP: " + l.Wfp);
                 sb.AppendLine("防火墙: " + l.FirewallDetail + "   全部阻断: " + l.FirewallBlock + "   旧版防火墙方案: " + l.LegacyFirewall);
-                sb.AppendLine("ClashGuard 规则数: " + l.GuardRules + "   其他启用的出站放行规则(持久存储): " + l.OtherOutboundAllow +
+                sb.AppendLine("ExitLock 规则数: " + l.GuardRules + "   其他启用的出站放行规则(持久存储): " + l.OtherOutboundAllow +
                               "   读取来源: " + l.FirewallSource + (l.FirewallError != null ? "   错误: " + l.FirewallError : ""));
                 sb.AppendLine("TUN(" + l.TunName + ") Up: " + l.TunUp + "   服务已装: " + l.ServiceInstalled + "   服务运行: " + l.ServiceRunning + "   客户端运行: " + l.ClientRunning);
                 sb.AppendLine(Safe(StartupLine) + "（详见 04-startup.txt）");
@@ -327,9 +327,9 @@ namespace ClashGuard
                               " Outbound=" + (p.OutboundBlock ? "Block" : "Allow"));
             sb.AppendLine();
             List<FirewallRegistry.Rule> rules = FirewallRegistry.Rules();
-            List<FirewallRegistry.Rule> guard = rules.Where(r => r.Group == "ClashGuard" || r.Group == "ClashGuardRepair").ToList();
-            List<FirewallRegistry.Rule> other = rules.Where(r => r.Group != "ClashGuard" && r.Group != "ClashGuardRepair" && r.Outbound && r.Allow && r.Active).ToList();
-            sb.AppendLine("== ClashGuard 规则 (" + guard.Count + ") ==");
+            List<FirewallRegistry.Rule> guard = rules.Where(r => r.Group == FirewallRegistry.LegacyGroup || r.Group == FirewallRegistry.LegacyRepairGroup).ToList();
+            List<FirewallRegistry.Rule> other = rules.Where(r => r.Group != FirewallRegistry.LegacyGroup && r.Group != FirewallRegistry.LegacyRepairGroup && r.Outbound && r.Allow && r.Active).ToList();
+            sb.AppendLine("== ExitLock 规则 (" + guard.Count + ") ==");
             foreach (FirewallRegistry.Rule r in guard.OrderBy(r => r.Name)) sb.AppendLine(r.Raw);
             sb.AppendLine();
             sb.AppendLine("== 其他启用的出站放行规则 (" + other.Count + ")，保护开启时应为 0 ==");
@@ -364,7 +364,7 @@ namespace ClashGuard
                     {
                         dynamic r = o;
                         string g = r.Grouping as string;
-                        if (g == "ClashGuard" || g == "ClashGuardRepair")
+                        if (g == FirewallRegistry.LegacyGroup || g == FirewallRegistry.LegacyRepairGroup)
                         {
                             guard.Add(string.Format("{0} | enabled={1} dir={2} action={3} app={4} remote={5} proto={6}",
                                 r.Name, r.Enabled, (int)r.Direction == 2 ? "out" : "in", Act(r.Action),
@@ -377,7 +377,7 @@ namespace ClashGuard
                     });
                 }
                 finally { Marshal.ReleaseComObject(rules); }
-                sb.AppendLine("== ClashGuard 规则 (" + guard.Count + ") ==");
+                sb.AppendLine("== ExitLock 规则 (" + guard.Count + ") ==");
                 foreach (string s in guard.OrderBy(x => x)) sb.AppendLine(s);
                 sb.AppendLine();
                 sb.AppendLine("== 其他启用的出站放行规则 (" + other.Count + ")，保护开启时应为 0 ==");
@@ -479,7 +479,7 @@ namespace ClashGuard
                 sb.AppendLine("profiles.yaml: " + (cur != null ? "当前配置 " + Path.GetFileName(cur) : perr));
             }
             catch (Exception e) { sb.AppendLine("profiles.yaml: 读取失败 " + e.Message); }
-            sb.AppendLine("内核运行的配置含 Overseas 组（Clash Verge 已加载 ClashGuard 的配置）: " + (CoreCheck.ProfileLoaded() ? "是" : "否"));
+            sb.AppendLine("内核运行的配置含 Overseas 组（Clash Verge 已加载 ExitLock 的配置）: " + (CoreCheck.ProfileLoaded() ? "是" : "否"));
             sb.AppendLine("== 规则集 ==");
             string rd = Path.Combine(dir, "ruleset");
             if (!Directory.Exists(rd)) sb.AppendLine("ruleset 目录不存在");
@@ -490,7 +490,7 @@ namespace ClashGuard
                     sb.AppendLine(fi.Name + "  " + fi.Length + " B  " + fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm"));
                 }
             List<Verge.RuleProvider> providers = null;
-            try { providers = ClashGuard.Verge.RuleProviders(); } catch { }
+            try { providers = ExitLock.Verge.RuleProviders(); } catch { }
             if (providers == null) sb.AppendLine("内核 API: 连不上");
             else
                 foreach (Verge.RuleProvider r in providers)
@@ -519,11 +519,11 @@ namespace ClashGuard
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
 
-        /// <summary>For the summary: when Windows started, and whether ClashGuard, Clash Verge and its service start with it.</summary>
+        /// <summary>For the summary: when Windows started, and whether ExitLock, Clash Verge and its service start with it.</summary>
         static string StartupLine()
         {
             TimeSpan up = Uptime;
-            return "开机时间: " + (DateTime.Now - up).ToString("yyyy-MM-dd HH:mm") + "（已运行 " + Span(up) + "）   ClashGuard 自启: " + (RunValue("ClashGuard") == null ? "无" : Disabled("Run", "ClashGuard") ? "已在任务管理器中禁用" : "有") +
+            return "开机时间: " + (DateTime.Now - up).ToString("yyyy-MM-dd HH:mm") + "（已运行 " + Span(up) + "）   ExitLock 自启: " + (RunValue("ExitLock") == null ? "无" : Disabled("Run", "ExitLock") ? "已在任务管理器中禁用" : "有") +
                    "   Clash Verge 自启: " + (VergeAutostart().Count == 0 ? "无" : string.Join("，", VergeAutostart().Select(e => e.Key + (e.Value ? "（已禁用）" : "")))) +
                    "   Verge 服务启动方式: " + ServiceStart();
         }
@@ -619,8 +619,8 @@ namespace ClashGuard
             sb.AppendLine("本次开机: " + (DateTime.Now - up).ToString("yyyy-MM-dd HH:mm:ss") + "（已运行 " + Span(up) + "；开着快速启动时，关机再开机不算重启）");
             sb.AppendLine();
             sb.AppendLine("== 登录后自动启动 ==");
-            string cg = RunValue("ClashGuard");
-            sb.AppendLine("ClashGuard（Run）: " + (cg == null ? "无（托盘菜单 更多 → 开机自动启动 没勾）" : cg + (File.Exists(ExeOf(cg)) ? "" : "（程序不存在）") + (Disabled("Run", "ClashGuard") ? "（已在任务管理器的「启动应用」中禁用）" : "")));
+            string cg = RunValue("ExitLock");
+            sb.AppendLine("ExitLock（Run）: " + (cg == null ? "无（托盘菜单 更多 → 开机自动启动 没勾）" : cg + (File.Exists(ExeOf(cg)) ? "" : "（程序不存在）") + (Disabled("Run", "ExitLock") ? "（已在任务管理器的「启动应用」中禁用）" : "")));
             string cv = RunValue("Clash Verge");
             sb.AppendLine("Clash Verge（Run）: " + (cv == null ? "无" : cv + (File.Exists(ExeOf(cv)) ? "" : "（程序不存在）") + (Disabled("Run", "Clash Verge") ? "（已在任务管理器的「启动应用」中禁用）" : "")));
             List<KeyValuePair<string, bool>> verge = VergeAutostart();

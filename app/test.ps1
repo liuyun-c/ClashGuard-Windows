@@ -1,5 +1,5 @@
 # Regression test for the share-link parser and profile builder.
-# Builds ClashGuard.exe, turns each case below into a profile with --make-profile,
+# Builds ExitLock.exe, turns each case below into a profile with --make-profile,
 # then validates it with Clash Verge's own core ("verge-mihomo -t") when installed.
 # All links and keys here are fake (example.com / documentation IP ranges).
 #   powershell -NoProfile -ExecutionPolicy Bypass -File app\test.ps1
@@ -9,10 +9,10 @@ param([switch]$NoBuild, [string]$Core)
 $ErrorActionPreference = 'Stop'
 $app = $PSScriptRoot
 if (-not $NoBuild) {
-    & dotnet build (Join-Path $app 'ClashGuard.csproj') -c Release -nologo -v q --disable-build-servers -p:UseSharedCompilation=false
+    & dotnet build (Join-Path $app 'ExitLock.csproj') -c Release -nologo -v q --disable-build-servers -p:UseSharedCompilation=false
     if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 }
-$exe = Join-Path $app 'bin\Release\net48\ClashGuard.exe'
+$exe = Join-Path $app 'bin\Release\net48\ExitLock.exe'
 $work = Join-Path $app 'bin\test'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Force $work | Out-Null
@@ -176,7 +176,7 @@ if (Test-Path $chainYaml) {
     [IO.File]::WriteAllText($noSnifferYaml, $t, (New-Object Text.UTF8Encoding($false)))
 }
 # The layout an earlier dev build wrote for "use a jump directly": jump nodes listed in the exit group one by one.
-# Deployed with 只用跳板 (no residential), and the same without the dead node: not a ClashGuard profile then.
+# Deployed with 只用跳板 (no residential), and the same without the dead node: not an ExitLock profile then.
 $jumpYaml = Join-Path $work 'jump-only.yaml'
 $noDeadYaml = Join-Path $work 'jump-only-no-dead.yaml'
 if (Test-Path $jumpYaml) {
@@ -470,7 +470,7 @@ $want = 'Recorded|None|Unconfirmed|Reverted|Unconfirmed|Changed 203.0.113.1->203
 $got = if (Test-Path -LiteralPath $watchOut) { ((Get-Content -LiteralPath $watchOut -Encoding UTF8) | Where-Object { $_ }) -join '|' } else { '(no output)' }
 if ($got -eq $want) { Write-Host 'PASS exit-watch (record, confirm, revert, expected switch)' } else { Write-Host "FAIL exit-watch : $got"; $fail++ }
 
-# Clash Verge's log after ClashGuard restarts it (format of 2.5.10): an old core that does not
+# Clash Verge's log after ExitLock restarts it (format of 2.5.10): an old core that does not
 # exit blocks the new one ("refusing a second core") until it is ended. The log names its pid.
 $blocked = 'process verge-mihomo.exe (PID 19956) is still running; refusing a second core'
 $logStart = '[2026-12-03 00:06:39.991] INFO [ClashVergeRev] Version: 2.5.10'
@@ -577,15 +577,15 @@ Set-Content -LiteralPath $wfpCheck -Encoding ASCII -Value @'
 param([string]$Src)
 $ErrorActionPreference = 'Stop'
 Add-Type -Path $Src
-'sublayer=' + [ClashGuardWfp.Guard]::SubLayerKey
-'block/out4=' + [ClashGuardWfp.Guard]::KeyOf('block/out4')
-'block/in6#boot=' + [ClashGuardWfp.Guard]::KeyOf('block/in6#boot')
-'slots=' + [ClashGuardWfp.Guard]::AllSlots.Length
-'direct=' + [ClashGuardWfp.Guard]::DirectSlots.Length
-'direct/out4=' + [ClashGuardWfp.Guard]::KeyOf('direct/out4')
+'sublayer=' + [ExitLockWfp.Guard]::SubLayerKey
+'block/out4=' + [ExitLockWfp.Guard]::KeyOf('block/out4')
+'block/in6#boot=' + [ExitLockWfp.Guard]::KeyOf('block/in6#boot')
+'slots=' + [ExitLockWfp.Guard]::AllSlots.Length
+'direct=' + [ExitLockWfp.Guard]::DirectSlots.Length
+'direct/out4=' + [ExitLockWfp.Guard]::KeyOf('direct/out4')
 # A plan without direct programs keeps the Id earlier versions stored (else every upgrade would
 # reinstall the filters); a direct program changes it.
-$p = New-Object ClashGuardWfp.Plan
+$p = New-Object ExitLockWfp.Plan
 $p.CorePaths.Add('C:\cg\verge-mihomo.exe')
 'id=' + $p.Id
 $p.DirectPaths.Add('D:\Steam\steam.exe')
@@ -596,6 +596,28 @@ $got = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $wfpCheck -Src (Join-Pa
 $want = 'sublayer=be495091-5a5e-3c7f-bb22-55f8a9bf1a1a block/out4=27e48b5b-c1df-3810-909f-d78073c43569 block/in6#boot=34f48f0d-109e-3839-b783-8885c2e7a540 slots=22' +
         ' direct=4 direct/out4=9b4c50b1-f48c-3742-9275-27f13ee42507 id=9eaea461112ec76f id+direct=add0e8d0950f61a2'
 if ($got -eq $want) { Write-Host 'PASS wfp.cs compiles as C# 5, keys and plan Id unchanged' } else { Write-Host "FAIL wfp.cs : $got"; $fail++ }
+
+# Every script parses in Windows PowerShell 5.1. It reads a file without a BOM in the system's code
+# page, so the scripts that run on users' PCs (scripts\) are ASCII unless they have one: on a Chinese
+# Windows a Chinese character there could swallow the character after it.
+$userPs1 = @(Get-ChildItem -LiteralPath (Join-Path (Split-Path $app -Parent) 'scripts') -Filter *.ps1)
+$allPs1 = $userPs1 + @(Get-ChildItem -LiteralPath $app -Filter *.ps1 | Where-Object { $_.Name -ne 'test-linux.ps1' })
+$notAscii = @($userPs1 | Where-Object {
+    $b = [IO.File]::ReadAllBytes($_.FullName)
+    -not ($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF) -and @($b | Where-Object { $_ -gt 0x7F }).Count -gt 0
+} | ForEach-Object { $_.Name })
+$parseCase = Join-Path $work 'parse-check.ps1'
+Set-Content -LiteralPath $parseCase -Encoding ASCII -Value @'
+param([string[]]$Files)
+foreach ($f in $Files) {
+    $t = $null; $e = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$t, [ref]$e)
+    if ($e.Count) { [IO.Path]::GetFileName($f) + ': ' + $e[0].Message }
+}
+'@
+$parseErr = @(& $ps51 -NoProfile -ExecutionPolicy Bypass -File $parseCase -Files ([string[]]@($allPs1 | ForEach-Object { $_.FullName })) 2>&1 | ForEach-Object { [string]$_ })
+if ($allPs1.Count -gt 20 -and $notAscii.Count -eq 0 -and $parseErr.Count -eq 0) { Write-Host ('PASS scripts parse in PowerShell 5.1 (' + $allPs1.Count + ')') }
+else { Write-Host ('FAIL scripts parse : not ASCII without a BOM: ' + ($notAscii -join ', ') + ' ; ' + ($parseErr -join ' ; ')); $fail++ }
 
 # Firefox's WebRTC setting (scripts\browsers.ps1): profiles.ini with a relative, an absolute and a
 # missing profile; user.js keeps the user's own lines, and a second run changes nothing.
@@ -623,18 +645,22 @@ $profiles = @(Get-FirefoxProfiles $appData)
 Set-FirefoxRelayOnly $rel
 $once = [System.IO.File]::ReadAllText((Join-Path $rel 'user.js'))
 Set-FirefoxRelayOnly $rel
+# The block as 0.12 and earlier wrote it, when the program was called ClashGuard: replaced, not kept beside.
+[System.IO.File]::WriteAllText((Join-Path $abs 'user.js'), "user_pref(`"a.b`", 1);`r`n`r`n// ClashGuard begin: WebRTC through relay servers only`r`nuser_pref(`"media.peerconnection.ice.relay_only`", true);`r`n// ClashGuard end`r`n")
 Set-FirefoxRelayOnly $abs
+$absJs = [System.IO.File]::ReadAllText((Join-Path $abs 'user.js'))
 $twice = [System.IO.File]::ReadAllText((Join-Path $rel 'user.js'))
 'after=' + (Test-FirefoxRelayOnly $rel) + ',' + (Test-FirefoxRelayOnly $abs)
 'same=' + ($once -eq $twice)
 'kept=' + ([regex]::Matches($twice, 'browser\.startup\.page').Count)
 'relay=' + ([regex]::Matches($twice, 'relay_only').Count)
 'trr=' + ([regex]::Matches($twice, 'network\.trr\.mode", 5').Count)
+'legacy=' + ([regex]::Matches($absJs, 'ClashGuard').Count) + ',' + ([regex]::Matches($absJs, 'relay_only').Count) + ',' + ([regex]::Matches($absJs, 'a\.b').Count)
 '@
 $ffDir = Join-Path $work 'ff'
 if (Test-Path -LiteralPath $ffDir) { Remove-Item -LiteralPath $ffDir -Recurse -Force }
 $got = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $ffCheck -Src (Join-Path (Split-Path $app -Parent) 'scripts\browsers.ps1') -Dir $ffDir 2>&1 | Out-String).Trim() -replace '\s+', ' '
-$want = 'profiles=2 before=False after=True,True same=True kept=1 relay=1 trr=1'
+$want = 'profiles=2 before=False after=True,True same=True kept=1 relay=1 trr=1 legacy=0,1,1'
 if ($got -eq $want) { Write-Host 'PASS browsers.ps1 Firefox user.js' } else { Write-Host "FAIL browsers.ps1 : $got"; $fail++ }
 
 function Invoke-Exe([string]$arguments) {
@@ -661,7 +687,7 @@ if ($code -eq 0 -and $got -like 'PASS *') { Write-Host "PASS sign-selftest ($got
 $signDir = Join-Path $work 'sign'
 New-Item -ItemType Directory -Force -Path $signDir | Out-Null
 $key = Join-Path $signDir 'test-key.xml'
-$zip = Join-Path $signDir 'ClashGuard-v1.2.3.zip'
+$zip = Join-Path $signDir 'ExitLock-v1.2.3.zip'
 [IO.File]::WriteAllBytes($zip, [byte[]](1..200))
 $signer = Join-Path $app 'sign-release.ps1'
 & $ps51 -NoProfile -ExecutionPolicy Bypass -File $signer -NewKey -KeyFile $key *> $null
@@ -669,7 +695,7 @@ $signer = Join-Path $app 'sign-release.ps1'
 $signed = $LASTEXITCODE
 $good = Invoke-Exe ('--verify-release "' + $zip + '" "' + $zip + '.sig" "' + $key + '"')
 $builtIn = Invoke-Exe ('--verify-release "' + $zip + '" "' + $zip + '.sig"')
-$renamed = Join-Path $signDir 'ClashGuard-v9.9.9.zip'
+$renamed = Join-Path $signDir 'ExitLock-v9.9.9.zip'
 Copy-Item -LiteralPath $zip -Destination $renamed
 $otherName = Invoke-Exe ('--verify-release "' + $renamed + '" "' + $zip + '.sig" "' + $key + '"')
 [IO.File]::WriteAllBytes($zip, [byte[]](2..201))
@@ -679,9 +705,9 @@ if ($got -eq 'signed=0 good=0 builtIn=1 otherName=1 tampered=1') { Write-Host 'P
 
 # Program folder permissions: a release-like folder that Authenticated Users may change. The app's
 # check and harden_appdir.ps1 must agree; the fix runs without admin rights here (we own the folder).
-$aclDir = Join-Path $work 'ClashGuard-acl'
+$aclDir = Join-Path $work 'ExitLock-acl'
 New-Item -ItemType Directory -Force -Path (Join-Path $aclDir 'scripts'), (Join-Path $aclDir 'docs'), (Join-Path $aclDir 'core') | Out-Null
-Set-Content -LiteralPath (Join-Path $aclDir 'ClashGuard.exe') -Value 'x'
+Set-Content -LiteralPath (Join-Path $aclDir 'ExitLock.exe') -Value 'x'
 Set-Content -LiteralPath (Join-Path $aclDir 'scripts\deploy.ps1') -Value 'x'
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 & icacls.exe $aclDir /inheritance:r /grant:r "*${me}:(OI)(CI)F" '*S-1-5-11:(OI)(CI)M' /T /Q | Out-Null
@@ -787,11 +813,11 @@ if ($got -eq 'clear start setup' -and $branch) { Write-Host 'PASS watchdog start
 # blocked log through the same helper, and a FAIL line that says where.
 $fn = [regex]::Match($wd, '(?s)function New-SharedMutex.*?\r?\n\}\r?\n').Value
 $mxCase = Join-Path $work 'shared-mutex.ps1'
-[IO.File]::WriteAllText($mxCase, $fn + "`r`n`$m = New-SharedMutex ('Global\ClashGuardTest' + `$PID)`r`n`$r = @(`$m.GetAccessControl().GetAccessRules(`$true, `$false, [Security.Principal.SecurityIdentifier]) | Where-Object { [string]`$_.MutexRights -eq 'FullControl' } | ForEach-Object { `$_.IdentityReference.Value } | Sort-Object)`r`nWrite-Host ('MUTEX ' + (`$r -join ','))", (New-Object Text.UTF8Encoding($true)))
+[IO.File]::WriteAllText($mxCase, $fn + "`r`n`$m = New-SharedMutex ('Global\ExitLockTest' + `$PID)`r`n`$r = @(`$m.GetAccessControl().GetAccessRules(`$true, `$false, [Security.Principal.SecurityIdentifier]) | Where-Object { [string]`$_.MutexRights -eq 'FullControl' } | ForEach-Object { `$_.IdentityReference.Value } | Sort-Object)`r`nWrite-Host ('MUTEX ' + (`$r -join ','))", (New-Object Text.UTF8Encoding($true)))
 $o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $mxCase 2>&1 | Out-String)
 $got = $(if ($o -match 'MUTEX (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
-$uses = ($wd -match '(?s)\ntry \{.{0,600}New-SharedMutex ''Global\\ClashGuardWatchdog''.{0,120}WaitOne\(120000\).{0,200}Stop-IfOff') -and
-    ($wd -match "New-SharedMutex 'Global\\ClashGuardCoreStart'") -and ($wd -match "New-SharedMutex 'Global\\ClashGuardBlockedLog'") -and
+$uses = ($wd -match '(?s)\ntry \{.{0,600}New-SharedMutex ''Global\\ExitLockWatchdog''.{0,120}WaitOne\(120000\).{0,200}Stop-IfOff') -and
+    ($wd -match "New-SharedMutex 'Global\\ExitLockCoreStart'") -and ($wd -match "New-SharedMutex 'Global\\ExitLockBlockedLog'") -and
     ($wd -notmatch "Mutex\(\`$false, 'Global\\") -and ($wd -match '(?s)ScriptLineNumber.{0,200}Log \("FAIL: " \+ \$_ \+ \$at\)')
 if ($got -eq 'S-1-5-18,S-1-5-32-544' -and $uses) { Write-Host 'PASS watchdog runs one at a time' } else { Write-Host "FAIL watchdog run mutex : $got uses=$uses"; $fail++ }
 
@@ -800,7 +826,7 @@ if ($got -eq 'S-1-5-18,S-1-5-32-544' -and $uses) { Write-Host 'PASS watchdog run
 $offText = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\killswitch_off.ps1'), [Text.Encoding]::UTF8)
 $depText = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\deploy.ps1'), [Text.Encoding]::UTF8)
 $ciText = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\core_install.ps1'), [Text.Encoding]::UTF8)
-$keepTask = ($offText -match "\`$_\.TaskName -match '\^ClashGuard' -and \`$_\.TaskName -ne 'ClashGuardCore'") -and
+$keepTask = ($offText -match "\`$_\.TaskName -match '\^ExitLock' -and \`$_\.TaskName -ne 'ExitLockCore'") -and
     ($ciText -match '(?s)if \(\$Restart\) \{.{0,600}Register-CoreTask.{0,200}Stop-Core') -and
     ($depText -match "(?s)-not \(Get-ScheduledTask -TaskName \`$coreHost\.task.{0,600}core_install\.ps1'\) -Restart")
 if ($keepTask) { Write-Host 'PASS protection off keeps the built-in core task' } else { Write-Host 'FAIL protection off and the built-in core task'; $fail++ }
@@ -894,7 +920,7 @@ $want = 'running:running window:running core:running strict:strict noproc:unknow
         'signedin:starting futurelog:starting first:note futuregone:note recent:wait gone:open stayopen:open reopened:running'
 if ($got -eq $want) { Write-Host 'PASS watchdog Clash Verge quit handling' } else { Write-Host "FAIL watchdog Clash Verge quit : $got"; $fail++ }
 # Only 'open' takes the filters off, and the step that does it removes them only from there.
-$openOnly = ([regex]::Matches($wd, 'Guard\]::Remove\(\)')).Count -eq 1 -and $wd -match '(?s)if \(\$vergeOpen\) \{\s+\$s = \[ClashGuardWfp\.Guard\]::Read\(\).{0,400}Guard\]::Remove\(\)'
+$openOnly = ([regex]::Matches($wd, 'Guard\]::Remove\(\)')).Count -eq 1 -and $wd -match '(?s)if \(\$vergeOpen\) \{\s+\$s = \[ExitLockWfp\.Guard\]::Read\(\).{0,400}Guard\]::Remove\(\)'
 if ($openOnly) { Write-Host 'PASS watchdog removes filters only for a quit Clash Verge' } else { Write-Host 'FAIL watchdog filter removal is not limited to the open step'; $fail++ }
 
 # 关闭保护并退出 (quit_verge.ps1): a core the Clash Verge service runs gets its TUN turned off (the
@@ -1003,7 +1029,7 @@ if ($got -eq '0 enable_auto_launch: false | 1 True enable_auto_launch: true') { 
 # must end in .exe (PowerShell opens an .exe.new as a document instead of running it), and what a file
 # that is no core writes to stderr is a failed test, not an error that ends the script.
 $upd = [regex]::Match($ci, '(?s)if \(\$Update\) \{.*?\r?\n\}\r?\n').Value
-$newName = $(if ($upd -match '\$new = \[IO\.Path\]::ChangeExtension\(\$exe, ''(\.[a-z.]+)''\)') { [IO.Path]::ChangeExtension('C:\x\clashguard-mihomo.exe', $Matches[1]) } else { '' })
+$newName = $(if ($upd -match '\$new = \[IO\.Path\]::ChangeExtension\(\$exe, ''(\.[a-z.]+)''\)') { [IO.Path]::ChangeExtension('C:\x\exitlock-mihomo.exe', $Matches[1]) } else { '' })
 $tolerant = ($ci -match '(?s)function Test-CoreConfig\(\[string\]\$Core, \[string\]\$File\) \{.{0,200}\$ErrorActionPreference = ''Continue''.{0,40}& \$Core -t') -and ($ci -match '(?s)function Get-CoreVersion\(\[string\]\$Core\) \{.{0,10}\$ErrorActionPreference = ''Continue''') -and ($ci -notmatch '& \$(exe|new) -v')
 if ($newName -like '*.exe' -and $tolerant -and $upd -match 'Test-CoreConfig \$new \$config' -and $upd -match 'Get-CoreVersion \$new') { Write-Host 'PASS core update runs the new core under an .exe name' } else { Write-Host "FAIL core update temp name '$newName' tolerant=$tolerant"; $fail++ }
 # Turning protection on tries the TUN 204 again a few times (a core just started can fail its first request).
@@ -1040,7 +1066,7 @@ if ((Get-Fn $co 'Test-GuardTask') -ne (Get-Fn $dep 'Test-GuardTask')) { $same = 
 $helperCase = Join-Path $work 'deploy-helpers.ps1'
 $body = (Get-Fn $dep 'Get-NicStatus') + (Get-Fn $dep 'Start-Curl') + (Get-Fn $dep 'Wait-Curl') + @'
 $first = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces())[0]
-$nic = (Get-NicStatus 'ClashGuard-no-such-adapter') -eq '' -and (Get-NicStatus $first.Name) -eq [string]$first.OperationalStatus
+$nic = (Get-NicStatus 'ExitLock-no-such-adapter') -eq '' -and (Get-NicStatus $first.Name) -eq [string]$first.OperationalStatus
 $p1 = Start-Curl '-x http://127.0.0.1:1' 5
 $p2 = Start-Curl '-x http://127.0.0.1:1' 5
 Write-Host ('HELPERS nic=' + $nic + ' curl=' + (Wait-Curl $p1) + ',' + (Wait-Curl $p2))
@@ -1051,7 +1077,7 @@ $got = $(if ($o -match 'HELPERS (.+)') { $Matches[1].Trim() } else { 'error: ' +
 if ($same -and $got -eq 'nic=True curl=000,000') { Write-Host 'PASS deploy helpers (adapter status, background 204)' } else { Write-Host "FAIL deploy helpers same=$same : $got"; $fail++ }
 # Clash Verge's TUN by name: the same helper in every script that looks for it, and it reads
 # tun.device from the config (only under tun:, quoted or not) and finds the adapter.
-$tunScripts = 'deploy', 'quit_verge', 'killswitch_install', 'cutover', 'acceptance', 'disruptive', 'direct_apps', 'restore', 'create_clash_guard_backup', 'killswitch_watchdog'
+$tunScripts = 'deploy', 'quit_verge', 'killswitch_install', 'cutover', 'acceptance', 'disruptive', 'direct_apps', 'restore', 'create_exitlock_backup', 'killswitch_watchdog'
 $tunSame = $true
 $tunRef = (Get-Fn $dep 'Read-TunDevice') + (Get-Fn $dep 'Get-TunName')
 foreach ($n in $tunScripts) {
@@ -1091,7 +1117,7 @@ $body = "param([string]`$Src, [string]`$Out)`n" + (Get-Fn $wdText 'Format-Blocke
 $ErrorActionPreference = 'Stop'
 Add-Type -Path $Src
 function D($t, $app, $ip, $port, $proto) {
-    $d = New-Object ClashGuardWfp.Drop
+    $d = New-Object ExitLockWfp.Drop
     $d.Time = [datetime]::SpecifyKind([datetime]::ParseExact($t, 'yyyy-MM-dd HH:mm:ss', $null), 'Utc')
     $d.App = $app; $d.Remote = $ip; $d.Port = $port; $d.Protocol = $proto
     $d
@@ -1215,7 +1241,7 @@ Write-Host ('COREHOST ' + ($out -join ' ; '))
 Set-Content -LiteralPath $chCase -Encoding ASCII -Value $body
 $o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $chCase -Scripts (Join-Path (Split-Path $app -Parent) 'scripts') -Work (Join-Path $work 'corehost') 2>&1 | Out-String)
 $got = $(if ($o -match 'COREHOST (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
-$want = 'rt=True ; badkind=True ; missing=True ; builtin=clashguard-mihomo.exe|clashguard-mihomo|ClashGuard|ClashGuardCore|7897 ; d=C:\Users\x\AppData\Roaming\mihomo-party\work ; pipe=\\.\pipe\MihomoParty\mihomo ; eq=a.yaml ; ctl=http:127.0.0.1:9090 secret=abc tun=Mihomo port=7890 ; ctlpipe=pipe:verge-mihomo-x'
+$want = 'rt=True ; badkind=True ; missing=True ; builtin=exitlock-mihomo.exe|exitlock-mihomo|ExitLock|ExitLockCore|7897 ; d=C:\Users\x\AppData\Roaming\mihomo-party\work ; pipe=\\.\pipe\MihomoParty\mihomo ; eq=a.yaml ; ctl=http:127.0.0.1:9090 secret=abc tun=Mihomo port=7890 ; ctlpipe=pipe:verge-mihomo-x'
 if ($got -eq $want) { Write-Host 'PASS corehost.ps1 (core-host.txt, command lines, controllers)' } else { Write-Host "FAIL corehost.ps1 : $got"; $fail++ }
 # Every script that reads core-host.txt finds corehost.ps1 where it runs: in the repo / release scripts
 # folder, and in the guard folder (the install and the scripts that put helpers there copy it).
@@ -1234,7 +1260,7 @@ $pg = [IO.File]::ReadAllText((Join-Path $app 'Program.cs'))
 $pgMain = $pg.IndexOf('static int Main('); $pgDns = $pg.IndexOf('ServicePointManager.DnsRefreshTimeout = 0;'); $pgSelf = $pg.IndexOf('"--selftest"')
 if ($pgMain -ge 0 -and $pgDns -gt $pgMain -and $pgDns -lt $pgSelf) { Write-Host 'PASS web requests look the host up each time' } else { Write-Host "FAIL DnsRefreshTimeout : main=$pgMain dns=$pgDns selftest=$pgSelf"; $fail++ }
 
-# The wizard starts with the built-in core (listed first), except where ClashGuard already runs with
+# The wizard starts with the built-in core (listed first), except where ExitLock already runs with
 # Clash Verge (protection set up, or its profile written by an earlier run); on Windows on ARM too (core\arm64\).
 $wz = [IO.File]::ReadAllText((Join-Path $app 'WizardForm.cs'))
 $ic = [regex]::Match($wz, '(?s)static Core InitialCore\(\)\s*\{(.*?)\n        \}').Groups[1].Value

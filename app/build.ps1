@@ -1,42 +1,42 @@
-﻿# Builds ClashGuard.exe and assembles the release folder + zip.
+﻿# Builds ExitLock.exe and assembles the release folder + zip.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1 -OutDir D:\out
-# Output: <OutDir>\ClashGuard\ (run ClashGuard.exe from here) and <OutDir>\ClashGuard-v<version>.zip
+# Output: <OutDir>\ExitLock\ (run ExitLock.exe from here) and <OutDir>\ExitLock-v<version>.zip
 param(
     [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'),
     [switch]$NoZip,
-    # Without the built-in core (core\clashguard-mihomo.exe), for a quick local build.
+    # Without the built-in core (core\exitlock-mihomo.exe), for a quick local build.
     [switch]$NoCore
 )
-# Optional Authenticode signing of ClashGuard.exe (SmartScreen trusts a signed exe sooner):
-# set CLASHGUARD_SIGN_PFX to a code-signing certificate (.pfx) and CLASHGUARD_SIGN_PASSWORD to its
+# Optional Authenticode signing of ExitLock.exe (SmartScreen trusts a signed exe sooner):
+# set EXITLOCK_SIGN_PFX to a code-signing certificate (.pfx) and EXITLOCK_SIGN_PASSWORD to its
 # password; signtool.exe comes from the Windows SDK. Without them the exe is left unsigned, as before.
 # This is separate from the release .sig (sign-release.ps1), which the in-app updater checks.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
-$proj = Join-Path $PSScriptRoot 'ClashGuard.csproj'
+$proj = Join-Path $PSScriptRoot 'ExitLock.csproj'
 
 # --disable-build-servers: a lingering compiler server keeps the console pipe open.
 & dotnet build $proj -c Release -nologo -v q --disable-build-servers -p:UseSharedCompilation=false
 if ($LASTEXITCODE -ne 0) { throw "dotnet build failed ($LASTEXITCODE)" }
 $bin = Join-Path $PSScriptRoot 'bin\Release\net48'
-$exe = Join-Path $bin 'ClashGuard.exe'
+$exe = Join-Path $bin 'ExitLock.exe'
 $version = (Get-Item $exe).VersionInfo.ProductVersion -replace '\+.*$', ''
 
-$stage = Join-Path $OutDir 'ClashGuard'
+$stage = Join-Path $OutDir 'ExitLock'
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
 Copy-Item -LiteralPath $exe -Destination $stage
-if ($env:CLASHGUARD_SIGN_PFX) {
+if ($env:EXITLOCK_SIGN_PFX) {
     $signtool = @(Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
         Sort-Object FullName -Descending | Select-Object -First 1)
-    if ($signtool.Count -eq 0) { throw 'CLASHGUARD_SIGN_PFX is set, but signtool.exe (Windows SDK) was not found' }
-    & $signtool[0].FullName sign /fd SHA256 /tr 'http://timestamp.digicert.com' /td SHA256 /f $env:CLASHGUARD_SIGN_PFX /p $env:CLASHGUARD_SIGN_PASSWORD (Join-Path $stage 'ClashGuard.exe')
+    if ($signtool.Count -eq 0) { throw 'EXITLOCK_SIGN_PFX is set, but signtool.exe (Windows SDK) was not found' }
+    & $signtool[0].FullName sign /fd SHA256 /tr 'http://timestamp.digicert.com' /td SHA256 /f $env:EXITLOCK_SIGN_PFX /p $env:EXITLOCK_SIGN_PASSWORD (Join-Path $stage 'ExitLock.exe')
     if ($LASTEXITCODE -ne 0) { throw "signtool failed ($LASTEXITCODE)" }
-    Write-Host 'signed: ClashGuard.exe'
+    Write-Host 'signed: ExitLock.exe'
 }
-$cfg = Join-Path $bin 'ClashGuard.exe.config'
+$cfg = Join-Path $bin 'ExitLock.exe.config'
 if (Test-Path -LiteralPath $cfg) { Copy-Item -LiteralPath $cfg -Destination $stage }
 
 # WebView2 shows the IPSuper / IPPure / ip.net.coffee pages in the main window: the two
@@ -72,7 +72,7 @@ if (-not $NoCore) {
 }
 
 if (-not $NoZip) {
-    $zip = Join-Path $OutDir ('ClashGuard-v' + $version + '.zip')
+    $zip = Join-Path $OutDir ('ExitLock-v' + $version + '.zip')
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
     Compress-Archive -Path $stage -DestinationPath $zip
     Write-Host ('zip:   ' + $zip)

@@ -1,8 +1,8 @@
 ﻿#Requires -RunAsAdministrator
 <#
-  Turns the ClashGuard kill switch off: stops the watchdog, removes the WFP filters (wfp.cs,
+  Turns the ExitLock kill switch off: stops the watchdog, removes the WFP filters (wfp.cs,
   compiled here, so this needs nothing else), and undoes the old Windows Firewall kill
-  switch of ClashGuard 0.4 and earlier if this machine still has it.
+  switch of ExitLock 0.4 and earlier if this machine still has it.
 #>
 param(
     # Used by the installer on an upgrade: only put back the Windows Firewall settings the old
@@ -10,7 +10,7 @@ param(
     [switch]$LegacyFirewallOnly
 )
 $ErrorActionPreference = 'Stop'
-$guard = 'C:\Program Files\ClashGuard'
+$guard = 'C:\Program Files\ExitLock'
 $log = Join-Path $guard 'killswitch-off.log'
 New-Item -ItemType Directory -Path $guard -Force | Out-Null
 function Log($m) {
@@ -39,11 +39,11 @@ function Stop-Watchdog {
     # ... nor does direct access while Clash Verge is quit (strict-verge.txt, the setting, stays).
     Remove-Item -LiteralPath (Join-Path $guard 'verge-closed.txt'), (Join-Path $guard 'verge-gone.txt') -Force -ErrorAction SilentlyContinue
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -match 'ClashGuard\\watchdog\.ps1' } |
+        Where-Object { $_.CommandLine -match 'ExitLock\\watchdog\.ps1' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    # The watchdog's tasks, not ClashGuardCore (the built-in core's): with protection off the core
+    # The watchdog's tasks, not ExitLockCore (the built-in core's): with protection off the core
     # keeps running, as Clash Verge does, and turning protection on finds it still there.
-    Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' -and $_.TaskName -ne 'ClashGuardCore' } | ForEach-Object {
+    Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ExitLock' -and $_.TaskName -ne 'ExitLockCore' } | ForEach-Object {
         Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
     }
@@ -60,12 +60,12 @@ if (-not $LegacyFirewallOnly) {
     # 2. Remove the WFP filters.
     $src = @((Join-Path $PSScriptRoot 'wfp.cs'), (Join-Path $guard 'wfp.cs')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (-not $src) {
-        Log 'WARN: wfp.cs not found; no WFP filters can be removed (an install from before ClashGuard 0.5 has none)'
+        Log 'WARN: wfp.cs not found; no WFP filters can be removed (an install from before ExitLock 0.5 has none)'
     } else {
         try {
-            if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path $src }
-            $n = [ClashGuardWfp.Guard]::Remove()
-            $s = [ClashGuardWfp.Guard]::Read()
+            if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path $src }
+            $n = [ExitLockWfp.Guard]::Remove()
+            $s = [ExitLockWfp.Guard]::Read()
             Log ('WFP filters removed: ' + $n + '; now ' + $s)
             if (-not $s.Known -or $s.SubLayer -or $s.Filters -gt 0 -or $s.BootFilters -gt 0) { throw ('still there: ' + $s) }
         } catch {
@@ -75,7 +75,7 @@ if (-not $LegacyFirewallOnly) {
     }
 }
 
-# 3. The old Windows Firewall kill switch (default outbound Block, the ClashGuard rule group,
+# 3. The old Windows Firewall kill switch (default outbound Block, the ExitLock rule group,
 #    pre-existing Allow rules turned off, services stopped), if this machine still has it.
 $origFile = Join-Path $guard 'firewall-original.json'
 $allowFile = Join-Path $guard 'firewall-allow-original.json'

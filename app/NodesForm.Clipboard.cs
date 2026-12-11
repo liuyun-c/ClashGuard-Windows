@@ -8,7 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace ClashGuard
+namespace ExitLock
 {
     sealed partial class NodesForm
     {
@@ -87,7 +87,7 @@ namespace ClashGuard
             if (!Pending || _busy) return;
             if (_preview)
             {
-                Dialog.Show(this, L.T("预览模式不写入。改动：\n• ", "Preview mode writes nothing. Changes:\n• ") + string.Join("\n• ", PendingItems()), "ClashGuard");
+                Dialog.Show(this, L.T("预览模式不写入。改动：\n• ", "Preview mode writes nothing. Changes:\n• ") + string.Join("\n• ", PendingItems()), "ExitLock");
                 return;
             }
             // Only a jump or exit picked: the profile stays as it is.
@@ -96,7 +96,7 @@ namespace ClashGuard
             {
                 Dialog.Show(this,
                     L.T("配置文件刚被其他程序修改过，本次未保存。\n\n请点击「撤销改动」重新读取后再修改。", "The profile was just changed by another program, so nothing was saved.\n\nClick Undo changes to read it again, then make your changes once more."),
-                    "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    "ExitLock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             if (_app != null) _app.ExpectExitChange();
@@ -329,7 +329,7 @@ namespace ClashGuard
                 : L.T("新配置已加载，但 ", "The new profile loaded, but overseas access stayed down for ") + WaitSeconds + L.T(" 秒内始终无法访问外网（", " seconds (") + o.Detail + L.T("）。", ").");
             DialogResult r = Dialog.Show(this,
                 what + L.T("\n断网保护始终开启，不会泄漏真实 IP，但目前海外网站可能无法访问。\n\n是否恢复为修改前的配置？（推荐）", "\nProtection stays on, so the real IP does not leak, but overseas sites may be unreachable now.\n\nGo back to the profile from before the change? (recommended)"),
-                "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1,
+                "ExitLock", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1,
                 L.T("恢复修改前的配置", "Go back"), L.T("保留当前配置", "Keep this one"));
             if (r != DialogResult.Yes)
             {
@@ -351,7 +351,7 @@ namespace ClashGuard
                     {
                         Outcome back = WaitLive(t0, new List<string>(), null);
                         msg = back.Egress ? L.T("已恢复修改前的配置，本次改动未保留。", "The previous profile is back; the changes were not kept.")
-                                          : L.T("已恢复修改前的配置，但仍无法访问外网（", "The previous profile is back, but overseas access is still down (") + back.Detail + L.T("）。排查步骤见主界面的「遇到问题」页。", "). See the Help page in ClashGuard for what to try.");
+                                          : L.T("已恢复修改前的配置，但仍无法访问外网（", "The previous profile is back, but overseas access is still down (") + back.Detail + L.T("）。排查步骤见主界面的「遇到问题」页。", "). See the Help page in ExitLock for what to try.");
                     }
                 }
                 catch (Exception e) { msg = L.T("恢复失败：", "Going back failed: ") + e.Message + L.T("。备份位于 ", ". The backup is at ") + backup; }
@@ -377,14 +377,14 @@ namespace ClashGuard
         {
             if (_busy && e.CloseReason == CloseReason.UserClosing)
             {
-                Dialog.Show(this, L.T("正在保存并检查，请等待完成后再关闭。", "Saving and checking; wait for it to finish before closing."), "ClashGuard");
+                Dialog.Show(this, L.T("正在保存并检查，请等待完成后再关闭。", "Saving and checking; wait for it to finish before closing."), "ExitLock");
                 e.Cancel = true;
                 return;
             }
             if (Pending && !_preview && e.CloseReason == CloseReason.UserClosing)
             {
                 DialogResult r = Dialog.Show(this, L.T("以下改动尚未生效：\n• ", "These changes are not applied yet:\n• ") + string.Join("\n• ", PendingItems()),
-                    L.T("ClashGuard · 不保存并关闭？", "ClashGuard · Close without saving?"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2,
+                    L.T("ExitLock · 不保存并关闭？", "ExitLock · Close without saving?"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2,
                     L.T("不保存，关闭", "Close without saving"), L.T("返回", "Back"));
                 if (r != DialogResult.Yes) { e.Cancel = true; return; }
             }
@@ -426,7 +426,7 @@ namespace ClashGuard
 
         readonly List<string> _wheelReport = new List<string>();
 
-        /// <summary>ClashGuard.exe --preview-nodes &lt;profile&gt; [png]: no tray, never writes.</summary>
+        /// <summary>ExitLock.exe --preview-nodes &lt;profile&gt; [png]: no tray, never writes.</summary>
         public static NodesForm Preview(string profile, int column = 0)
         {
             return new NodesForm(null, profile, column);

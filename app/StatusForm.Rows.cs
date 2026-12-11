@@ -7,7 +7,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Timer = System.Windows.Forms.Timer;
 
-namespace ClashGuard
+namespace ExitLock
 {
     sealed partial class StatusForm
     {
@@ -127,7 +127,7 @@ namespace ClashGuard
         {
             if (Dialog.Show(this, L.T("将 Windows 的时区改为台北时间（UTC+08:00）？\n\n时间显示不变，网页读到的时区由 Asia/Shanghai 变为 Asia/Taipei。以后可在 Windows 设置 → 时间和语言 → 日期和时间 中改回。",
                                       "Set Windows to Taipei time (UTC+08:00)?\n\nThe clock stays the same; pages read the zone as Asia/Taipei instead of Asia/Shanghai. Windows Settings → Time & language → Date & time changes it back."),
-                    L.T("ClashGuard · 改为台北时区", "ClashGuard · Use Taipei time"), MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
+                    L.T("ExitLock · 改为台北时区", "ExitLock · Use Taipei time"), MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button1, L.T("改为台北时区", "Use Taipei time"), L.T("取消", "Cancel")) != DialogResult.OK) return;
             Cursor = Cursors.WaitCursor;
             string err = TimeZoneCheck.SetTaipei();
@@ -135,12 +135,12 @@ namespace ClashGuard
             if (err != null)
             {
                 Dialog.Show(this, L.T("未能修改时区：", "The time zone was not changed: ") + err + L.T("\n\n可在 Windows 设置 → 时间和语言 → 日期和时间 中手动选择「(UTC+08:00) 台北」。", "\n\nPick (UTC+08:00) Taipei in Windows Settings → Time & language → Date & time instead."),
-                    "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    "ExitLock", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             Dialog.Show(this, L.T("已改为台北时区。已打开的网页需要刷新后才会读到新的时区。", "Windows now uses Taipei time. Pages already open read the new zone once reloaded.") +
                 (TimeZoneCheck.AutoZone() ? L.T("\n\nWindows 已开启「自动设置时区」，可能会改回北京时间：请在 Windows 设置 → 时间和语言 → 日期和时间 中关闭此项。", "\n\nSet time zone automatically is on in Windows and may put Beijing time back: turn it off in Windows Settings → Time & language → Date & time.") : ""),
-                L.T("ClashGuard · 时区已修改", "ClashGuard · Time zone changed"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                L.T("ExitLock · 时区已修改", "ExitLock · Time zone changed"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             Draw();
         }
 
@@ -436,7 +436,7 @@ namespace ClashGuard
             string why = DirectApps.Refuse(path);
             if (why != null)
             {
-                Dialog.Show(this, why, L.T("ClashGuard · 无法添加该程序", "ClashGuard · Cannot add this program"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Dialog.Show(this, why, L.T("ExitLock · 无法添加该程序", "ExitLock · Cannot add this program"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             List<string> list = _l.DirectApps
@@ -446,7 +446,7 @@ namespace ClashGuard
                 L.T("「", "\"") + DirectApps.Name(path) + L.T("」\n", "\"\n") + path + "\n\n" +
                 L.T("将替换已不存在的 ", "It replaces the missing ") + oldPath + L.T("。\n设为直连后，该程序不再受断网保护限制：绕过代理联网或代理断开时，对方看到的是真实 IP。\n\n", ".\nOnce direct, the program is no longer held by protection: when it goes around the proxy, or the proxy drops, the other side sees your real IP.\n\n") +
                 L.T("接下来将弹出管理员确认（UAC）。", "Windows asks for administrator approval (UAC) next."),
-                L.T("ClashGuard · 更换直连程序的位置？", "ClashGuard · Change the direct program's location?"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1, L.T("更换", "Change"), L.T("取消", "Cancel"));
+                L.T("ExitLock · 更换直连程序的位置？", "ExitLock · Change the direct program's location?"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1, L.T("更换", "Change"), L.T("取消", "Cancel"));
             if (r != DialogResult.Yes) return;
             _app.SetDirectApps(this, list);
         }
@@ -463,14 +463,14 @@ namespace ClashGuard
             string why = DirectApps.Refuse(path);
             if (why != null)
             {
-                Dialog.Show(this, why, L.T("ClashGuard · 无法添加该程序", "ClashGuard · Cannot add this program"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Dialog.Show(this, why, L.T("ExitLock · 无法添加该程序", "ExitLock · Cannot add this program"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             var list = new List<string>(_l.DirectApps);
             string name = DirectApps.Name(path);
             if (list.Contains(path, StringComparer.OrdinalIgnoreCase))
             {
-                Dialog.Show(this, L.T("「", "\"") + name + L.T("」已在直连程序列表中。", "\" is already on the direct program list."), "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Dialog.Show(this, L.T("「", "\"") + name + L.T("」已在直连程序列表中。", "\" is already on the direct program list."), "ExitLock", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             DialogResult r = Dialog.Show(this,
@@ -478,7 +478,7 @@ namespace ClashGuard
                 L.T("设为直连后，该程序不再受断网保护限制：绕过代理联网或代理断开时，对方看到的是真实 IP。", "Once direct, the program is no longer held by protection: when it goes around the proxy, or the proxy drops, the other side sees your real IP. ") +
                 L.T("请只添加确实需要直连、且可以接受暴露真实 IP 的程序。\n\n", "Add only programs that really need to go direct and may show your real IP.\n\n") +
                 L.T("放行按程序路径匹配，接下来将弹出管理员确认（UAC）。", "It is let through by its path. Windows asks for administrator approval (UAC) next."),
-                L.T("ClashGuard · 添加直连程序？", "ClashGuard · Add a direct program?"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, L.T("添加", "Add"), L.T("取消", "Cancel"));
+                L.T("ExitLock · 添加直连程序？", "ExitLock · Add a direct program?"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, L.T("添加", "Add"), L.T("取消", "Cancel"));
             if (r != DialogResult.Yes) return;
             list.Add(path);
             _app.SetDirectApps(this, list);
@@ -490,7 +490,7 @@ namespace ClashGuard
             string name = DirectApps.Exists(path) ? DirectApps.Name(path) : Path.GetFileName(path);
             DialogResult r = Dialog.Show(this,
                 L.T("将「", "Once \"") + name + L.T("」移出直连程序后，该程序将重新受断网保护限制：只能经代理联网，代理断开时无法联网。\n\n接下来将弹出管理员确认（UAC）。", "\" is off the direct list, protection holds it again: it can only go online through the proxy, and not at all when the proxy drops.\n\nWindows asks for administrator approval (UAC) next."),
-                L.T("ClashGuard · 移除直连程序？", "ClashGuard · Remove the direct program?"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1, L.T("移除", "Remove"), L.T("取消", "Cancel"));
+                L.T("ExitLock · 移除直连程序？", "ExitLock · Remove the direct program?"), MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1, L.T("移除", "Remove"), L.T("取消", "Cancel"));
             if (r != DialogResult.Yes) return;
             _app.SetDirectApps(this, _l.DirectApps.Where(p => !string.Equals(p, path, StringComparison.OrdinalIgnoreCase)).ToList());
         }

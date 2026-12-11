@@ -11,7 +11,7 @@
 - 先选连接方式：
   - **链式代理**（推荐）：本机 → 跳板节点 → 住宅。还需要跳板节点（Hysteria2 / VLESS+REALITY 等）。
   - **只用住宅**：本机 → 住宅。不要跳板；住宅服务商要支持直接连。SOCKS5 不加密，账号密码和访问的域名会明文经过本地网络，服务商能看到你的真实 IP。
-  - **直连**（只走跳板，还没有住宅）：本机 → 跳板 → 网站。只要跳板节点，网站看到的是跳板的 IP；以后在 ClashGuard「管理节点」里加住宅。
+  - **直连**（只走跳板，还没有住宅）：本机 → 跳板 → 网站。只要跳板节点，网站看到的是跳板的 IP；以后在 ExitLock「管理节点」里加住宅。
 - v2rayN 等别的代理软件先退出：它们的虚拟网卡和系统代理会抢走流量，开 TUN 后的检查过不去。
 
 ## 步骤
@@ -73,7 +73,7 @@ Get-NetTCPConnection -LocalPort 7897 -State Listen
 curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/generate_204
 ```
 
-7897 是 Clash Verge 的默认代理端口；如在其设置中改过端口，请替换为实际端口（ClashGuard 会自动读取）。
+7897 是 Clash Verge 的默认代理端口；如在其设置中改过端口，请替换为实际端口（ExitLock 会自动读取）。
 
 注意：Clash Verge 的 `config.yaml`/`dns_config.yaml` 会覆盖 profile。如果 TUN 起来后 IPv6 没关、`strict-route` 没开，改这两个文件里的 `ipv6: false`、`tun.strict-route: true`、`tun.stack: mixed`、`tun.dns-mode: hijack`、`dns.ipv6: false`。`scripts/deploy.ps1` 会自动改并校验。
 
@@ -85,7 +85,7 @@ curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/gene
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Mode chain   # 直连（只走跳板）用 -Mode jump，只用住宅用 -Mode direct
 ```
 
-它会做 preflight → 备份 → 浏览器 WebRTC 设置（Chrome、Edge 策略，Firefox 的 user.js）→ 断网保护（WFP 过滤规则和两个自愈任务）→ 桌面「ClashGuard 恢复网络」快捷方式 → 验收。它也会先停 v2rayN/sing-box、清系统代理、禁用 `singbox_tun`，确保 Clash Verge 是唯一活动客户端。
+它会做 preflight → 备份 → 浏览器 WebRTC 设置（Chrome、Edge 策略，Firefox 的 user.js）→ 断网保护（WFP 过滤规则和两个自愈任务）→ 桌面「ExitLock 恢复网络」快捷方式 → 验收。它也会先停 v2rayN/sing-box、清系统代理、禁用 `singbox_tun`，确保 Clash Verge 是唯一活动客户端。
 
 ### 6. 验收
 
@@ -94,8 +94,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Mode c
 
 ### 7. 回滚
 
-- 临时关：`C:\Program Files\ClashGuard\off.ps1`
-- 彻底回 v2rayN：`C:\Program Files\ClashGuard\restore.ps1`
+- 临时关：`C:\Program Files\ExitLock\off.ps1`
+- 彻底回 v2rayN：`C:\Program Files\ExitLock\restore.ps1`
 - 断网：`docs/emergency.md`
 
 ## 注意
