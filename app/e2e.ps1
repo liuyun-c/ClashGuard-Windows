@@ -124,6 +124,8 @@ dns:
 rules:
   - MATCH,DIRECT
 "@
+    # LF line ends, as ExitLock writes it (CoreHost.ComposeBuiltin), whatever git checked out here.
+    $yaml = $yaml -replace "`r`n", "`n"
     $cfg = Join-Path $work 'config.yaml'
     $prof = Join-Path $work 'profile.yaml'
     [IO.File]::WriteAllText($cfg, $yaml, (New-Object Text.UTF8Encoding($false)))

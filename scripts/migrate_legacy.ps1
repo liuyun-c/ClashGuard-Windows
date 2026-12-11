@@ -125,11 +125,12 @@ try {
             Log ('WARN: ' + $newHome + ' is there already and is kept; ' + $oldHome + ' left as it is')
         }
     }
-    # Its config names its TUN adapter: the new name, so the checks find it.
+    # Its config names its TUN adapter: the new name, so the checks find it. (?m)$ is only before
+    # LF, so a line may end in CR LF too.
     $cfg = Join-Path $newHome 'core\config.yaml'
     if (Test-Path -LiteralPath $cfg) {
         $t = [IO.File]::ReadAllText($cfg)
-        $n = [regex]::Replace($t, '(?m)^([ \t]+device:[ \t]*)["'']?ClashGuard["'']?([ \t]*)$', '${1}ExitLock${2}')
+        $n = [regex]::Replace($t, '(?m)^([ \t]+device:[ \t]*)["'']?ClashGuard["'']?([ \t]*\r?)$', '${1}ExitLock${2}')
         $n = [regex]::Replace($n, '(?m)^# ClashGuard built-in core:', '# ExitLock built-in core:')
         if ($n -ne $t) { [IO.File]::WriteAllText($cfg, $n, (New-Object Text.UTF8Encoding($false))); Log 'built-in core config: TUN adapter ExitLock' }
     }
