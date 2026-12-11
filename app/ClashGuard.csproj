@@ -9,7 +9,9 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net48</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
-    <LangVersion>7.3</LangVersion>
+    <!-- C# 12: newer syntax compiles to the same .NET Framework 4.8 code; features that need a newer
+         runtime (default interface members, ...) still do not work. Pinned, so every SDK builds the same. -->
+    <LangVersion>12</LangVersion>
     <AssemblyName>ClashGuard</AssemblyName>
     <RootNamespace>ClashGuard</RootNamespace>
     <Version>0.13.0</Version>

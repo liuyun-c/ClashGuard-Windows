@@ -304,7 +304,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File app\test.ps1       # 回归�
 powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1 # 用示例数据重新生成截图
 ```
 
-每次推送都会由 GitHub Actions 编译并运行回归测试；推送 `v*` 标签时自动打包并上传到对应的 Release。发布前，维护者在本机用自己的私钥运行 `app\sign-release.ps1 -Tag vX.Y.Z`，为 zip 生成签名文件并上传；应用内更新只安装签名有效的版本。
+每次推送都会由 GitHub Actions 编译并运行回归测试；推送 `v*` 标签时自动打包并上传到对应的 Release。发布前，维护者在本机用自己的私钥运行 `app\sign-release.ps1 -Tag vX.Y.Z`，为 zip 生成签名文件并上传；应用内更新只安装签名有效的版本。如有代码签名证书，构建前设置 `CLASHGUARD_SIGN_PFX`（.pfx 文件）和 `CLASHGUARD_SIGN_PASSWORD`，`build.ps1` 会用 signtool（Windows SDK）为 ClashGuard.exe 本身签名，SmartScreen 便不再警告；未设置时 exe 保持未签名。
 
 ```
 ClashGuard-Windows/
@@ -330,7 +330,7 @@ ClashGuard-Windows/
 - 直连程序按路径放行：程序更新后换了安装位置，需要在「直连程序」中点击「重新选择」（找不到文件时托盘会提醒）。程序如果通过其他进程（例如单独的更新程序或服务）联网，那些进程也要分别添加。
 - Firefox 的 WebRTC 设置为只经中继服务器：没有配置 TURN 服务器的网页视频通话在 Firefox 中可能无法建立连接；Chrome 和 Edge 不受影响。
 - 住宅代理只支持 TCP，去海外的 UDP 一律拒绝：海外游戏、语音和视频通话等必须使用 UDP 的功能不可用（浏览器会自动改用 TCP，国内 UDP 不受影响）。
-- 程序没有代码签名，首次运行可能出现 SmartScreen 提示。
+- 发布的 exe 暂无代码签名（需要购买证书；配置证书后 `build.ps1` 会自动签名），首次运行可能出现 SmartScreen 提示。
 - 内嵌的 IP 检测页面需要 WebView2 运行库；缺少时只有这几个页面无法显示。
 
 ## 免责声明

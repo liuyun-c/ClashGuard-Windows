@@ -304,7 +304,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File app\test.ps1        # regres
 powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1 # regenerate the screenshots from sample data
 ```
 
-GitHub Actions builds and runs the regression tests on every push; pushing a `v*` tag packages the zip and uploads it to that release. Before publishing, the maintainer runs `app\sign-release.ps1 -Tag vX.Y.Z` with their own private key to sign the zip and upload the signature; the in-app updater installs only releases with a valid signature.
+GitHub Actions builds and runs the regression tests on every push; pushing a `v*` tag packages the zip and uploads it to that release. Before publishing, the maintainer runs `app\sign-release.ps1 -Tag vX.Y.Z` with their own private key to sign the zip and upload the signature; the in-app updater installs only releases with a valid signature. With a code-signing certificate, set `CLASHGUARD_SIGN_PFX` (the .pfx) and `CLASHGUARD_SIGN_PASSWORD` before `build.ps1` to sign ClashGuard.exe itself with signtool (Windows SDK), so SmartScreen stops warning; without them the exe stays unsigned.
 
 ```
 ClashGuard-Windows/
@@ -330,7 +330,7 @@ ClashGuard-Windows/
 - Direct programs are permitted by path: when an update moves a program to a new folder, click Choose again in the Direct programs card (the tray says when a file is gone); helper processes it connects through (a separate updater or service) have to be added as well.
 - Firefox is set to use WebRTC relay servers only: video calls on pages that configure no TURN server may fail to connect in Firefox; Chrome and Edge are not affected.
 - The residential proxy is TCP only, so overseas UDP is refused: overseas games and voice or video calls that require UDP do not work (browsers fall back to TCP; domestic UDP is unaffected).
-- The exe is not code-signed, so SmartScreen may warn on first run.
+- The released exe is not code-signed yet (that takes a paid certificate; `build.ps1` signs it when one is set up), so SmartScreen may warn on first run.
 - The embedded IP check pages need the WebView2 runtime; without it only those pages are unavailable.
 
 ## Disclaimer
