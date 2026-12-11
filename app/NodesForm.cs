@@ -32,6 +32,10 @@ namespace ClashGuard
         bool _pendingShown;
         readonly List<string> _addedJumps = new List<string>();
         readonly List<string> _addedExits = new List<string>();
+        // Subscriptions imported or refreshed here: remembered (SubscriptionSync) once the profile is written.
+        readonly List<SubscriptionEntry> _subsPending = new List<SubscriptionEntry>();
+        static DateTime _subsRefreshed = DateTime.MinValue;
+        bool _subsRefreshing;
 
         // The exit group as the running core sees it (which residential is in use), read in the background.
         string _liveNow;
@@ -605,6 +609,7 @@ namespace ClashGuard
         {
             _addedJumps.Clear();
             _addedExits.Clear();
+            _subsPending.Clear();
             _delays.Clear(); // after a save the route (and so every latency) may differ
             _switchJumpAfterSave = _switchExitAfterSave = null;
             _migrated = null;
@@ -654,6 +659,85 @@ namespace ClashGuard
             SetHint(_hintRoute, null, "");
             Render();
             QueryLive();
+            RefreshSubscriptions();
+        }
+
+        /// <summary>
+        /// 订阅更新: the subscriptions the jumps came from are downloaded again (not more than once every
+        /// 10 minutes), and a jump whose settings changed there is updated, one the subscription dropped
+        /// is removed: pending, listed in the status, saved with 保存并生效.
+        /// </summary>
+        void RefreshSubscriptions()
+        {
+            if (_preview || _subsRefreshing || _ed == null || _ed.Problem != null || !_ed.Chain || _ed.JumpProblem != null) return;
+            if ((DateTime.Now - _subsRefreshed).TotalMinutes < 10) return;
+            List<SubscriptionEntry> subs = SubscriptionSync.Read();
+            SubscriptionSync.Prune(subs, _ed);
+            subs = subs.Where(s => s.Nodes.Count > 0).ToList();
+            if (subs.Count == 0) return;
+            _subsRefreshing = true;
+            _subsRefreshed = DateTime.Now;
+            ProfileEditor ed = _ed;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                var fetched = new Dictionary<SubscriptionEntry, List<JumpNode>>();
+                var failed = new List<string>();
+                foreach (SubscriptionEntry s in subs)
+                {
+                    try
+                    {
+                        int unknown;
+                        List<JumpNode> nodes = Subscription.Parse(Subscription.Fetch(s.Url), out unknown);
+                        // an empty answer (an expired token, a provider's error page) removes nothing
+                        if (nodes.Count > 0) fetched[s] = nodes; else failed.Add(s.Host);
+                    }
+                    catch (Exception e) { failed.Add(s.Host); App.Log("subscription refresh " + s.Host + ": " + e.Message); }
+                }
+                if (IsDisposed) return;
+                try { BeginInvoke((Action)(() => AfterRefresh(ed, fetched, failed))); } catch (InvalidOperationException) { }
+            });
+        }
+
+        void AfterRefresh(ProfileEditor ed, Dictionary<SubscriptionEntry, List<JumpNode>> fetched, List<string> failed)
+        {
+            _subsRefreshing = false;
+            if (ed != _ed || _ed.Problem != null) return; // reloaded meanwhile: the next open checks again
+            int updated = 0, removed = 0;
+            var gone = new List<string>();
+            string stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+            foreach (KeyValuePair<SubscriptionEntry, List<JumpNode>> f in fetched)
+            {
+                try
+                {
+                    SyncResult r = SubscriptionSync.Sync(_ed, f.Key, f.Value);
+                    updated += r.Updated; removed += r.Removed; gone.AddRange(r.Gone);
+                    f.Key.Checked = stamp;
+                    SubscriptionSync.Merge(_subsPending, new[] { f.Key });
+                }
+                catch (Exception e) { App.Log("subscription sync " + f.Key.Host + ": " + e.Message); failed.Add(f.Key.Host); }
+            }
+            if (updated + removed > 0)
+                SetHint(_hintJump, true, L.T("订阅已更新：", "Subscriptions refreshed: ") +
+                    (updated > 0 ? L.T(updated + " 个跳板的设置有变化", updated + (updated == 1 ? " jump changed" : " jumps changed")) : "") +
+                    (updated > 0 && removed > 0 ? L.T("，", ", ") : "") +
+                    (removed > 0 ? L.T(removed + " 个已不在订阅中、将删除", removed + (removed == 1 ? " is no longer in it and goes" : " are no longer in it and go")) : "") +
+                    L.T("。点击「保存并生效」写入。", ". Click Save and apply to write it."));
+            else if (gone.Count > 0)
+                SetHint(_hintJump, false, L.T("「", "\"") + string.Join(L.T("」「", "\", \""), gone) + L.T("」已不在订阅中，但仍保留（至少需要一个跳板）", "\" no longer in the subscription, but kept (at least one jump must stay)"));
+            else if (failed.Count > 0)
+                SetHint(_hintJump, false, L.T("无法更新订阅 ", "Could not refresh the subscription at ") + string.Join(L.T("、", ", "), failed.Distinct()) + L.T("，跳板保持不变", "; the jumps stay as they are"));
+            else if (fetched.Count > 0)
+            {
+                // nothing changed: remember when it was checked, so the tray does not ask again today
+                try
+                {
+                    List<SubscriptionEntry> all = SubscriptionSync.Read();
+                    SubscriptionSync.Merge(all, fetched.Keys);
+                    SubscriptionSync.Write(all);
+                }
+                catch (Exception e) { App.Log("subscriptions: " + e.Message); }
+            }
+            Render();
         }
 
         /// <summary>
@@ -1042,19 +1126,30 @@ namespace ClashGuard
             if (picked == null || picked.Count == 0) { SetHint(_hintJump, null, ""); return; }
             int added = 0, known = 0;
             bool toChain = !_ed.Chain;
+            // remembered with the jumps it gave, so 订阅更新 can keep them current
+            SubscriptionEntry sub = _subsPending.FirstOrDefault(s => s.Url == url) ??
+                                    SubscriptionSync.Read().FirstOrDefault(s => s.Url == url) ?? new SubscriptionEntry { Url = url };
             foreach (JumpNode n in picked)
             {
+                string source = n.Name;
                 try
                 {
                     if (toChain && added == 0) _ed.SwitchToChain(new[] { n });
                     else _ed.AddJump(n);
                     _addedJumps.Add(n.Name);
+                    sub.Nodes.RemoveAll(x => x.Key == n.Name);
+                    sub.Nodes.Add(new KeyValuePair<string, string>(n.Name, source));
                     added++;
                 }
                 catch (InvalidOperationException) { known++; }
                 catch (Exception e) { App.Log("subscription node " + n.Name + ": " + e.Message); known++; }
             }
-            if (added > 0) ShowInput(0, false);
+            if (added > 0)
+            {
+                ShowInput(0, false);
+                sub.Checked = DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+                SubscriptionSync.Merge(_subsPending, new[] { sub });
+            }
             SetHint(_hintJump, added > 0,
                 added == 0 ? L.T("所选节点均已在列表中", "The ticked nodes are on the list already")
                 : (toChain ? L.T("将改为链式代理，", "Switches to Chained; ") : "") + L.T("已加入 ", "added ") + added + L.T(" 个节点", added == 1 ? " node" : " nodes") +
@@ -1639,6 +1734,8 @@ namespace ClashGuard
             bool exitChanged = _ed.Changes.Any(c => c.StartsWith(L.T("住宅出口", "Residential exit"), StringComparison.Ordinal));
             string applied = Applied(PendingItems());
             int changeCount = _ed.Changes.Count;
+            List<SubscriptionEntry> subsPending = new List<SubscriptionEntry>(_subsPending);
+            ProfileEditor saved = _ed;
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -1676,6 +1773,15 @@ namespace ClashGuard
                     return;
                 }
                 App.Log("nodes: profile written (" + changeCount + " changes), loading it into " + CoreHost.Current.Name);
+                // the subscriptions the jumps came from, for 订阅更新 (only jumps that are in the written profile)
+                try
+                {
+                    List<SubscriptionEntry> subs = SubscriptionSync.Read();
+                    SubscriptionSync.Merge(subs, subsPending);
+                    SubscriptionSync.Prune(subs, saved);
+                    SubscriptionSync.Write(subs);
+                }
+                catch (Exception e) { App.Log("subscriptions: " + e.Message); }
                 OnUi(() => Status((skipped != null ? L.T("（未进行内核校验：", "(no core check: ") + skipped + L.T("）\n", ")\n") : "") + L.T("正在加载新配置…", "Loading the new profile…")));
                 // A queued switch: drop Clash Verge's record of that group while it is stopped,
                 // when it names another member (it would put that one back on every start).

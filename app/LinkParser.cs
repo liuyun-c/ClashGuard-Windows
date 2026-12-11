@@ -85,7 +85,7 @@ namespace ClashGuard
     }
 
     /// <summary>
-    /// Parses share links (hysteria2/hy2, vless, trojan, ss, vmess) and residential
+    /// Parses share links (hysteria2/hy2, vless, trojan, ss, vmess, tuic, anytls) and residential
     /// SOCKS5 strings. Errors are thrown as FormatException with a Chinese message.
     /// </summary>
     static class LinkParser
@@ -105,8 +105,10 @@ namespace ClashGuard
                 case "trojan": return Trojan(link.Substring(sep + 3));
                 case "ss": return Shadowsocks(link.Substring(sep + 3));
                 case "vmess": return Vmess(link.Substring(sep + 3));
+                case "tuic": return Tuic(link.Substring(sep + 3));
+                case "anytls": return AnyTls(link.Substring(sep + 3));
                 default:
-                    throw new FormatException(L.T("暂不支持 ", "not supported yet: ") + scheme + L.T("://（支持 hysteria2、vless、trojan、ss、vmess）。其他协议的节点请在 Clash Verge 中自行添加", ":// (supported: hysteria2, vless, trojan, ss, vmess). Add nodes of other protocols in Clash Verge yourself"));
+                    throw new FormatException(L.T("暂不支持 ", "not supported yet: ") + scheme + L.T("://（支持 hysteria2、vless、trojan、ss、vmess、tuic、anytls）。其他协议的节点请在 Clash Verge 中自行添加", ":// (supported: hysteria2, vless, trojan, ss, vmess, tuic, anytls). Add nodes of other protocols in Clash Verge yourself"));
             }
         }
 
@@ -364,6 +366,55 @@ namespace ClashGuard
                 if (sni.Length > 0) n.Add("servername", Yaml.Q(sni));
                 if (g("fp").Length > 0) n.Add("client-fingerprint", Yaml.Q(g("fp")));
             }
+            return n;
+        }
+
+        /// <summary>
+        /// TUIC v5: tuic://uuid:password@host:port?sni=&amp;alpn=h3&amp;congestion_control=bbr&amp;udp_relay_mode=native.
+        /// A v4 link (a token, no uuid:password) is refused: mihomo's v4 needs a token field the links do not agree on.
+        /// </summary>
+        static JumpNode Tuic(string rest)
+        {
+            Parts p = Split(rest, true);
+            RequirePort(p, 443);
+            var n = new JumpNode { Protocol = "tuic", Host = p.Host, Port = p.Port, Name = p.Name };
+            int colon = p.User.IndexOf(':');
+            string uuid = colon < 0 ? p.User : p.User.Substring(0, colon);
+            string pass = colon < 0 ? p.Q("password") : p.User.Substring(colon + 1);
+            if (!Regex.IsMatch(uuid, @"^[0-9a-fA-F\-]{32,36}$")) throw new FormatException(L.T("TUIC 链接应为 uuid:密码（TUIC v5）；UUID 格式有误", "a TUIC link is uuid:password (TUIC v5); the UUID is malformed"));
+            if (pass.Length == 0) throw new FormatException(L.T("缺少密码", "the password is missing"));
+            n.Add("uuid", Yaml.Q(uuid));
+            n.Add("password", Yaml.Q(pass));
+            string sni = p.Q("sni").Length > 0 ? p.Q("sni") : p.Q("peer");
+            if (sni.Length == 0 && !IsIp(p.Host)) sni = p.Host;
+            if (sni.Length > 0) n.Add("sni", Yaml.Q(sni));
+            string[] alpn = p.Q("alpn").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(a => a.Trim()).Where(a => a.Length > 0).ToArray();
+            n.Add("alpn", "[" + string.Join(", ", (alpn.Length > 0 ? alpn : new[] { "h3" }).Select(Yaml.Q)) + "]");
+            string cc = p.Q("congestion_control").Length > 0 ? p.Q("congestion_control") : p.Q("congestion-control");
+            n.Add("congestion-controller", Yaml.Q(cc.Length > 0 ? cc.ToLowerInvariant() : "bbr"));
+            string relay = p.Q("udp_relay_mode").Length > 0 ? p.Q("udp_relay_mode") : p.Q("udp-relay-mode");
+            n.Add("udp-relay-mode", Yaml.Q(relay.Length > 0 ? relay.ToLowerInvariant() : "native"));
+            n.Add("reduce-rtt", "true");
+            n.Add("udp", "true");
+            n.Add("skip-cert-verify", p.Flag("allow_insecure") || p.Flag("allowInsecure") || p.Flag("insecure") ? "true" : "false");
+            if (p.Flag("disable_sni")) n.Add("disable-sni", "true");
+            return n;
+        }
+
+        /// <summary>AnyTLS: anytls://password@host:port?sni=&amp;insecure=1&amp;fp=chrome.</summary>
+        static JumpNode AnyTls(string rest)
+        {
+            Parts p = Split(rest, true);
+            RequirePort(p, 443);
+            var n = new JumpNode { Protocol = "anytls", Host = p.Host, Port = p.Port, Name = p.Name };
+            if (p.User.Length == 0) throw new FormatException(L.T("缺少密码", "the password is missing"));
+            n.Add("password", Yaml.Q(p.User));
+            string sni = p.Q("sni").Length > 0 ? p.Q("sni") : p.Q("peer");
+            if (sni.Length == 0 && !IsIp(p.Host)) sni = p.Host;
+            if (sni.Length > 0) n.Add("sni", Yaml.Q(sni));
+            n.Add("client-fingerprint", Yaml.Q(p.Q("fp").Length > 0 ? p.Q("fp") : "chrome"));
+            n.Add("udp", "true");
+            n.Add("skip-cert-verify", p.Flag("insecure") || p.Flag("allowInsecure") ? "true" : "false");
             return n;
         }
 

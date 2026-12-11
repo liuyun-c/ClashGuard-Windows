@@ -584,8 +584,8 @@ namespace ClashGuard
 
         /// <summary>
         /// What the wizard starts with: the core recorded; Clash Verge when ClashGuard already runs with it
-        /// (protection set up with it, or an earlier run wrote its profile); else the built-in core (not on
-        /// Windows on ARM), else Clash Verge when installed, else another client running.
+        /// (protection set up with it, or an earlier run wrote its profile); else the built-in core (its
+        /// arm64 build on Windows on ARM), else Clash Verge when installed, else another client running.
         /// </summary>
         static Core InitialCore()
         {
@@ -594,7 +594,7 @@ namespace ClashGuard
             if (h.IsClient) return Core.Client;
             bool verge = Paths.FindClashVergeExe() != null;
             if (verge && (File.Exists(Paths.OffScript) || VergeProfileOurs())) return Core.Verge;
-            if (CoreHost.BundledCore() != null && !CoreCheck.Arm64) return Core.Builtin;
+            if (CoreHost.BundledCore() != null) return Core.Builtin;
             if (verge) return Core.Verge;
             if (CoreHost.FindClient() != null) return Core.Client;
             return Core.Verge;
@@ -777,11 +777,11 @@ namespace ClashGuard
                 {
                     string exe = CoreHost.InstalledCore() ?? CoreHost.BundledCore();
                     if (exe != null && _builtinVersion == null) _builtinVersion = CoreHost.CoreVersion(exe);
-                    coreOk = exe != null && !CoreCheck.Arm64;
+                    coreOk = exe != null;
+                    string missing = CoreCheck.Arm64 ? "core\\arm64\\clashguard-mihomo.exe" : "core\\clashguard-mihomo.exe";
                     SetCheck(_p0Verge, coreOk,
-                        CoreCheck.Arm64 ? L.T("内置内核暂不支持 ARM 版 Windows，请选择 Clash Verge Rev", "The built-in core does not support Windows on ARM yet; choose Clash Verge Rev") :
                         exe != null ? L.T("已附带内置内核", "The built-in core is included") + (string.IsNullOrEmpty(_builtinVersion) ? "" : L.T("（mihomo ", " (mihomo ") + _builtinVersion + L.T("）", ")")) :
-                        L.T("未找到内置内核（core\\clashguard-mihomo.exe）：请重新下载完整的 ClashGuard 压缩包，解压后再运行", "The built-in core is missing (core\\clashguard-mihomo.exe): download the full ClashGuard zip again, extract it and run it from there"));
+                        L.T("未找到内置内核（", "The built-in core is missing (") + missing + L.T("）：请重新下载完整的 ClashGuard 压缩包，解压后再运行", "): download the full ClashGuard zip again, extract it and run it from there"));
                 }
                 else
                 {
@@ -946,7 +946,7 @@ namespace ClashGuard
         Control BuildNodes()
         {
             FlowLayoutPanel p = Page();
-            Section jump = Card(L.T("跳板节点", "Jump nodes"), L.T("支持 hysteria2://、vless://（含 REALITY）、trojan://、ss://、vmess:// 分享链接", "Share links: hysteria2://, vless:// (REALITY too), trojan://, ss://, vmess://"));
+            Section jump = Card(L.T("跳板节点", "Jump nodes"), L.T("支持 hysteria2://、vless://（含 REALITY）、trojan://、ss://、vmess://、tuic://、anytls:// 分享链接", "Share links: hysteria2://, vless:// (REALITY too), trojan://, ss://, vmess://, tuic://, anytls://"));
             jump.Add(Para(L.T("跳板 1（必填）", "Jump 1 (required)"), false, true, jump.ContentWidth));
             _tbJ1 = Input(jump, L.T("粘贴分享链接", "Paste a share link"));
             _lbJ1 = Hint(jump);

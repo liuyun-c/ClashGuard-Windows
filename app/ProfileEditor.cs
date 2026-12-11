@@ -271,6 +271,39 @@ namespace ClashGuard
             return sameServer;
         }
 
+        /// <summary>
+        /// A jump's settings replaced by a newer copy of it (its subscription was downloaded again): same
+        /// name and the same place in every group, only the node's own lines change. False when they
+        /// are the same already. <paramref name="n"/>'s name is not used and is left as it was.
+        /// </summary>
+        public bool UpdateJump(string name, JumpNode n)
+        {
+            RequireJumps();
+            JumpEntry e = Jumps.FirstOrDefault(j => j.Name == name);
+            YamlItem p = e != null && e.IsProxy && !e.Dead && !e.Auto ? Proxy(name) : null;
+            if (p == null) throw new InvalidOperationException(L.T("跳板组中没有节点「", "The jump group has no node \"") + name + L.T("」", "\""));
+            string own = n.Name;
+            List<string> block;
+            try
+            {
+                n.Name = name;
+                block = n.ToYaml().TrimEnd('\n').Split('\n').Select(l => new string(' ', p.Indent) + l.Substring(2)).ToList();
+            }
+            finally { n.Name = own; }
+            if (_lines.GetRange(p.Start, p.ContentEnd - p.Start).SequenceEqual(block)) return false;
+            int start = p.Start, count = p.ContentEnd - p.Start;
+            Mutate(() =>
+            {
+                _lines.RemoveRange(start, count);
+                _lines.InsertRange(start, block);
+                Analyze();
+                if (Problem != null || !Jumps.Any(j => j.Name == name && j.IsProxy))
+                    throw new InvalidOperationException(L.T("更新跳板失败：", "Updating the jump failed: ") + (Problem ?? name));
+            });
+            Changes.Add(L.T("更新跳板「", "Update jump \"") + name + L.T("」（订阅中的设置已变化：", "\" (its settings changed in the subscription: ") + n.Summary + L.T("）", ")"));
+            return true;
+        }
+
         /// <summary>Same credential: the uuid (vless, vmess) or the password (the others).</summary>
         static bool SameAccount(YamlItem p, JumpNode n)
         {

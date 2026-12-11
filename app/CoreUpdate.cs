@@ -34,7 +34,7 @@ namespace ClashGuard
             var d = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(json);
             var b = new Build { Tag = Updater.Str(d, "tag_name") };
             if (Updater.ParseVersion(b.Tag) == null) throw new InvalidDataException(L.T("无法识别 GitHub 返回的版本号：", "GitHub returned a version number that cannot be read: ") + b.Tag);
-            string want = "mihomo-windows-amd64-compatible-" + b.Tag + ".zip";
+            string want = (CoreCheck.Arm64 ? "mihomo-windows-arm64-" : "mihomo-windows-amd64-compatible-") + b.Tag + ".zip";
             object assets;
             if (d.TryGetValue("assets", out assets) && assets is IEnumerable && !(assets is string))
             {

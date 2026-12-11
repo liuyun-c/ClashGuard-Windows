@@ -287,10 +287,12 @@ namespace ClashGuard
         /// <summary>The core next to ClashGuard.exe (core\clashguard-mihomo.exe in the release zip), or null.</summary>
         public static string BundledCore()
         {
+            // Windows on ARM: the arm64 build (core\arm64\); an x64 core would run emulated, but its TUN driver would not load.
+            string sub = CoreCheck.Arm64 ? Path.Combine("core", "arm64") : "core";
             foreach (string dir in new[] { Paths.ExeDir, Paths.RootDir })
             {
                 if (string.IsNullOrEmpty(dir)) continue;
-                string p = Path.Combine(dir, "core", BuiltinExe);
+                string p = Path.Combine(dir, sub, BuiltinExe);
                 if (File.Exists(p)) return p;
             }
             return null;

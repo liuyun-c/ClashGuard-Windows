@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 namespace ClashGuard
@@ -78,6 +79,153 @@ namespace ClashGuard
                 catch (Exception) { unknown++; }
             }
             return nodes;
+        }
+    }
+
+    /// <summary>A subscription the user took jumps from, and which jumps (their name in the profile and in the subscription).</summary>
+    sealed class SubscriptionEntry
+    {
+        public string Url = "";
+        public List<KeyValuePair<string, string>> Nodes = new List<KeyValuePair<string, string>>(); // profile name → name in the subscription
+        public string Checked = "";  // when it was last downloaded (yyyy-MM-dd HH:mm), "" never
+
+        public string Host
+        {
+            get { try { return new Uri(Url).Host; } catch { return Url; } }
+        }
+    }
+
+    /// <summary>What <see cref="SubscriptionSync.Sync"/> did to the profile.</summary>
+    sealed class SyncResult
+    {
+        public int Updated, Removed, Unchanged;
+        public readonly List<string> Gone = new List<string>(); // no longer in the subscription, but kept (the last jump, or used elsewhere)
+        public bool Any { get { return Updated + Removed > 0; } }
+    }
+
+    /// <summary>
+    /// 订阅更新: the subscriptions jumps came from are remembered (subscriptions.json in the data folder,
+    /// with the addresses: they often carry a token, so only there, like the profile with the nodes), and
+    /// downloaded again: a jump whose settings changed there (a new password, port or server) gets them,
+    /// one the subscription no longer has is removed. Nodes not picked when importing stay out. The
+    /// changes are pending in 管理节点 like any other and go in with 保存并生效 (checked by the core first).
+    /// </summary>
+    static class SubscriptionSync
+    {
+        public const int CheckHours = 24;
+        static string FilePath { get { return Path.Combine(Paths.DataDir, "subscriptions.json"); } }
+        static string OffPath { get { return Path.Combine(Paths.DataDir, "subscription-check.off"); } }
+        static readonly object Lock = new object();
+
+        /// <summary>The daily check in the tray (Settings).</summary>
+        public static bool CheckOn { get { return !File.Exists(OffPath); } }
+
+        public static void SetCheckOn(bool on)
+        {
+            if (on) File.Delete(OffPath);
+            else File.WriteAllText(OffPath, "");
+        }
+
+        public static string ToJson(List<SubscriptionEntry> subs)
+        {
+            var list = subs.Select(s => new Dictionary<string, object>
+            {
+                { "url", s.Url },
+                { "checked", s.Checked ?? "" },
+                { "nodes", s.Nodes.Select(n => new Dictionary<string, object> { { "name", n.Key }, { "source", n.Value } }).ToArray() },
+            }).ToArray();
+            return new JavaScriptSerializer().Serialize(list);
+        }
+
+        public static List<SubscriptionEntry> FromJson(string json)
+        {
+            var result = new List<SubscriptionEntry>();
+            object[] list;
+            try { list = new JavaScriptSerializer().DeserializeObject(json ?? "") as object[]; }
+            catch (ArgumentException) { return result; } // not JSON: as if there were none
+            catch (InvalidOperationException) { return result; }
+            if (list == null) return result;
+            foreach (var d in list.OfType<Dictionary<string, object>>())
+            {
+                object url, nodes, chk;
+                if (!d.TryGetValue("url", out url) || !Subscription.IsUrl(url as string)) continue;
+                var e = new SubscriptionEntry { Url = ((string)url).Trim(), Checked = d.TryGetValue("checked", out chk) ? chk as string ?? "" : "" };
+                if (d.TryGetValue("nodes", out nodes) && nodes is object[])
+                    foreach (var n in ((object[])nodes).OfType<Dictionary<string, object>>())
+                    {
+                        object name, source;
+                        if (n.TryGetValue("name", out name) && name is string && ((string)name).Length > 0)
+                            e.Nodes.Add(new KeyValuePair<string, string>((string)name, n.TryGetValue("source", out source) && source is string ? (string)source : (string)name));
+                    }
+                result.Add(e);
+            }
+            return result;
+        }
+
+        public static List<SubscriptionEntry> Read()
+        {
+            lock (Lock)
+            {
+                try { return File.Exists(FilePath) ? FromJson(File.ReadAllText(FilePath, Encoding.UTF8)) : new List<SubscriptionEntry>(); }
+                catch (Exception e) { App.Log("subscriptions: " + e.Message); return new List<SubscriptionEntry>(); }
+            }
+        }
+
+        public static void Write(List<SubscriptionEntry> subs)
+        {
+            lock (Lock)
+            {
+                subs = subs.Where(s => s.Nodes.Count > 0).ToList();
+                if (subs.Count == 0) { File.Delete(FilePath); return; }
+                File.WriteAllText(FilePath, ToJson(subs), new UTF8Encoding(false));
+            }
+        }
+
+        /// <summary>
+        /// <paramref name="changes"/> into <paramref name="into"/>, by address: the nodes of one already there are
+        /// replaced by its new list (an import adds its nodes to the list first; a refresh gives the list it kept).
+        /// </summary>
+        public static void Merge(List<SubscriptionEntry> into, IEnumerable<SubscriptionEntry> changes)
+        {
+            foreach (SubscriptionEntry c in changes)
+            {
+                SubscriptionEntry had = into.FirstOrDefault(s => string.Equals(s.Url, c.Url, StringComparison.Ordinal));
+                if (had == null) into.Add(c);
+                else { had.Nodes = c.Nodes; if (c.Checked.Length > 0) had.Checked = c.Checked; }
+            }
+        }
+
+        /// <summary>Only the jumps still in the profile (one deleted by hand is forgotten).</summary>
+        public static void Prune(List<SubscriptionEntry> subs, ProfileEditor ed)
+        {
+            foreach (SubscriptionEntry s in subs)
+                s.Nodes = s.Nodes.Where(n => ed.Jumps.Any(j => j.Name == n.Key && j.IsProxy && !j.Dead && !j.Auto)).ToList();
+        }
+
+        /// <summary>
+        /// The jumps <paramref name="sub"/> gave, brought in line with <paramref name="fresh"/> (the subscription
+        /// downloaded again): updated, or removed when it no longer has them. Pending edits on <paramref name="ed"/>;
+        /// <paramref name="sub"/>'s list is what stays. Nothing is fetched here.
+        /// </summary>
+        public static SyncResult Sync(ProfileEditor ed, SubscriptionEntry sub, List<JumpNode> fresh)
+        {
+            var r = new SyncResult();
+            var keep = new List<KeyValuePair<string, string>>();
+            foreach (KeyValuePair<string, string> n in sub.Nodes)
+            {
+                if (!ed.Jumps.Any(j => j.Name == n.Key && j.IsProxy && !j.Dead && !j.Auto)) continue; // deleted by hand: forgotten
+                JumpNode now = fresh.FirstOrDefault(f => f.Name == n.Value);
+                if (now == null)
+                {
+                    try { ed.RemoveJump(n.Key); r.Removed++; }
+                    catch (InvalidOperationException) { r.Gone.Add(n.Key); keep.Add(n); }
+                    continue;
+                }
+                if (ed.UpdateJump(n.Key, now)) r.Updated++; else r.Unchanged++;
+                keep.Add(n);
+            }
+            sub.Nodes = keep;
+            return r;
         }
     }
 

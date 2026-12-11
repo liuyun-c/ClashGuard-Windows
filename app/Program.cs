@@ -598,6 +598,32 @@ namespace ClashGuard
             catch (InvalidOperationException) { dup = 1; }
             File.WriteAllBytes(Path.Combine(outDir, "subscription-profile.yaml"), ed.ToBytes());
             check(ed.Jumps.Count(j => j.IsProxy && !j.Dead) == before + 6 && dup == 1, "jumps added " + (ed.Jumps.Count(j => j.IsProxy && !j.Dead) - before) + " dup " + dup);
+
+            // 订阅更新: the jumps the subscription gave follow it (HK 01 gets a new password, SG-HY2 is dropped
+            // there); the others stay as they are, and the second run changes nothing
+            string subText = File.ReadAllText(Path.Combine(testdata, "subscription.yaml"), Encoding.UTF8);
+            var sub = new SubscriptionEntry { Url = "https://sub.example.com/api?token=x" };
+            foreach (JumpNode n in yaml) sub.Nodes.Add(new KeyValuePair<string, string>(n.Name, n.Name));
+            string newer = Regex.Replace(subText.Replace("\"example-pass\"", "\"new-pass\""), @"(?m)^  - \{name: SG-HY2,.*\r?\n", "");
+            List<JumpNode> fresh = Subscription.Parse(newer, out unknown);
+            ProfileEditor synced = ProfileEditor.Load(Path.Combine(outDir, "subscription-profile.yaml"));
+            int changesBefore = synced.Changes.Count;
+            SyncResult sr = SubscriptionSync.Sync(synced, sub, fresh);
+            string syncedText = synced.ToText();
+            check(fresh.Count == 3 && sr.Updated == 1 && sr.Removed == 1 && sr.Unchanged == 2 && sub.Nodes.Count == 3, "sync " + fresh.Count + " u" + sr.Updated + " r" + sr.Removed + " s" + sr.Unchanged + " kept " + sub.Nodes.Count);
+            check(syncedText.Contains("\"new-pass\"") && !syncedText.Contains("example-pass") && !synced.Jumps.Any(j => j.Name == "SG-HY2") &&
+                  synced.Jumps.Any(j => j.Name == "HK 01") && synced.Jumps.Count(j => j.IsProxy && !j.Dead) == before + 5, "sync result");
+            check(synced.Problem == null && synced.Changes.Count == changesBefore + 2, "sync changes " + (synced.Changes.Count - changesBefore));
+            SyncResult again = SubscriptionSync.Sync(synced, sub, fresh);
+            check(!again.Any && again.Unchanged == 3 && synced.ToText() == syncedText, "sync twice");
+            File.WriteAllBytes(Path.Combine(outDir, "subscription-synced.yaml"), synced.ToBytes());
+            // the list: JSON round trip, and a jump deleted by hand is forgotten
+            List<SubscriptionEntry> stored = SubscriptionSync.FromJson(SubscriptionSync.ToJson(new List<SubscriptionEntry> { sub }));
+            check(stored.Count == 1 && stored[0].Url == sub.Url && stored[0].Nodes.Select(n => n.Key + "=" + n.Value).SequenceEqual(sub.Nodes.Select(n => n.Key + "=" + n.Value)), "subscriptions json");
+            check(SubscriptionSync.FromJson("[{\"url\":\"not a url\",\"nodes\":[]}]").Count == 0 && SubscriptionSync.FromJson("garbage?").Count == 0, "subscriptions json bad");
+            synced.RemoveJump("HK 01");
+            SubscriptionSync.Prune(stored, synced);
+            check(stored[0].Nodes.Count == 2 && !stored[0].Nodes.Any(n => n.Key == "HK 01"), "prune");
             // 切换内核: ClashGuard's own profile carries over to the new core; another config never does
             BackupContent carried = WizardForm.Carried(new UTF8Encoding(false).GetString(ed.ToBytes()));
             check(carried != null && carried.Editor().Jumps.Count(j => j.IsProxy && !j.Dead) == before + 6, "carried over");

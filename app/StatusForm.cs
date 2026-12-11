@@ -1172,6 +1172,10 @@ namespace ClashGuard
             weekT.Click += (s, e) => { if (_app != null) { _app.ToggleWeeklyAcceptance(); weekT.Checked = _app.WeeklyAcceptanceOn; } };
             general.Add(Setting(gw, L.T("每周自动验收", "Weekly acceptance"),
                 L.T("超过 7 天未验收时，在后台运行一次普通验收（不断网），未通过时通知。", "Runs the quiet tests in the background once the last run is over 7 days old; tells you only of a failure."), weekT, false));
+            var subT = new ToggleSwitch { Checked = _app == null || _app.SubscriptionCheckOn };
+            subT.Click += (s, e) => { if (_app != null) { _app.ToggleSubscriptionCheck(); subT.Checked = _app.SubscriptionCheckOn; } };
+            general.Add(Setting(gw, L.T("每天检查订阅更新", "Check subscriptions daily"),
+                L.T("从订阅导入的跳板：每天经代理下载一次订阅，设置有变化或已被删除时通知，在「管理节点」中确认后生效。", "Jumps imported from a subscription: it is downloaded through the proxy once a day, and you are told when a jump changed or was removed there; the change goes in once you confirm it in Nodes."), subT, false));
             general.Add(Setting(gw, "语言 · Language", L.T("重新启动 ClashGuard 后生效。", "Takes effect after a restart."), LanguagePicker(), false));
             bool shortcut = File.Exists(Shell.EmergencyShortcutPath);
             general.Add(Setting(gw, L.T("桌面「恢复网络」快捷方式", "Desktop \"Get the network back\" shortcut"),

@@ -40,6 +40,12 @@ $cases = [ordered]@{
         'mode=jump',
         'jump=hysteria2://p%40ss:word@hy.example.com:443/?sni=hy.example.com&obfs=salamander&obfs-password=ob#HY2%20Tokyo',
         "jump=vless://11111111-2222-3333-4444-555555555555@203.0.113.10:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=$reality&sid=ab12&type=tcp#VLESS-R")
+    # TUIC v5 (uuid:password, alpn list, congestion control) and AnyTLS.
+    'chain-tuic-anytls' = @(
+        'mode=chain',
+        'jump=tuic://11111111-2222-3333-4444-555555555555:p%40ss@tuic.example.com:443?sni=tuic.example.com&alpn=h3,h2&congestion_control=BBR&udp_relay_mode=quic#TUIC',
+        'jump=anytls://any-pass@198.51.100.9:8443?sni=www.example.com&insecure=1#AnyTLS',
+        'residential=192.0.2.5:1080:u:p')
     'same-names-get-suffix' = @(
         'mode=chain',
         'jump=hysteria2://a@one.example.com:443#Jump',
@@ -47,7 +53,9 @@ $cases = [ordered]@{
         'residential=192.0.2.5:1080:u:p')
 }
 $mustFail = [ordered]@{
-    'unsupported-scheme' = @('mode=chain', 'jump=tuic://x@h.example.com:1#t', 'residential=192.0.2.5:1080:a:b')
+    'unsupported-scheme' = @('mode=chain', 'jump=ssr://x@h.example.com:1#t', 'residential=192.0.2.5:1080:a:b')
+    'tuic-v4-token' = @('mode=chain', 'jump=tuic://sometoken@h.example.com:443#t', 'residential=192.0.2.5:1080:a:b')
+    'anytls-without-password' = @('mode=chain', 'jump=anytls://h.example.com:443#t', 'residential=192.0.2.5:1080:a:b')
     'bad-uuid' = @('mode=chain', 'jump=vless://nope@h.example.com:443?security=reality&pbk=x', 'residential=192.0.2.5:1080:a:b')
     'user-without-pass' = @('mode=direct', 'residential=192.0.2.5:1080:onlyuser')
     'chain-without-jump' = @('mode=chain', 'residential=192.0.2.5:1080:a:b')
@@ -105,6 +113,11 @@ foreach ($k in $cases.Keys) {
     }
     if ($text -notmatch '(?m)^sniffer:\r?\n  enable: true\r?\n' -or $text -notmatch '(?m)^  proxy-server-nameserver:\r?\n    - https://') {
         Write-Host "FAIL $k : no sniffer block, or the proxy servers' names are not resolved over DoH"; $fail++; continue
+    }
+    if ($k -eq 'chain-tuic-anytls' -and ($text -notmatch 'type: tuic' -or $text -notmatch 'password: "p@ss"' -or $text -notmatch 'alpn: \["h3", "h2"\]' -or
+        $text -notmatch 'congestion-controller: "bbr"' -or $text -notmatch 'udp-relay-mode: "quic"' -or $text -notmatch 'type: anytls' -or
+        $text -notmatch 'sni: "www\.example\.com"' -or $text -notmatch '(?s)type: anytls.*?skip-cert-verify: true')) {
+        Write-Host "FAIL $k : the TUIC or AnyTLS fields were not read"; $fail++; continue
     }
     if ($k -eq 'same-names-get-suffix' -and ($text -notmatch 'name: "Jump-2"' -or $text -notmatch 'name: "Jump-3"')) {
         Write-Host "FAIL $k : reserved/duplicate names not renamed"; $fail++; continue
@@ -1106,7 +1119,7 @@ New-Item -ItemType Directory -Force $coreOut | Out-Null
 $code = Invoke-Exe ('--core-selftest "' + (Join-Path $work 'chain-hy2-vless-reality.yaml') + '" "' + (Join-Path $app 'testdata') + '" "' + $coreOut + '"')
 $got = if (Test-Path -LiteralPath (Join-Path $coreOut 'result.txt')) { (Get-Content -LiteralPath (Join-Path $coreOut 'result.txt') -Raw -Encoding UTF8).Trim() } else { '(no output)' }
 if ($code -eq 0 -and $got -like 'PASS *') { Write-Host "PASS core-selftest ($got)" } else { Write-Host "FAIL core-selftest : $got"; $fail++ }
-foreach ($f in 'builtin.yaml', 'subscription-profile.yaml') {
+foreach ($f in 'builtin.yaml', 'subscription-profile.yaml', 'subscription-synced.yaml') {
     $p = Join-Path $coreOut $f
     if (-not $core -or -not (Test-Path -LiteralPath $p)) { continue }
     $t = & $core -d $home2 -f $p -t 2>&1 | Out-String
@@ -1222,10 +1235,10 @@ $pgMain = $pg.IndexOf('static int Main('); $pgDns = $pg.IndexOf('ServicePointMan
 if ($pgMain -ge 0 -and $pgDns -gt $pgMain -and $pgDns -lt $pgSelf) { Write-Host 'PASS web requests look the host up each time' } else { Write-Host "FAIL DnsRefreshTimeout : main=$pgMain dns=$pgDns selftest=$pgSelf"; $fail++ }
 
 # The wizard starts with the built-in core (listed first), except where ClashGuard already runs with
-# Clash Verge (protection set up, or its profile written by an earlier run) and on Windows on ARM.
+# Clash Verge (protection set up, or its profile written by an earlier run); on Windows on ARM too (core\arm64\).
 $wz = [IO.File]::ReadAllText((Join-Path $app 'WizardForm.cs'))
 $ic = [regex]::Match($wz, '(?s)static Core InitialCore\(\)\s*\{(.*?)\n        \}').Groups[1].Value
-$icOrder = $ic -match '(?s)IsBuiltin\) return Core\.Builtin;.*IsClient\) return Core\.Client;.*if \(verge && \(File\.Exists\(Paths\.OffScript\) \|\| VergeProfileOurs\(\)\)\) return Core\.Verge;.*BundledCore\(\) != null && !CoreCheck\.Arm64\) return Core\.Builtin;.*if \(verge\) return Core\.Verge;'
+$icOrder = $ic -match '(?s)IsBuiltin\) return Core\.Builtin;.*IsClient\) return Core\.Client;.*if \(verge && \(File\.Exists\(Paths\.OffScript\) \|\| VergeProfileOurs\(\)\)\) return Core\.Verge;.*BundledCore\(\) != null\) return Core\.Builtin;.*if \(verge\) return Core\.Verge;'
 $icCards = $wz -match 'core\.Add\(_rcBuiltin, _rcVerge, _rcClient\);'
 if ($icOrder -and $icCards) { Write-Host 'PASS the wizard starts with the built-in core' } else { Write-Host "FAIL wizard default core : order=$icOrder cards=$icCards"; $fail++ }
 

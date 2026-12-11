@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.NetworkInformation;
@@ -630,6 +631,7 @@ namespace ClashGuard
             if (!Notify()) NotifyOnce();
             CheckVergeUpdate();
             CheckWeekly();
+            CheckSubscriptions();
             if (_form != null && _form.Visible) Render();
         }
 
@@ -715,6 +717,89 @@ namespace ClashGuard
                 L.T("正在自动运行普通验收（不断网，约 15 秒），检查断网保护和防泄漏设置是否仍然有效。",
                     "Running the quiet acceptance tests now (no outage, about 15 seconds) to check that protection and the leak settings still hold."),
                 ToolTipIcon.Info, OpenAcceptance);
+        }
+
+        // ------------------------------------------------------------ 订阅更新
+
+        DateTime _subsCheck = DateTime.MinValue;
+        bool _subsChecking;
+
+        /// <summary>
+        /// Once a day per subscription the jumps came from: downloaded through the proxy and compared with
+        /// the profile, nothing written. When a jump changed there (or is gone) a balloon says so, and a
+        /// click opens 管理节点, which makes the changes (pending) for 保存并生效. Only while protected.
+        /// </summary>
+        void CheckSubscriptions()
+        {
+            if ((DateTime.Now - _subsCheck).TotalMinutes < 10) return;
+            _subsCheck = DateTime.Now;
+            if (_subsChecking || !SubscriptionSync.CheckOn || (DateTime.Now - _started).TotalMinutes < 5) return;
+            if (_verdict.State != Overall.Protected || CoreHost.Current.IsClient) return;
+            List<SubscriptionEntry> due = SubscriptionSync.Read().Where(s => s.Nodes.Count > 0 && Due(s.Checked)).ToList();
+            if (due.Count == 0) return;
+            _subsChecking = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                int changed = 0;
+                string stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+                try
+                {
+                    string err;
+                    string path = ProfileEditor.CurrentProfilePath(out err);
+                    ProfileEditor ed = path == null ? null : ProfileEditor.Load(path);
+                    if (ed == null || ed.Problem != null || !ed.Chain) return;
+                    foreach (SubscriptionEntry s in due)
+                    {
+                        try
+                        {
+                            int unknown;
+                            List<JumpNode> nodes = Subscription.Parse(Subscription.Fetch(s.Url), out unknown);
+                            if (nodes.Count == 0) continue; // an empty answer says nothing; tried again tomorrow
+                            SyncResult r = SubscriptionSync.Sync(ed, s, nodes);
+                            changed += r.Updated + r.Removed;
+                            s.Checked = stamp;
+                        }
+                        catch (Exception e) { App.Log("subscription check " + s.Host + ": " + e.Message); }
+                    }
+                    // only the times: the jump lists change in 管理节点, when the user saves
+                    List<SubscriptionEntry> all = SubscriptionSync.Read();
+                    foreach (SubscriptionEntry s in due.Where(d => d.Checked == stamp))
+                    {
+                        SubscriptionEntry had = all.FirstOrDefault(a => a.Url == s.Url);
+                        if (had != null) had.Checked = stamp;
+                    }
+                    SubscriptionSync.Write(all);
+                    App.Log("subscription check: " + due.Count + " checked, " + changed + " jump changes");
+                }
+                catch (Exception e) { App.Log("subscription check: " + e.Message); }
+                finally
+                {
+                    _subsChecking = false;
+                    if (changed > 0)
+                    {
+                        int c = changed;
+                        Post(() => Balloon(15000, L.T("订阅中的跳板有更新", "Jumps changed in your subscription"),
+                            L.T(c + " 个跳板的设置已变化或已被删除。点击打开「管理节点」查看，确认后点击「保存并生效」。",
+                                c + (c == 1 ? " jump was" : " jumps were") + " changed or removed. Click to open Nodes, look it over and click Save and apply."),
+                            ToolTipIcon.Info, ShowNodes));
+                    }
+                }
+            });
+        }
+
+        static bool Due(string checkedAt)
+        {
+            DateTime t;
+            return !DateTime.TryParseExact(checkedAt ?? "", "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out t) ||
+                   (DateTime.Now - t).TotalHours >= SubscriptionSync.CheckHours;
+        }
+
+        public bool SubscriptionCheckOn { get { return SubscriptionSync.CheckOn; } }
+
+        public void ToggleSubscriptionCheck()
+        {
+            try { SubscriptionSync.SetCheckOn(!SubscriptionSync.CheckOn); }
+            catch (Exception e) { Dialog.Show(L.T("设置失败：", "Could not save the setting: ") + e.Message, "ClashGuard"); }
         }
 
         // ------------------------------------------------------------ 每周自动验收

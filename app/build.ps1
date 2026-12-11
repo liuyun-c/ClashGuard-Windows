@@ -53,8 +53,10 @@ foreach ($f in 'README.md', 'README.en.md', 'LICENSE') {
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README-first.txt') -Destination (Join-Path $stage '先看这里.txt')
 
 # The built-in core (内置内核): pinned mihomo, its license and where its source is.
+# core\arm64\ holds the build for Windows on ARM (its TUN driver must match the CPU).
 if (-not $NoCore) {
     & (Join-Path $PSScriptRoot 'fetch-core.ps1') -OutDir (Join-Path $stage 'core')
+    & (Join-Path $PSScriptRoot 'fetch-core.ps1') -OutDir (Join-Path $stage 'core\arm64') -Arch arm64
 }
 
 if (-not $NoZip) {

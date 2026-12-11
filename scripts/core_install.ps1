@@ -27,7 +27,8 @@
 param(
     [string]$ConfigFile = '',
     [string]$ProfileFile = '',
-    [string]$CoreSource = (Join-Path (Split-Path -Parent $PSScriptRoot) 'core\clashguard-mihomo.exe'),
+    # Windows on ARM: the arm64 build in core\arm64\ (PowerShell may run emulated there, so both variables).
+    [string]$CoreSource = (Join-Path (Split-Path -Parent $PSScriptRoot) $(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'core\arm64\clashguard-mihomo.exe' } else { 'core\clashguard-mihomo.exe' })),
     [string]$UserSid = '',
     # The signed-in user's AppData\Roaming: Clash Verge's geo databases are copied from there when
     # it has them (the core would download them on its first start otherwise).
