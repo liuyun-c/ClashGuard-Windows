@@ -81,6 +81,9 @@ jobs:
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) { 'the screenshots are as committed'; exit 0 }
           git commit -q -m 'Update the README screenshots (app\screenshots.ps1, rendered by CI)'
+          # Commits pushed to the branch while this ran: the screenshots go on top of them.
+          git pull -q --rebase origin $env:BRANCH
+          if ($LASTEXITCODE -ne 0) { throw "git pull --rebase failed ($LASTEXITCODE)" }
           git push origin "HEAD:refs/heads/$env:BRANCH"
           if ($LASTEXITCODE -ne 0) { throw "git push failed ($LASTEXITCODE)" }
 
