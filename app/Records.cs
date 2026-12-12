@@ -285,6 +285,7 @@ namespace ExitLock
                 case "winget-clash-verge": return L.T("安装 Clash Verge Rev", "Install Clash Verge Rev");
                 case "harden": return L.T("收紧程序文件夹权限", "Tighten the program folder's permissions");
                 case "direct": return L.T("设置直连程序", "Set direct programs");
+                case "location": return L.T("关闭定位", "Turn off location");
                 default: return key;
             }
         }

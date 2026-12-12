@@ -144,6 +144,33 @@ namespace ExitLock
             Draw();
         }
 
+        /// <summary>定位: Windows' location and the browsers' all off is fine; any of them on offers to turn it off.</summary>
+        void SetLocationRow()
+        {
+            LocationCheck.Result r = LocationCheck.Now();
+            _locLine.Set(r.Mark, r.Text);
+            if (_locFixShown != r.OfferFix)
+            {
+                _locFixShown = r.OfferFix;
+                _locFix.Visible = r.OfferFix;
+            }
+        }
+
+        /// <summary>Turns location off for Windows and the browsers (scripts\location_off.ps1, elevated).</summary>
+        void FixLocation()
+        {
+            if (_app == null) return;
+            if (Dialog.Show(this, L.T("关闭定位，网站将无法读取本机的真实位置：\n\n", "Turn location off, so sites cannot read this PC's real position:\n\n") +
+                                  L.T("• Windows：关闭本机的定位服务（可在 Windows 设置 → 隐私和安全性 → 定位 中重新开启）\n", "• Windows: location services off for this PC (Windows Settings → Privacy & security → Location turns them back on)\n") +
+                                  L.T("• Chrome、Edge：设置策略，网站无法获取位置\n", "• Chrome and Edge: a policy so sites cannot get the location\n") +
+                                  L.T("• Firefox：在每个配置文件的 user.js 中加入一行关闭定位，原有的设置保持不变\n\n", "• Firefox: one line in each profile's user.js turning location off; your own lines are kept\n\n") +
+                                  L.T("此后 Windows 的天气、地图、查找我的设备和自动设置时区将无法获取位置。浏览器的改动在重启浏览器后生效；设置中的「恢复到部署前」会还原浏览器的设置。接下来将弹出管理员确认（UAC）。",
+                                      "Windows' weather, maps, Find my device and automatic time zone can no longer get the location then. The browser changes apply after a browser restart; Restore the pre-install state (Settings) puts the browser settings back. Windows asks for administrator approval (UAC) next."),
+                    L.T("ExitLock · 关闭定位？", "ExitLock · Turn off location?"), MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button1, L.T("关闭定位", "Turn off"), L.T("取消", "Cancel")) != DialogResult.OK) return;
+            _app.RunAction(ScriptAction.LocationOff(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)), this);
+        }
+
         /// <summary>
         /// An AI service's row: what its own edge saw (Claude, ChatGPT: through its rules, not the
         /// catch-all), or, for Gemini, the route the core gave a connection to it.

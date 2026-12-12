@@ -2,7 +2,9 @@
 param(
     [string]$V2rayNDir = 'C:\Program Files\v2rayN',
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
-    [string]$BackupRoot = (Join-Path $env:USERPROFILE 'exitlock-backup\latest')
+    [string]$BackupRoot = (Join-Path $env:USERPROFILE 'exitlock-backup\latest'),
+    # The signed-in user's AppData\Roaming, for Firefox's profiles (optional: see the location step).
+    [string]$UserAppData = ''
 )
 $ErrorActionPreference = 'Stop'
 $log = 'C:\Program Files\ExitLock\restore.log'
@@ -129,6 +131,74 @@ foreach ($f in $required) {
     if (-not (Test-Path -LiteralPath $f)) { Fail "missing backup file: $f" }
 }
 Log 'preflight OK'
+
+# 0. Location (location_off.ps1, the tray's turn-location-off button): the browsers go back to the
+#    settings recorded before it, Chrome's and Edge's policy and Firefox's user.js. Windows' own
+#    location switch stays as it is (the user turns it back on in Settings > Privacy > Location).
+#    Only warnings here: the network comes first. The record goes once everything is back.
+$locFile = Join-Path $guardDir 'location-before.json'
+if (Test-Path -LiteralPath $locFile) {
+    $locOk = $true
+    $locBefore = $null
+    try { $locBefore = [IO.File]::ReadAllText($locFile) | ConvertFrom-Json } catch { $locOk = $false; Log ('WARN: location-before.json unreadable: ' + $_.Exception.Message) }
+    if ($locBefore) {
+        foreach ($b in @(
+                @{ Key = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; Browser = 'Chrome'; Value = $locBefore.chrome },
+                @{ Key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; Browser = 'Edge'; Value = $locBefore.edge })) {
+            try {
+                if ($null -eq $b.Value) {
+                    if ((Test-Path -LiteralPath $b.Key) -and $null -ne (Get-Item -LiteralPath $b.Key).GetValue('DefaultGeolocationSetting', $null)) {
+                        Remove-ItemProperty -Path $b.Key -Name 'DefaultGeolocationSetting'
+                    }
+                    Log ($b.Browser + ' policy DefaultGeolocationSetting removed (it was not set before)')
+                } else {
+                    if (-not (Test-Path -LiteralPath $b.Key)) { New-Item -Path $b.Key -Force | Out-Null }
+                    Set-ItemProperty -Path $b.Key -Name 'DefaultGeolocationSetting' -Value ([int]$b.Value) -Type DWord
+                    Log ($b.Browser + ' policy DefaultGeolocationSetting=' + [int]$b.Value + ' again')
+                }
+            } catch { $locOk = $false; Log ('WARN: ' + $b.Browser + ' policy DefaultGeolocationSetting not put back: ' + $_.Exception.Message) }
+        }
+        # Firefox: the user whose profiles location_off.ps1 changed (recorded), and the signed-in
+        # user's (this may run with an administrator's credentials).
+        $locLib = Join-Path $PSScriptRoot 'browsers.ps1'
+        if (Test-Path -LiteralPath $locLib) {
+            try {
+                . $locLib
+                $locDirs = @()
+                foreach ($a in @([string]$locBefore.appData, $UserAppData)) { if ($a) { $locDirs += $a } }
+                if (Get-Command Get-SignedInUser -ErrorAction SilentlyContinue) {
+                    $u = Get-SignedInUser
+                    if ($u -and $u.AppData) { $locDirs += [string]$u.AppData }
+                }
+                if ($env:APPDATA) { $locDirs += $env:APPDATA }
+                $locSeen = @{}
+                foreach ($a in $locDirs) {
+                    if ($locSeen.ContainsKey($a.ToLowerInvariant())) { continue }
+                    $locSeen[$a.ToLowerInvariant()] = $true
+                    foreach ($dir in @(Get-FirefoxProfiles $a)) {
+                        try {
+                            if (-not (Get-FirefoxJsWithoutGeo (Join-Path $dir 'user.js')).Found) { continue }
+                            Remove-FirefoxGeoOff $dir
+                            Log ('Firefox profile ' + (Split-Path -Leaf $dir) + ': ExitLock location block removed from user.js')
+                        } catch { $locOk = $false; Log ('WARN: Firefox profile ' + (Split-Path -Leaf $dir) + ': ' + $_.Exception.Message) }
+                    }
+                }
+            } catch { $locOk = $false; Log ('WARN: Firefox location settings not put back: ' + $_.Exception.Message) }
+        } else {
+            $locOk = $false
+            Log ('WARN: Firefox location settings not put back: browsers.ps1 missing next to this script')
+        }
+    }
+    Log 'Windows location access left as it is (Settings > Privacy > Location turns it back on)'
+    if ($locOk) {
+        Remove-Item -LiteralPath $locFile -Force -ErrorAction SilentlyContinue
+        $locCopy = Join-Path $guardDir 'browsers.ps1'
+        if (Test-Path -LiteralPath $locCopy) { Remove-Item -LiteralPath $locCopy -Force -ErrorAction SilentlyContinue }
+        Log 'location settings from before put back; location-before.json removed'
+    } else {
+        Log 'WARN: location-before.json kept, so a later restore can try again'
+    }
+}
 
 # 1. Stand down the watchdog (flag + process + tasks), but keep the allow rules
 #    until the firewall profiles are restored and egress is verified.
@@ -366,10 +436,12 @@ if (Test-Path -LiteralPath $binCfg) {
 }
 }
 
-# 8. Keep the Chrome and Edge WebRTC policies (no UDP outside the proxy).
-New-Item -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Force | Out-Null
+# 8. Keep the Chrome and Edge WebRTC policies (no UDP outside the proxy). The keys are made only
+#    when missing: New-Item -Force on a key that is there deletes and recreates it, with every
+#    other policy in it (the location setting put back above too).
+if (-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Policies\Google\Chrome')) { New-Item -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Force | Out-Null }
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name 'WebRtcIPHandling' -Value 'disable_non_proxied_udp'
-New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null
+if (-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Policies\Microsoft\Edge')) { New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null }
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name 'WebRtcLocalhostIpHandling' -Value 'disable_non_proxied_udp' -Type String
 
 # 9. System proxy OFF and clear stale values before starting v2rayN.

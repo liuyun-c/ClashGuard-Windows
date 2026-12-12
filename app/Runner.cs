@@ -319,6 +319,22 @@ namespace ExitLock
             };
         }
 
+        /// <summary>
+        /// 定位 → 关闭定位: Windows' location service off for the PC, the Chrome and Edge policies, and
+        /// geo.enabled false in user.js of each Firefox profile of the user in <paramref name="appData"/>.
+        /// </summary>
+        public static ScriptAction LocationOff(string appData)
+        {
+            return new ScriptAction
+            {
+                Key = "location", Title = L.T("关闭定位", "Turn off location"), Script = RepoScript("location_off.ps1"),
+                Args = "-AppData " + Quote(appData), Elevated = true,
+                Running = L.T("正在关闭 Windows 定位服务，并为 Chrome、Edge 和 Firefox 禁止网站获取位置…", "Turning off Windows' location service and keeping the location from sites in Chrome, Edge and Firefox…"),
+                Success = L.T("定位已关闭：网站无法再读取本机的真实位置。已打开的浏览器需要重启后生效。", "Location is off: sites can no longer read this PC's real position. Browsers already open need a restart first."),
+                Failure = L.T("未完成，请查看日志中的 FAIL 行。", "It did not finish; see the FAIL lines in the log."),
+            };
+        }
+
         /// <param name="listFile">one full .exe path per line; empty for none</param>
         public static ScriptAction DirectApps(string listFile)
         {

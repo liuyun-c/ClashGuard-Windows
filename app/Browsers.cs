@@ -20,6 +20,7 @@ namespace ExitLock
 
         static readonly Regex RelayOnly = new Regex(@"user_pref\(\s*""media\.peerconnection\.ice\.relay_only""\s*,\s*true\s*\)", RegexOptions.Compiled);
         static readonly Regex TrrOff = new Regex(@"user_pref\(\s*""network\.trr\.mode""\s*,\s*5\s*\)", RegexOptions.Compiled);
+        static readonly Regex GeoOff = new Regex(@"user_pref\(\s*""geo\.enabled""\s*,\s*false\s*\)", RegexOptions.Compiled);
 
         public static string Policy(string key, string name)
         {
@@ -91,6 +92,9 @@ namespace ExitLock
 
         /// <summary>How many of this user's Firefox profiles have their own secure DNS off (trr.mode 5) in user.js.</summary>
         public static int FirefoxTrrOff(List<string> profiles) { return Count(profiles, TrrOff); }
+
+        /// <summary>How many of this user's Firefox profiles have location off (geo.enabled false) in user.js.</summary>
+        public static int FirefoxGeoOff(List<string> profiles) { return Count(profiles, GeoOff); }
 
         static int Count(List<string> profiles, Regex pref)
         {

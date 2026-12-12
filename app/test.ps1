@@ -663,6 +663,71 @@ $got = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $ffCheck -Src (Join-Pat
 $want = 'profiles=2 before=False after=True,True same=True kept=1 relay=1 trr=1 legacy=0,1,1'
 if ($got -eq $want) { Write-Host 'PASS browsers.ps1 Firefox user.js' } else { Write-Host "FAIL browsers.ps1 : $got"; $fail++ }
 
+# Firefox's location block (scripts\browsers.ps1, written by location_off.ps1, taken out by restore.ps1):
+# it keeps the user's own lines and the WebRTC block, a second run changes nothing, Set-FirefoxRelayOnly
+# keeps it, the two written in turn do not pile up empty lines, and Remove-FirefoxGeoOff takes out only it.
+$geoCheck = Join-Path $work 'ff-geo-check.ps1'
+Set-Content -LiteralPath $geoCheck -Encoding ASCII -Value @'
+param([string]$Src, [string]$Dir)
+$ErrorActionPreference = 'Stop'
+. $Src
+$p = Join-Path $Dir 'geo.default'
+$fresh = Join-Path $Dir 'fresh.default'
+New-Item -ItemType Directory -Force -Path $p, $fresh | Out-Null
+$js = Join-Path $p 'user.js'
+function Read-Js { [System.IO.File]::ReadAllText($js) }
+function Count([string]$t, [string]$re) { [regex]::Matches($t, $re).Count }
+Set-Content -LiteralPath $js -Encoding ASCII -Value @('user_pref("browser.startup.page", 3);', 'user_pref("geo.provider.use_gpsd", false);')
+Set-FirefoxRelayOnly $p
+$relayOnly = Read-Js
+'before=' + (Test-FirefoxGeoOff $p)
+Set-FirefoxGeoOff $p
+$once = Read-Js
+Set-FirefoxGeoOff $p
+'same=' + ($once -eq (Read-Js))
+Set-FirefoxRelayOnly $p
+$t = Read-Js
+'relayAfter=' + (Test-FirefoxGeoOff $p) + ',' + (Count $t 'ExitLock location begin') + ',' + (Count $t 'relay_only')
+Set-FirefoxGeoOff $p
+Set-FirefoxRelayOnly $p
+Set-FirefoxGeoOff $p
+'cycle=' + ($once -eq (Read-Js))
+$t = Read-Js
+'kept=' + (Count $t 'browser\.startup\.page') + ',' + (Count $t 'use_gpsd') + ',' + (Count $t 'geo\.enabled') + ',' + (Count $t 'relay_only') + ',' + (Count $t 'trr\.mode')
+Remove-FirefoxGeoOff $p
+$t = Read-Js
+'removed=' + (Test-FirefoxGeoOff $p) + ',' + (Count $t 'ExitLock location') + ',' + (Count $t 'relay_only') + ',' + (Count $t 'browser\.startup\.page') + ',' + (Count $t 'use_gpsd') + ',' + ($t -eq $relayOnly)
+Remove-FirefoxGeoOff $p
+'removeAgain=' + ($t -eq (Read-Js))
+Remove-FirefoxGeoOff (Join-Path $Dir 'none.default')
+'missing=' + (Test-Path -LiteralPath (Join-Path $Dir 'none.default\user.js'))
+# A profile without user.js yet; the setting is found with other spacing too.
+Set-FirefoxGeoOff $fresh
+$f = Join-Path $fresh 'user.js'
+$ft = [System.IO.File]::ReadAllText($f)
+'fresh=' + (Test-FirefoxGeoOff $fresh) + ',' + $ft.StartsWith('// ExitLock location begin') + ',' + $ft.EndsWith("`r`n")
+[System.IO.File]::WriteAllText($f, "user_pref( `"geo.enabled`" ,false ) ;`r`n")
+'spaces=' + (Test-FirefoxGeoOff $fresh)
+'@
+$geoDir = Join-Path $work 'ff-geo'
+if (Test-Path -LiteralPath $geoDir) { Remove-Item -LiteralPath $geoDir -Recurse -Force }
+$got = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $geoCheck -Src (Join-Path (Split-Path $app -Parent) 'scripts\browsers.ps1') -Dir $geoDir 2>&1 | Out-String).Trim() -replace '\s+', ' '
+$want = 'before=False same=True relayAfter=True,1,1 cycle=True kept=1,1,1,1,1 removed=False,0,1,1,1,True removeAgain=True missing=False fresh=True,True,True spaces=True'
+if ($got -eq $want) { Write-Host 'PASS browsers.ps1 Firefox location block' } else { Write-Host "FAIL browsers.ps1 location : $got"; $fail++ }
+
+# Turning location off (scripts\location_off.ps1) records the settings from before it changes any, keeps a record
+# that is there, turns Windows' location off with the switch Settings shows (not the policy that greys
+# it out), and restore.ps1 puts the browsers back from that record but leaves Windows' switch alone.
+$lo = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\location_off.ps1'))
+$ro = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\restore.ps1'), [Text.Encoding]::UTF8)
+$iRecord = $lo.IndexOf('WriteAllText($beforeFile')
+$iChange = $lo.IndexOf('Set-ItemProperty')
+$loOk = $iRecord -gt 0 -and $iChange -gt $iRecord -and $lo -match 'if \(Test-Path -LiteralPath \$beforeFile\)' -and
+    $lo -match "ConsentStore\\location'" -and $lo -match "-Value 'Deny' -Type String" -and $lo -notmatch 'LocationAndSensors' -and
+    $lo -match 'DefaultGeolocationSetting' -and $lo -match 'Set-FirefoxGeoOff' -and $lo -match "Join-Path \`$PSScriptRoot 'browsers\.ps1'"
+$roOk = $ro -match 'location-before\.json' -and $ro -match 'Remove-FirefoxGeoOff' -and $ro -notmatch 'ConsentStore'
+if ($loOk -and $roOk) { Write-Host 'PASS location_off.ps1 records first; restore.ps1 puts the browsers back' } else { Write-Host "FAIL location_off.ps1 / restore.ps1 : record=$iRecord change=$iChange lo=$loOk ro=$roOk"; $fail++ }
+
 function Invoke-Exe([string]$arguments) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo($exe, $arguments)
     $psi.UseShellExecute = $false

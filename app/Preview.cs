@@ -180,7 +180,7 @@ namespace ExitLock
         }
 
         /// <summary>
-        /// ExitLock.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|udpunsure|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|vergestrict|vergeold|vergequit|helpers|gate|gatemissing|tzbeijing|tzdiff|tzmatch|builtin|builtindown|client|clientquit]
+        /// ExitLock.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|udpunsure|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|vergestrict|vergeold|vergequit|helpers|gate|gatemissing|tzbeijing|tzdiff|tzmatch|location|builtin|builtindown|client|clientquit]
         /// [WxH] [page] [arg]: the window at that client size in 96-DPI pixels (default 1140x800; narrower than 940
         /// shrinks the side bar to icons, and a narrow overview stacks in one column), showing page:
         /// overview (default), ipsuper|ippure|netcoffee (loads the real site; arg = milliseconds to wait,
@@ -262,6 +262,10 @@ namespace ExitLock
             x.Type.Offset = (int)TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time").GetUtcOffset(DateTime.UtcNow).TotalSeconds;
             TimeZoneCheck.PreviewId = state == "tzbeijing" ? TimeZoneCheck.Beijing : state == "tzdiff" ? "Tokyo Standard Time" : state == "tzmatch" ? "Eastern Standard Time" : TimeZoneCheck.Taipei;
             TimeZoneCheck.PreviewAuto = false;
+            // 定位: all off by default; location has Windows' and Chrome's on (Edge's and Firefox's off)
+            LocationCheck.Preview = state == "location"
+                ? new LocationCheck.Sample { WindowsOn = true, ChromeOn = true, EdgeOn = false, FirefoxProfiles = 1, FirefoxOff = 1 }
+                : new LocationCheck.Sample { WindowsOn = false, ChromeOn = false, EdgeOn = false, FirefoxProfiles = 1, FirefoxOff = 1 };
             string gatePending = null;
             int streak = 0;
             switch (state)

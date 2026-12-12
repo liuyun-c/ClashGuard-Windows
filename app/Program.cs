@@ -738,6 +738,18 @@ namespace ExitLock
             check(diff.Kind == TimeZoneCheck.Kind.Differs && diff.OfferTaipei, "tz differs offers taipei");
             check(TimeZoneCheck.Evaluate("Tokyo Standard Time", "Tokyo", TimeSpan.FromHours(9), null, null).Kind == TimeZoneCheck.Kind.Unknown, "tz exit unknown");
 
+            // 定位: all off is fine; Windows or any browser on offers to turn it off
+            LocationCheck.Result lo = LocationCheck.Evaluate(false, false, false, 2, 2);
+            check(lo.Mark == Mark.Ok && !lo.OfferFix, "location all off");
+            check(LocationCheck.Evaluate(false, null, false, 0, 0).Mark == Mark.Ok, "location off, no chrome, no firefox");
+            LocationCheck.Result lw = LocationCheck.Evaluate(true, false, false, 0, 0);
+            check(lw.Mark == Mark.Warn && lw.OfferFix && lw.Text.Contains("Windows"), "location windows on");
+            LocationCheck.Result lc = LocationCheck.Evaluate(false, true, false, 1, 1);
+            check(lc.Mark == Mark.Warn && lc.Text.Contains("Chrome") && !lc.Text.Contains("Windows"), "location chrome on");
+            check(LocationCheck.Evaluate(false, false, true, 0, 0).OfferFix, "location edge on");
+            LocationCheck.Result lf = LocationCheck.Evaluate(false, false, false, 2, 1);
+            check(lf.Mark == Mark.Warn && lf.Text.Contains("Firefox"), "location a firefox profile on");
+
             // 换机迁移: the file opens with its password only, and holds what was put in
             var content = new BackupContent
             {

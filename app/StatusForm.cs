@@ -81,6 +81,9 @@ namespace ExitLock
         StatusLine _tzLine;       // 时区: Taipei, or the exit's own offset
         FlatButton _tzFix;        // 改为台北时区, when it is neither
         bool _tzFixShown;
+        StatusLine _locLine;      // 定位: Windows' and the browsers' location off
+        FlatButton _locFix;       // 关闭定位, when any of them gives it out
+        bool _locFixShown;
         Section _exitCard, _protCard;     // side by side when wide: the two columns end on one line
         Section _directCard;              // 直连程序: under 各网站看到的出口
         FlowLayoutPanel _directList;

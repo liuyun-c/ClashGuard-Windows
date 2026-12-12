@@ -99,6 +99,7 @@ The full steps are under [Installation](#installation).
 - Domain sniffing: for connections that get around fake-ip (a browser's own secure DNS, programs with hard-coded addresses) the core reads the name from the TLS / HTTP / QUIC handshake and matches the rules with it, so the Claude, ChatGPT and Gemini rules and exit guard, saving and domestic direct apply to them as well; deployment also turns off the own secure DNS of Chrome, Edge and Firefox. An older profile gets the sniffer settings when it is saved once in Nodes.
 - WebRTC / QUIC: overseas UDP is refused (browsers fall back to TCP); Chrome and Edge get a policy to send UDP only through the proxy, and Firefox is set to use relay servers only; the tray tests this against STUN servers every 5 minutes, and the overview shows each browser's setting.
 - IPv6: IPv6 is off in Clash, and the kill switch blocks outbound IPv6 as well.
+- Location: a site given the location permission can read the real position Windows finds from the Wi-Fi nearby, which the proxy does not hide; the overview checks Windows location services and the location settings of Chrome, Edge and Firefox, and offers "Turn off location" when any is on.
 
 **Exit monitoring**
 

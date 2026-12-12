@@ -200,7 +200,7 @@ namespace ExitLock
             int slw = LabelWidth(StateRows.Concat(new[] { CoreHost.Verge().ServiceLabel }).ToArray(), Theme.Body, new string[0], Theme.Small);
             // the leak rows under their own heading: a label column of their own (short labels), so the
             // findings get the room and wrap less
-            int llw = LabelWidth(new[] { "DNS", "WebRTC", L.T("时区", "Time zone") }, Theme.Body, new string[0], Theme.Small);
+            int llw = LabelWidth(new[] { "DNS", "WebRTC", L.T("时区", "Time zone"), L.T("定位", "Location") }, Theme.Body, new string[0], Theme.Small);
             for (int i = 0; i < StateRows.Length; i++) _states[i] = AddRow(_protCard, StateRows[i], slw);
             _protCard.Add(Divider(pw));
 
@@ -220,9 +220,17 @@ namespace ExitLock
             _tzFix.Margin = new Padding(llw, _tzFix.Margin.Top, 0, _tzFix.Margin.Bottom);
             _tzFix.Click += (s, e) => FixTimeZone();
             _protCard.Add(_tzFix);
+            _locLine = AddRow(_protCard, L.T("定位", "Location"), llw);
+            _locFix = new FlatButton(L.T("关闭定位…", "Turn off location…"), ButtonKind.Secondary, Theme.GlyphPin2) { Margin = Ui.Pad(0, 2, 0, 4), Visible = false };
+            _locFix.Margin = new Padding(llw, _locFix.Margin.Top, 0, _locFix.Margin.Bottom);
+            _locFix.Click += (s, e) => FixLocation();
+            _protCard.Add(_locFix);
+            _locFixShown = false; // a new, hidden button: SetLocationRow shows it again
             _dnsLine.QuietTail = _rtcLine.QuietTail = true;
             _pageTips.SetToolTip(_tzLine, L.T("网页可通过浏览器读取 Windows 的时区。北京时间对应 Asia/Shanghai（中国大陆）；台北时间与北京时间相同（UTC+8），网页读到的是 Asia/Taipei，因此视为正常。与出口所在地的时区一致同样视为正常。",
                                           "Pages can read Windows' time zone through the browser. Beijing time reads as Asia/Shanghai (mainland China); Taipei time is the same clock (UTC+8) but reads as Asia/Taipei, so it counts as fine. A zone matching the exit's place counts as fine too."));
+            _pageTips.SetToolTip(_locLine, L.T("网站获得定位权限后，可通过浏览器读取 Windows 定位得到的真实位置（依据附近的 Wi-Fi，不依据 IP），代理无法隐藏。检查 Windows 定位服务，以及 Chrome、Edge、Firefox 是否禁止网站获取位置。",
+                                           "A site given the location permission can read, through the browser, the real position Windows finds (from the Wi-Fi networks nearby, not the IP), which the proxy does not hide. Checks Windows' location service, and whether Chrome, Edge and Firefox keep the location from sites."));
             _pageTips.SetToolTip(_dnsLine, L.T("DNS 泄漏测试（bash.ws，每 30 分钟一次）：经代理访问几个一次性域名，查看是哪些 DNS 服务器解析了它们；出现国内 DNS 服务器即为泄漏。", "DNS leak test (bash.ws, every 30 minutes): looks up a few one-off domains through the proxy and sees which DNS servers resolved them; a domestic DNS server means a leak. ") +
                                            L.T("另外通过一个随机域名确认本机 DNS 由 Clash 接管（fake-ip），查询不会直接发给运营商。", "A random domain also confirms that Clash handles this PC's DNS (fake-ip), so queries do not go straight to the ISP."));
             _pageTips.SetToolTip(_rtcLine, L.T("每 5 分钟经虚拟网卡向海外 STUN 服务器发送请求（浏览器的 WebRTC、QUIC 正是这样使用 UDP），并以国内 STUN 作对照：海外服务器只应看到住宅出口，或没有响应。", "Every 5 minutes, sends requests through the virtual adapter to overseas STUN servers (the way browsers' WebRTC and QUIC use UDP), with a domestic STUN server for comparison: overseas servers should see only the residential exit, or not answer. ") +
@@ -517,6 +525,7 @@ namespace ExitLock
             SetTypeRow(x, busy);
             SetExit(_rDomestic, x == null ? null : x.Domestic, busy, false);
             SetTimeZoneRow(x);
+            SetLocationRow();
 
             DrawProtection(l);
             ShowWizardNav();

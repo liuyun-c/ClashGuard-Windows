@@ -12,11 +12,19 @@
 # fake-ip sees every domain and the domain rules (Claude / ChatGPT / Gemini, saving, domestic
 # DIRECT) apply; with a browser's own DoH it would only see addresses. The lookups still leave
 # encrypted: the core resolves overseas names over DoH through the exit.
+#
+# Location (location_off.ps1, the tray's turn-location-off button; restore.ps1 takes it back): Firefox
+# gets a second block of its own in user.js, geo.enabled=false, so no site can ask it for the
+# location. Its markers differ from the WebRTC block's, so each function leaves the other block alone.
 
 $script:FirefoxBegin = '// ExitLock begin: WebRTC through relay servers only, so a page cannot learn the real IP; DNS through Windows (the proxy)'
 $script:FirefoxPref = 'user_pref("media.peerconnection.ice.relay_only", true);'
 $script:FirefoxTrrPref = 'user_pref("network.trr.mode", 5);'
 $script:FirefoxEnd = '// ExitLock end'
+# Must not start with '// ExitLock begin' or '// ExitLock end': Set-FirefoxRelayOnly removes those.
+$script:FirefoxGeoBegin = '// ExitLock location begin: sites cannot ask Firefox for the location'
+$script:FirefoxGeoPref = 'user_pref("geo.enabled", false);'
+$script:FirefoxGeoEnd = '// ExitLock location end'
 
 # The folders of every Firefox profile listed in profiles.ini (Path= is relative to the
 # Firefox folder when IsRelative=1). Only folders that exist.
@@ -63,7 +71,12 @@ function Set-FirefoxRelayOnly([string]$ProfileDir) {
     $inside = $false
     foreach ($line in ($old -split "`r?`n")) {
         # Also the block from when this program was called ClashGuard (0.12 and earlier).
-        if ($line.StartsWith('// ExitLock begin') -or $line.StartsWith('// ClashGuard begin')) { $inside = $true; continue }
+        if ($line.StartsWith('// ExitLock begin') -or $line.StartsWith('// ClashGuard begin')) {
+            # (and the empty line put before it, so blocks written in turn do not pile up empty lines)
+            if ($kept.Count -gt 0 -and $kept[$kept.Count - 1].Trim() -eq '') { $kept.RemoveAt($kept.Count - 1) }
+            $inside = $true
+            continue
+        }
         if ($inside) { if ($line.StartsWith($script:FirefoxEnd) -or $line.StartsWith('// ClashGuard end')) { $inside = $false }; continue }
         $kept.Add($line)
     }
@@ -76,13 +89,65 @@ function Set-FirefoxRelayOnly([string]$ProfileDir) {
     [System.IO.File]::WriteAllText($userJs, (($kept -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 }
 
+function Test-FirefoxGeoOff([string]$ProfileDir) {
+    $userJs = Join-Path $ProfileDir 'user.js'
+    if (-not (Test-Path -LiteralPath $userJs)) { return $false }
+    $text = [System.IO.File]::ReadAllText($userJs)
+    return $text -match 'user_pref\(\s*"geo\.enabled"\s*,\s*false\s*\)'
+}
+
+# The lines of user.js without ExitLock's location block (and the empty line put before it);
+# Found: whether there was one. Every other line stays, the WebRTC block too.
+function Get-FirefoxJsWithoutGeo([string]$UserJs) {
+    $old = if (Test-Path -LiteralPath $UserJs) { [System.IO.File]::ReadAllText($UserJs) } else { '' }
+    $kept = New-Object System.Collections.Generic.List[string]
+    $inside = $false
+    $found = $false
+    foreach ($line in ($old -split "`r?`n")) {
+        if ($line.StartsWith('// ExitLock location begin')) {
+            if ($kept.Count -gt 0 -and $kept[$kept.Count - 1].Trim() -eq '') { $kept.RemoveAt($kept.Count - 1) }
+            $inside = $true
+            $found = $true
+            continue
+        }
+        if ($inside) { if ($line.StartsWith($script:FirefoxGeoEnd)) { $inside = $false }; continue }
+        $kept.Add($line)
+    }
+    while ($kept.Count -gt 0 -and $kept[$kept.Count - 1].Trim() -eq '') { $kept.RemoveAt($kept.Count - 1) }
+    return @{ Lines = $kept; Found = $found }
+}
+
+# Puts ExitLock's location block at the end of the profile's user.js (replacing an older one), and
+# keeps whatever else is in the file. Same encoding as Set-FirefoxRelayOnly: UTF-8 without BOM, CRLF.
+function Set-FirefoxGeoOff([string]$ProfileDir) {
+    $userJs = Join-Path $ProfileDir 'user.js'
+    $kept = (Get-FirefoxJsWithoutGeo $userJs).Lines
+    if ($kept.Count -gt 0) { $kept.Add('') }
+    $kept.Add($script:FirefoxGeoBegin)
+    $kept.Add($script:FirefoxGeoPref)
+    $kept.Add($script:FirefoxGeoEnd)
+    [System.IO.File]::WriteAllText($userJs, (($kept -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+}
+
+# Takes only ExitLock's location block out of the profile's user.js; a file without one is not touched.
+function Remove-FirefoxGeoOff([string]$ProfileDir) {
+    $userJs = Join-Path $ProfileDir 'user.js'
+    if (-not (Test-Path -LiteralPath $userJs)) { return }
+    $r = Get-FirefoxJsWithoutGeo $userJs
+    if (-not $r.Found) { return }
+    $text = if ($r.Lines.Count -gt 0) { ($r.Lines -join "`r`n") + "`r`n" } else { '' }
+    [System.IO.File]::WriteAllText($userJs, $text, (New-Object System.Text.UTF8Encoding($false)))
+}
+
 # Sets all three; returns one line per browser for the log. Chrome and Edge need admin.
 function Set-BrowserWebRtc([string]$AppData) {
     $out = @()
     foreach ($p in @(
             @{ Key = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; Name = 'WebRtcIPHandling'; Browser = 'Chrome' },
             @{ Key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; Name = 'WebRtcLocalhostIpHandling'; Browser = 'Edge' })) {
-        New-Item -Path $p.Key -Force | Out-Null
+        # Only when missing: New-Item -Force on a key that is there deletes and recreates it, with
+        # every other policy in it (DefaultGeolocationSetting from location_off.ps1 too).
+        if (-not (Test-Path -LiteralPath $p.Key)) { New-Item -Path $p.Key -Force | Out-Null }
         Set-ItemProperty -Path $p.Key -Name $p.Name -Value 'disable_non_proxied_udp' -Type String
         Set-ItemProperty -Path $p.Key -Name 'DnsOverHttpsMode' -Value 'off' -Type String
         $out += ($p.Browser + ' policy ' + $p.Name + '=disable_non_proxied_udp, DnsOverHttpsMode=off (restart ' + $p.Browser + ' to apply)')
