@@ -313,25 +313,61 @@ namespace ExitLock
         /// <summary>The single-instance mutex ExitLock holds while it runs (Program.Main); the update waits for it.</summary>
         public const string InstanceMutex = @"Local\ExitLockTray";
 
+        /// <summary>How long the new ExitLock must keep running (or exit with 0) before the update counts as done.</summary>
+        public const int StartGraceSeconds = 20;
+
         /// <summary>
         /// Starts the script that waits for this process to exit (its single-instance mutex let go,
-        /// 3 minutes at most), copies <paramref name="src"/> over this folder and starts the new
-        /// ExitLock. It writes what came of it to update.log, which the next start reports
-        /// (<see cref="TakeLastResult"/>). The caller makes sure it can exit, then exits right after.
+        /// 3 minutes at most), backs this folder up, copies <paramref name="src"/> over it and starts
+        /// the new ExitLock; when the copy fails or the new ExitLock quits with an error right away,
+        /// it puts the backup back and starts this version again. It writes what came of it to
+        /// update.log, which the next start reports (<see cref="TakeLastResult"/>). The caller makes
+        /// sure it can exit, then exits right after.
         /// </summary>
         public static void Apply(string src, Release r, string startArgs = null)
         {
-            string dst = Paths.ExeDir;
-            int pid = Process.GetCurrentProcess().Id;
-            string step = "update " + App.Version + " -> " + r.Tag;
+            string text = ApplyScript(src, Paths.ExeDir, Paths.DataDir, App.Version, r.Tag, Process.GetCurrentProcess().Id, startArgs);
+            string ps = Path.Combine(WorkDir, "apply.ps1");
+            File.WriteAllText(ps, text, new UTF8Encoding(true)); // with a BOM: Windows PowerShell reads non-ASCII paths right
+            var psi = new ProcessStartInfo(Paths.PowerShellExe,
+                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps + "\"")
+            {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = WorkDir,
+            };
+            Process.Start(psi).Dispose();
+            App.Log("update: applying " + r.Tag + " from " + src);
+        }
+
+        /// <summary>
+        /// The text of apply.ps1 (ASCII apart from the paths in it): waits for ExitLock <paramref name="pid"/>
+        /// to exit, backs up <paramref name="dst"/> (without its data\ folder) to
+        /// &lt;<paramref name="dataDir"/>&gt;\update-backup\v&lt;from&gt;, copies <paramref name="src"/> over
+        /// <paramref name="dst"/> and starts the new ExitLock; rolls back to the backup when the copy
+        /// fails or the new ExitLock exits with a non-zero code within <see cref="StartGraceSeconds"/>.
+        /// Logs to &lt;<paramref name="dataDir"/>&gt;\update.log.
+        /// </summary>
+        internal static string ApplyScript(string src, string dst, string dataDir, string fromVersion, string tag, int pid, string startArgs)
+        {
+            string step = "update " + fromVersion + " -> " + tag;
+            string old = "v" + fromVersion;
+            string args = string.IsNullOrEmpty(startArgs) ? "" : " -ArgumentList " + Q(startArgs);
             var sb = new StringBuilder();
-            sb.AppendLine("# ExitLock " + App.Version + " -> " + r.Tag + ": waits for ExitLock to exit, copies the new release over the program folder, then starts it.");
+            sb.AppendLine("# ExitLock " + fromVersion + " -> " + tag + ": waits for ExitLock to exit, backs up the program folder, copies the new release over it");
+            sb.AppendLine("# and starts it; puts the backup back when the copy fails or the new version quits with an error right away.");
             sb.AppendLine("$ErrorActionPreference = 'Continue'");
-            sb.AppendLine("$log = " + Q(LogPath));
+            sb.AppendLine("$log = " + Q(Path.Combine(dataDir, "update.log")));
             sb.AppendLine("function Write-UpdateLog($m) { Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $m) -Encoding UTF8 }");
             sb.AppendLine("$src = " + Q(src));
             sb.AppendLine("$dst = " + Q(dst));
             sb.AppendLine("$step = " + Q(step));
+            sb.AppendLine("$old = " + Q(old));
+            sb.AppendLine("$bakRoot = " + Q(Path.Combine(dataDir, "update-backup")));
+            sb.AppendLine("$bak = Join-Path $bakRoot $old");
+            sb.AppendLine("$exe = Join-Path $dst 'ExitLock.exe'");
+            sb.AppendLine("function Start-ExitLock {");
+            sb.AppendLine("    try { Start-Process -FilePath $exe -WorkingDirectory $dst" + args + " -ErrorAction Stop }");
+            sb.AppendLine("    catch { Write-UpdateLog ('could not start ExitLock: ' + $_.Exception.Message) }");
+            sb.AppendLine("}");
             sb.AppendLine("Write-UpdateLog ($step + ': waiting for ExitLock to exit')");
             // ExitLock holds its single-instance mutex for as long as it runs: wait until it lets go.
             // (Abandoned, when the process ended without letting go, counts as let go too.)
@@ -357,31 +393,56 @@ namespace ExitLock
             // the mutex goes a moment before the process (and its lock on the exe)
             sb.AppendLine("Wait-Process -Id " + pid + " -Timeout 30 -ErrorAction SilentlyContinue");
             sb.AppendLine("Start-Sleep -Milliseconds 800");
+            // 1. The backup: this folder as it is, without data\ (the fallback data folder, which may
+            // hold the backup itself) and the backup folder. Only the latest backup is kept.
+            sb.AppendLine("if (Test-Path -LiteralPath $bakRoot) { Remove-Item -LiteralPath $bakRoot -Recurse -Force -ErrorAction SilentlyContinue }");
+            sb.AppendLine("$global:LASTEXITCODE = $null");
+            sb.AppendLine("& robocopy.exe $dst $bak /E /XD (Join-Path $dst 'data') $bakRoot /R:2 /W:1 /NP /NFL /NDL /NJH /NJS | Out-Null");
+            sb.AppendLine("$bcode = $LASTEXITCODE");
+            sb.AppendLine("if ($null -eq $bcode -or $bcode -ge 8) {");
+            sb.AppendLine("    Write-UpdateLog ($step + ': FAILED (backup robocopy ' + $bcode + '; nothing was copied)')");
+            sb.AppendLine("    Start-ExitLock");
+            sb.AppendLine("    exit 1");
+            sb.AppendLine("}");
+            sb.AppendLine("Write-UpdateLog ($step + ': backed up ' + $old + ' to ' + $bak)");
+            // 2. The new version. robocopy: 0-7 copied (or nothing to copy), 8 and up some files failed.
+            sb.AppendLine("$why = $null");
             sb.AppendLine("$global:LASTEXITCODE = $null");
             sb.AppendLine("& robocopy.exe $src $dst /E /R:10 /W:1 /NP /NFL /NDL /NJH /NJS | Out-Null");
             sb.AppendLine("$code = $LASTEXITCODE");
-            // robocopy: 0-7 copied (or nothing to copy), 8 and up some files failed
             sb.AppendLine("if ($null -ne $code -and $code -lt 8) { Write-UpdateLog ($step + ': OK (robocopy ' + $code + ')') }");
-            sb.AppendLine("else { Write-UpdateLog ($step + ': FAILED (robocopy ' + $code + ')') }");
-            sb.AppendLine("try { Start-Process -FilePath (Join-Path $dst 'ExitLock.exe') -WorkingDirectory $dst" +
-                          (string.IsNullOrEmpty(startArgs) ? "" : " -ArgumentList " + Q(startArgs)) + " -ErrorAction Stop }");
-            sb.AppendLine("catch { Write-UpdateLog ('could not start ExitLock: ' + $_.Exception.Message) }");
-            string ps = Path.Combine(WorkDir, "apply.ps1");
-            File.WriteAllText(ps, sb.ToString(), new UTF8Encoding(true)); // with a BOM: Windows PowerShell reads non-ASCII paths right
-            var psi = new ProcessStartInfo(Paths.PowerShellExe,
-                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + ps + "\"")
-            {
-                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = WorkDir,
-            };
-            Process.Start(psi).Dispose();
-            App.Log("update: applying " + r.Tag + " from " + src);
+            sb.AppendLine("else { $why = 'robocopy ' + $code }");
+            // 3. It must start, and not quit with an error within the grace time. (Exit code 0 is fine:
+            // another ExitLock was already running, or startArgs asked for a one-off job.)
+            sb.AppendLine("if ($null -eq $why) {");
+            sb.AppendLine("    $p = $null");
+            sb.AppendLine("    try { $p = Start-Process -FilePath $exe -WorkingDirectory $dst" + args + " -PassThru -ErrorAction Stop; $null = $p.Handle }");
+            sb.AppendLine("    catch { $why = 'could not start: ' + ($_.Exception.Message -replace '[\\r\\n]+', ' ') }");
+            sb.AppendLine("    if ($null -ne $p -and $p.WaitForExit(" + (StartGraceSeconds * 1000) + ")) {");
+            sb.AppendLine("        if ($p.ExitCode -ne 0) { $why = 'exited with code ' + $p.ExitCode + ' within " + StartGraceSeconds + " s' }");
+            sb.AppendLine("    }");
+            sb.AppendLine("}");
+            // 4. Roll back: the backup over the folder, then the old version started again.
+            sb.AppendLine("if ($null -ne $why) {");
+            sb.AppendLine("    $global:LASTEXITCODE = $null");
+            sb.AppendLine("    & robocopy.exe $bak $dst /E /R:10 /W:1 /NP /NFL /NDL /NJH /NJS | Out-Null");
+            sb.AppendLine("    $rcode = $LASTEXITCODE");
+            sb.AppendLine("    if ($null -ne $rcode -and $rcode -lt 8) { Write-UpdateLog ($step + ': ROLLED BACK to ' + $old + ' (' + $why + ')') }");
+            sb.AppendLine("    else { Write-UpdateLog ($step + ': FAILED (' + $why + '; restoring ' + $old + ' failed: robocopy ' + $rcode + ')') }");
+            sb.AppendLine("    Start-ExitLock");
+            sb.AppendLine("    exit 1");
+            sb.AppendLine("}");
+            sb.AppendLine("exit 0");
+            return sb.ToString();
         }
 
         /// <summary>What the last update did, as apply.ps1 wrote it in update.log.</summary>
         public sealed class UpdateResult
         {
             public bool Ok;
-            public string From = "", To = "", Detail = "", Line = "";
+            /// <summary>The new version failed and the old one was put back (<see cref="RolledBackTo"/>, "v0.13.1").</summary>
+            public bool RolledBack;
+            public string From = "", To = "", RolledBackTo = "", Detail = "", Line = "";
 
             /// <summary>This program is the version the update was going to.</summary>
             public bool Arrived
@@ -400,6 +461,7 @@ namespace ExitLock
             {
                 get
                 {
+                    if (RolledBack) return L.T("更新未成功，已还原到 ", "The update did not succeed; restored ") + RolledBackTo;
                     if (Done) return L.T("已更新到 ", "Updated to ") + To;
                     if (Arrived) return L.T("更新到 " + To + " 未完全完成", "The update to " + To + " did not fully finish");
                     return L.T("更新未完成，仍为 v", "The update did not finish; still v") + App.Version;
@@ -412,23 +474,68 @@ namespace ExitLock
                 {
                     if (Done) return L.T("ExitLock 已重新启动，节点和设置均已保留。", "ExitLock started again; nodes and settings are kept.");
                     string why;
-                    Match m = Regex.Match(Detail, @"^robocopy (\d+)");
+                    Match m = Regex.Match(Detail, @"^robocopy (-?\d+)");
+                    Match exited = Regex.Match(Detail, @"^exited with code (-?\d+)");
                     if (Detail.StartsWith("ExitLock did not exit", StringComparison.Ordinal))
                         why = L.T("ExitLock 未能在 3 分钟内退出，没有复制任何文件。", "ExitLock did not exit within 3 minutes, so nothing was copied.");
+                    else if (Detail.StartsWith("backup ", StringComparison.Ordinal))
+                        why = L.T("无法备份当前版本，没有复制任何文件。", "The current version could not be backed up, so nothing was copied.");
+                    else if (!RolledBack && Detail.Contains("; restoring "))
+                        why = L.T("新版本未能正常运行，还原旧版本时也有文件未能复制。", "The new version did not run properly, and some files could not be copied back when restoring the old version.");
                     else if (m.Success)
                         why = L.T("部分文件未能复制（robocopy " + m.Groups[1].Value + "），可能正被其他程序占用。", "Some files could not be copied (robocopy " + m.Groups[1].Value + "); another program may have had them open.");
+                    else if (exited.Success)
+                        why = L.T("新版本启动后很快退出（退出代码 " + exited.Groups[1].Value + "）。", "The new version quit right after it started (exit code " + exited.Groups[1].Value + ").");
+                    else if (Detail.StartsWith("could not start", StringComparison.Ordinal))
+                        why = L.T("新版本无法启动。", "The new version could not be started.");
+                    else if (RolledBack) why = L.T("新版本未能正常运行。", "The new version did not run properly.");
                     else if (Ok) why = L.T("程序仍是旧版本。", "The program is still the old version.");
                     else why = L.T("文件复制失败。", "Copying the files failed.");
+                    if (RolledBack)
+                        return why + L.T("已还原到 " + RolledBackTo + "，节点和设置均已保留。点击打开发布页，可查看说明或手动下载新版本。",
+                            " " + RolledBackTo + " was put back; nodes and settings are kept. Click to open the release page to read more or download the new version yourself.");
                     return why + L.T("点击打开发布页，可手动下载新版本并解压覆盖。", " Click to open the release page, download the new version and unpack it over this one.");
                 }
             }
         }
 
-        // update 0.9.1 -> v0.9.2: OK (robocopy 1)   /   ...: FAILED (robocopy 8)   (this version's apply.ps1)
-        static readonly Regex ResultLine = new Regex(@"^\S+ \S+ update (\S+) -> (\S+): (OK|FAILED)(?: \((.*)\))?\s*$");
+        // update 0.9.1 -> v0.9.2: OK (robocopy 1)   /   ...: FAILED (robocopy 8)   (apply.ps1 since 0.9.2)
+        // update 0.13.1 -> v0.13.2: ROLLED BACK to v0.13.1 (exited with code 3 within 20 s)   (since 0.13.2)
+        static readonly Regex ResultLine = new Regex(@"^\S+ \S+ update (\S+) -> (\S+): (OK|FAILED|ROLLED BACK to (\S+))(?: \((.*)\))?\s*$");
         // updated 0.9.0 -> v0.9.1 (robocopy 1)   /   update 0.9.0 -> v0.9.1 FAILED (robocopy 8)   (earlier versions' apply.ps1)
         static readonly Regex OldResultLine = new Regex(@"^\S+ \S+ (updated|update) (\S+) -> (\S+) (FAILED )?\((robocopy \d+)\)\s*$");
         const string SeenMark = "result seen by ";
+
+        /// <summary>
+        /// The last update's result in update.log's <paramref name="lines"/>; null when there is none,
+        /// or a start has already reported it (a "result seen by" line after it). An earlier
+        /// version's line counts only when <paramref name="fresh"/> (it left no such mark).
+        /// </summary>
+        internal static UpdateResult ParseResult(string[] lines, bool fresh)
+        {
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                string l = lines[i];
+                if (l.Contains(SeenMark)) return null;
+                Match m = ResultLine.Match(l);
+                if (m.Success)
+                {
+                    string status = m.Groups[3].Value;
+                    return new UpdateResult
+                    {
+                        From = m.Groups[1].Value, To = m.Groups[2].Value, Ok = status == "OK",
+                        RolledBack = m.Groups[4].Success, RolledBackTo = m.Groups[4].Value, Detail = m.Groups[5].Value, Line = l,
+                    };
+                }
+                m = OldResultLine.Match(l);
+                if (m.Success)
+                {
+                    if (!fresh) return null;
+                    return new UpdateResult { From = m.Groups[2].Value, To = m.Groups[3].Value, Ok = m.Groups[1].Value == "updated" && m.Groups[4].Value.Length == 0, Detail = m.Groups[5].Value, Line = l };
+                }
+            }
+            return null;
+        }
 
         /// <summary>
         /// What the last update did, once: read from update.log and marked as seen there, so the next
@@ -441,26 +548,8 @@ namespace ExitLock
                 if (!File.Exists(LogPath)) return null;
                 var fi = new FileInfo(LogPath);
                 if ((DateTime.Now - fi.LastWriteTime).TotalDays > 7) return null;
-                string[] lines = File.ReadAllLines(LogPath);
-                UpdateResult r = null;
-                for (int i = lines.Length - 1; i >= 0 && r == null; i--)
-                {
-                    string l = lines[i];
-                    if (l.Contains(SeenMark)) return null;
-                    Match m = ResultLine.Match(l);
-                    if (m.Success)
-                    {
-                        r = new UpdateResult { From = m.Groups[1].Value, To = m.Groups[2].Value, Ok = m.Groups[3].Value == "OK", Detail = m.Groups[4].Value, Line = l };
-                        continue;
-                    }
-                    m = OldResultLine.Match(l);
-                    if (m.Success)
-                    {
-                        // an earlier version's apply.ps1, which left no mark: only right after it ran
-                        if ((DateTime.Now - fi.LastWriteTime).TotalMinutes > 10) return null;
-                        r = new UpdateResult { From = m.Groups[2].Value, To = m.Groups[3].Value, Ok = m.Groups[1].Value == "updated" && m.Groups[4].Value.Length == 0, Detail = m.Groups[5].Value, Line = l };
-                    }
-                }
+                // an earlier version's apply.ps1, which left no mark: only right after it ran
+                UpdateResult r = ParseResult(File.ReadAllLines(LogPath), (DateTime.Now - fi.LastWriteTime).TotalMinutes <= 10);
                 if (r == null) return null;
                 File.AppendAllText(LogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + SeenMark + App.Version + "\r\n", new UTF8Encoding(false));
                 return r;

@@ -156,6 +156,11 @@ namespace ExitLock
             // this process exits; the copied exe then renders --preview-glyphs into <outdir>\started.png.
             // For a scratch copy of the program only (it replaces the folder it runs from).
             if (args.Length >= 2 && args[0] == "--update-selftest") return UpdateSelfTest(args[1]);
+            // ExitLock.exe --apply-script <out.ps1> <src> <dst> <dataDir> <from> <tag> <pid> [startArgs]: writes the
+            // update's apply.ps1 (test.ps1 runs it on scratch folders). --update-result <update.log> <out>: what
+            // the next start would report about the last update. (Program.UpdateChecks.cs)
+            if (args.Length >= 8 && args[0] == "--apply-script") return ApplyScriptTest(args);
+            if (args.Length >= 3 && args[0] == "--update-result") return UpdateResultTest(args[1], args[2]);
 
             // ExitLock.exe --preview-nodes <profile.yaml> [<out.png> [ops.txt]]: the node manager
             // without the tray; never writes. With a png path it renders one screenshot and exits.
@@ -853,6 +858,7 @@ namespace ExitLock
             check(widows, "wrap: no last line of one character");
 
             ExitChecks(check); // Program.ExitChecks.cs
+            UpdateChecks(check); // Program.UpdateChecks.cs
             return (bad.Count == 0 ? "PASS " : "FAIL ") + n + " checks" + (bad.Count > 0 ? ": " + string.Join("; ", bad) : "");
         }
 

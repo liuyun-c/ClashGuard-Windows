@@ -127,7 +127,7 @@ The full steps are under [Installation](#installation).
 - Weekly acceptance: once the last run is more than 7 days old, the regular tests run in the background while protection is fine; you hear about it only when a test fails.
 - Move to another PC: Settings exports the nodes, residentials and direct programs to one file encrypted with a password; the setup wizard on the new PC imports it at the Nodes step.
 - After Clash Verge updates itself, the tray waits for it to settle, runs the regular tests 1-9 in the background and reports the result (an update sometimes turns TUN or service mode off). Settings can switch this off.
-- One-click off/on, restore to the pre-deployment state, a desktop "restore network" shortcut, a redacted diagnostics zip, and in-app updates (the publisher's signature is checked first; an unsigned or wrongly signed release is not installed).
+- One-click off/on, restore to the pre-deployment state, a desktop "restore network" shortcut, a redacted diagnostics zip, and in-app updates (the publisher's signature is checked first; an unsigned or wrongly signed release is not installed; if copying the new version fails or it quits with an error right after starting, the previous version is put back).
 - The UI is in English or Chinese: it follows the Windows display language by default, and Settings → Language switches it.
 - Only administrators, SYSTEM and the current user may change the program folder: ExitLock runs the scripts in it with admin rights, so another account that could change them could gain those rights. Deploying and turning protection on tighten it; Settings can do it as well.
 
@@ -370,6 +370,17 @@ ExitLock/
 ├─ config/     Routing profile templates (chained / residential only); all credentials are placeholders
 └─ docs/       Design notes, manual install, acceptance tests, emergency guide
 ```
+
+### Releasing a new version (maintainer)
+
+Raise `<Version>` in `app\ExitLock.csproj`, commit and push it to main, then run in your clone:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File app\release.ps1 -DryRun   # the checks only: no tag, no upload, nothing published
+powershell -NoProfile -ExecutionPolicy Bypass -File app\release.ps1           # the release (asks before publishing; -Yes does not ask)
+```
+
+`release.ps1` checks first: the GitHub CLI (`gh`, which `sign-release.ps1` uses too) is installed and signed in; you are on main with nothing uncommitted, at the same commit as origin/main; the tag `v<Version>` exists neither here nor on GitHub and no release has it; the version is newer than the latest release; the signing key is there; CI passed for this commit on main (it waits while CI runs and stops if it failed). It then pushes the tag, looks at the tag's CI run every 20 s (40 minutes at most; `-TimeoutMinutes` changes that), waits for the draft release with the zip, runs `app\sign-release.ps1 -Tag v<Version>` to sign it and upload the .sig, checks that the signature is on the release, shows the version, files, sizes and link, and once you confirm publishes the draft as the latest release. If a step fails after the tag is pushed, it says where things are (tag, CI run, draft, zip and signature) and how to go on: fix the cause (for a failed CI run, re-run its failed jobs on GitHub), then `app\release.ps1 -Resume -Tag v<Version>` continues from waiting for CI. Answering N at the question leaves a draft that the same command publishes later.
 
 ## Documentation
 

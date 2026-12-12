@@ -634,7 +634,8 @@ if ($got -eq $want) { Write-Host 'PASS wfp.cs compiles as C# 5, keys and plan Id
 # Windows a Chinese character there could swallow the character after it.
 $userPs1 = @(Get-ChildItem -LiteralPath (Join-Path (Split-Path $app -Parent) 'scripts') -Filter *.ps1)
 $allPs1 = $userPs1 + @(Get-ChildItem -LiteralPath $app -Filter *.ps1 | Where-Object { $_.Name -ne 'test-linux.ps1' })
-$notAscii = @($userPs1 | Where-Object {
+# (and app\release.ps1, which the maintainer runs on their own, maybe Chinese, Windows)
+$notAscii = @(($userPs1 + @(Get-Item -LiteralPath (Join-Path $app 'release.ps1'))) | Where-Object {
     $b = [IO.File]::ReadAllBytes($_.FullName)
     -not ($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF) -and @($b | Where-Object { $_ -gt 0x7F }).Count -gt 0
 } | ForEach-Object { $_.Name })
@@ -1600,6 +1601,105 @@ $upd = [IO.File]::ReadAllText((Join-Path $app 'Updater.cs'))
 $mutexOk = $pgm.Contains('new Mutex(true, @"Local\ExitLockTray"') -and $upd.Contains('InstanceMutex = @"Local\ExitLockTray"') -and
     $upd.Contains('[System.Threading.Mutex]::OpenExisting(') -and $upd -match 'code -lt 8\) \{ Write-UpdateLog'
 if ($mutexOk) { Write-Host 'PASS the update waits for the tray mutex and logs robocopy' } else { Write-Host 'FAIL update: mutex name or robocopy result'; $fail++ }
+
+# The update's apply.ps1 (Updater.ApplyScript) run for real on scratch folders, with a copy of cmd.exe
+# standing in for ExitLock.exe (its start arguments set its exit code): a good update keeps the new
+# files and leaves one backup (without data\); a new version that quits with an error, and a copy that
+# fails on a locked file, are rolled back to the backup, and update.log says so the way the app reads it.
+$trayRunning = $false
+try { $mx = [Threading.Mutex]::OpenExisting('Local\ExitLockTray'); $mx.Dispose(); $trayRunning = $true } catch { }
+if ($trayRunning) {
+    Write-Host 'SKIP apply.ps1 rollback run (ExitLock is running on this PC; the script would wait for it)'
+} else {
+    $applyRoot = Join-Path $work 'apply'
+    $cmdExe = Join-Path $env:SystemRoot 'System32\cmd.exe'
+    $gone = Start-Process -FilePath $cmdExe -ArgumentList '/c exit' -WindowStyle Hidden -PassThru
+    $gone.WaitForExit()
+    $applyGot = @()
+    foreach ($case in 'ok', 'crash', 'locked') {
+        $d = Join-Path $applyRoot $case
+        $src = Join-Path $d 'new\ExitLock'
+        $dst = Join-Path $d 'ExitLock'
+        $data = Join-Path $dst 'data'
+        New-Item -ItemType Directory -Force -Path (Join-Path $src 'scripts'), (Join-Path $dst 'scripts'), (Join-Path $data 'update-backup\v0.0.1') | Out-Null
+        Copy-Item -LiteralPath $cmdExe -Destination (Join-Path $src 'ExitLock.exe')
+        Copy-Item -LiteralPath $cmdExe -Destination (Join-Path $dst 'ExitLock.exe')
+        Set-Content -LiteralPath (Join-Path $src 'version.txt') -Value 'new' -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $dst 'version.txt') -Value 'old version' -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $src 'scripts\deploy.ps1') -Value '# new' -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $dst 'scripts\deploy.ps1') -Value '# old version' -Encoding ASCII
+        Set-Content -LiteralPath (Join-Path $data 'settings.txt') -Value 'mine' -Encoding ASCII
+        $ps = Join-Path $d 'apply.ps1'
+        $exitArgs = $(if ($case -eq 'crash') { '/c exit 3' } else { '/c exit 0' })
+        $code = Invoke-Exe ('--apply-script "' + $ps + '" "' + $src + '" "' + $dst + '" "' + $data + '" 1.2.3 v1.2.4 ' + $gone.Id + ' "' + $exitArgs + '"')
+        $lock = $null
+        # read-only sharing: the backup can read it, the copy of the new version cannot replace it
+        if ($case -eq 'locked') { $lock = [IO.File]::Open((Join-Path $dst 'version.txt'), 'Open', 'Read', 'Read') }
+        try { & $ps51 -NoProfile -ExecutionPolicy Bypass -File $ps *> $null } finally { if ($lock) { $lock.Dispose() } }
+        $log = Join-Path $data 'update.log'
+        $last = $(if (Test-Path -LiteralPath $log) { @(Get-Content -LiteralPath $log | Where-Object { $_ -match ': (OK|FAILED|ROLLED BACK)' }) | Select-Object -Last 1 } else { '' })
+        $bak = Join-Path $data 'update-backup\v1.2.3'
+        $resOut = Join-Path $d 'result.txt'
+        $null = Invoke-Exe ('--update-result "' + $log + '" "' + $resOut + '"')
+        $applyGot += $case + ': gen=' + $code +
+            ' line=' + ($last -replace '^\S+ \S+ ', '') +
+            ' now=' + (Get-Content -LiteralPath (Join-Path $dst 'version.txt')) + '/' + (Get-Content -LiteralPath (Join-Path $dst 'scripts\deploy.ps1')) +
+            ' backup=' + $(if (Test-Path -LiteralPath (Join-Path $bak 'version.txt')) { Get-Content -LiteralPath (Join-Path $bak 'version.txt') } else { 'missing' }) +
+            ' exe=' + (Test-Path -LiteralPath (Join-Path $bak 'ExitLock.exe')) +
+            ' bakdata=' + (Test-Path -LiteralPath (Join-Path $bak 'data')) +
+            ' oldbak=' + (Test-Path -LiteralPath (Join-Path $data 'update-backup\v0.0.1')) +
+            ' mine=' + (Get-Content -LiteralPath (Join-Path $data 'settings.txt')) +
+            ' result=' + $(if (Test-Path -LiteralPath $resOut) { (Get-Content -LiteralPath $resOut -Raw).Trim() } else { 'none' })
+    }
+    $got = ($applyGot -join ' | ') -replace 'robocopy \d+', 'robocopy N'
+    $common = ' backup=old version exe=True bakdata=False oldbak=False mine=mine'
+    $want = 'ok: gen=0 line=update 1.2.3 -> v1.2.4: OK (robocopy N) now=new/# new' + $common +
+            ' result=ok=True rolledBack=False to= from=1.2.3 target=v1.2.4 detail=robocopy N named=True | ' +
+            'crash: gen=0 line=update 1.2.3 -> v1.2.4: ROLLED BACK to v1.2.3 (exited with code 3 within 20 s) now=old version/# old version' + $common +
+            ' result=ok=False rolledBack=True to=v1.2.3 from=1.2.3 target=v1.2.4 detail=exited with code 3 within 20 s named=True | ' +
+            'locked: gen=0 line=update 1.2.3 -> v1.2.4: ROLLED BACK to v1.2.3 (robocopy N) now=old version/# old version' + $common +
+            ' result=ok=False rolledBack=True to=v1.2.3 from=1.2.3 target=v1.2.4 detail=robocopy N named=True'
+    if ($got -eq $want) { Write-Host 'PASS apply.ps1 backs up, and rolls back a failed update' } else { Write-Host "FAIL apply.ps1 rollback : $got"; $fail++ }
+}
+
+# app\release.ps1 (the maintainer's one-command release): its pure pieces, cut out of the script and run
+# in Windows PowerShell 5.1, and the version in ExitLock.csproj makes a tag CI and sign-release.ps1 take.
+$relText = [IO.File]::ReadAllText((Join-Path $app 'release.ps1'))
+$relFns = ''
+foreach ($n in 'Get-CsprojVersion', 'Test-ReleaseTag', 'Get-GitHubRepo', 'Get-RunState', 'Find-ReleaseAsset', 'Test-NewerVersion') {
+    $relFns += [regex]::Match($relText, '(?s)function ' + $n + '\b.*?\r?\n\}\r?\n').Value
+}
+$relCase = Join-Path $work 'release-case.ps1'
+$body = "param([string]`$Csproj)`r`n" + $relFns + @'
+$out = @()
+$out += 'csproj=' + (Get-CsprojVersion '<Project><PropertyGroup><Version>0.13.2</Version><FileVersion>9.9.9</FileVersion></PropertyGroup><PackageReference Include="x" Version="1.0.4370.26" /></Project>')
+$out += 'two=' + $(try { $null = Get-CsprojVersion '<Version>1.0.0</Version><Version>1.0.1</Version>'; 'no' } catch { 'throws' })
+$out += 'bad=' + $(try { $null = Get-CsprojVersion '<Version>1.0</Version>'; 'no' } catch { 'throws' })
+$out += 'none=' + $(try { $null = Get-CsprojVersion '<Project />'; 'no' } catch { 'throws' })
+$out += 'tag=' + (Test-ReleaseTag 'v0.13.2') + '/' + (Test-ReleaseTag '0.13.2') + '/' + (Test-ReleaseTag 'v0.13.2-rc1')
+$out += 'repo=' + (Get-GitHubRepo 'https://github.com/liuyun-c/exitlock') + '|' + (Get-GitHubRepo 'git@github.com:liuyun-c/ExitLock.git') + '|' +
+        (Get-GitHubRepo 'https://github.com/o/r.git/') + '|' + ($null -eq (Get-GitHubRepo 'https://gitlab.com/o/r'))
+$runs = @($null, [pscustomobject]@{ status = 'in_progress'; conclusion = $null }, [pscustomobject]@{ status = 'completed'; conclusion = 'success' },
+          [pscustomobject]@{ status = 'completed'; conclusion = 'cancelled' })
+$out += 'run=' + (@($runs | ForEach-Object { Get-RunState $_ }) -join ',')
+$rel = ConvertFrom-Json '{"assets":[{"name":"ExitLock-v0.13.2.zip","state":"uploaded","size":5},{"name":"ExitLock-v0.13.2.zip.sig","state":"starter","size":0}]}'
+$out += 'asset=' + (Find-ReleaseAsset $rel 'ExitLock-v0.13.2.zip').size + '|' + ($null -eq (Find-ReleaseAsset $rel 'ExitLock-v0.13.2.zip.sig')) + '|' +
+        ($null -eq (Find-ReleaseAsset (ConvertFrom-Json '{"assets":[]}') 'x')) + '|' + ($null -eq (Find-ReleaseAsset $null 'x'))
+$out += 'newer=' + (Test-NewerVersion '0.13.2' 'v0.13.1') + '/' + (Test-NewerVersion '0.13.2' 'v0.13.2') + '/' + (Test-NewerVersion '0.10.0' 'v0.9.9') + '/' + (Test-NewerVersion '0.1.0' '')
+$out += 'real=' + (Test-ReleaseTag ('v' + (Get-CsprojVersion ([IO.File]::ReadAllText($Csproj)))))
+Write-Host ('REL ' + ($out -join ' ; '))
+'@
+Set-Content -LiteralPath $relCase -Encoding ASCII -Value $body
+$o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $relCase -Csproj (Join-Path $app 'ExitLock.csproj') 2>&1 | Out-String)
+$got = $(if ($o -match 'REL (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+$want = 'csproj=0.13.2 ; two=throws ; bad=throws ; none=throws ; tag=True/False/False ; repo=liuyun-c/exitlock|liuyun-c/ExitLock|o/r|True ; run=none,running,success,failed ; ' +
+        'asset=5|True|True|True ; newer=True/False/True/True ; real=True'
+if ($got -eq $want) { Write-Host 'PASS release.ps1 version, tag, repo and CI state' } else { Write-Host "FAIL release.ps1 : $got"; $fail++ }
+# The tag goes out only after every check, and the dry run stops before it.
+$relDry = $relText.IndexOf('if ($DryRun) {'); $relTag = $relText.IndexOf("Invoke-Git @('tag', `$t"); $relCi = $relText.IndexOf("Wait-CiRun `$head 'main'")
+$relPub = $relText.IndexOf("'-F', 'draft=false'"); $relSign = $relText.IndexOf('& $psExe @signArgs')
+if ($relCi -gt 0 -and $relCi -lt $relDry -and $relDry -lt $relTag -and $relTag -lt $relSign -and $relSign -lt $relPub) { Write-Host 'PASS release.ps1 checks, then tags, signs and publishes' }
+else { Write-Host "FAIL release.ps1 order : ci=$relCi dry=$relDry tag=$relTag sign=$relSign publish=$relPub"; $fail++ }
 
 # Fixing the browser settings (scripts\browsers_fix.ps1) runs the install's own browser step.
 $bf = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\browsers_fix.ps1'))
