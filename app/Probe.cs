@@ -44,6 +44,7 @@ namespace ExitLock
         public int FirefoxProfiles;    // this user's Firefox profiles
         public int FirefoxRelayOnly;   // of them, with relay_only in user.js
         public string ChromeDoh, EdgeDoh; // their DnsOverHttpsMode policies; null when not set
+        public string ChromeQuic, EdgeQuic; // their QuicAllowed policies ("0": QUIC off); null when not set
         public int FirefoxTrrOff;      // Firefox profiles with network.trr.mode 5 in user.js
         public List<string> DirectApps = new List<string>(); // programs set to go direct (direct-apps.txt)
         public FolderAcl.Result Folder;   // who else can change the program folder; null for a dev build
@@ -451,6 +452,8 @@ namespace ExitLock
             s.FirefoxRelayOnly = Browsers.FirefoxRelayOnly(ff);
             s.ChromeDoh = Browsers.ChromeDoh;
             s.EdgeDoh = Browsers.EdgeDoh;
+            s.ChromeQuic = Browsers.ChromeQuic;
+            s.EdgeQuic = Browsers.EdgeQuic;
             s.FirefoxTrrOff = Browsers.FirefoxTrrOff(ff);
             try { s.Location = LocationCheck.Now(); }
             catch (Exception e) { App.Log("location check: " + e.Message); }

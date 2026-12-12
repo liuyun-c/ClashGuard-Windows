@@ -425,10 +425,16 @@ namespace ExitLock
                 }
             }
             sb.AppendLine();
-            sb.AppendLine("== Chrome WebRTC 策略 ==");
+            sb.AppendLine("== Chrome、Edge 浏览器策略 (WebRTC, QUIC) ==");
             using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Google\Chrome"))
             {
-                sb.AppendLine("WebRtcIPHandling=" + (k == null ? "(无)" : Convert.ToString(k.GetValue("WebRtcIPHandling") ?? "(无)")));
+                sb.AppendLine("WebRtcIPHandling=" + (k == null ? "(无)" : Convert.ToString(k.GetValue("WebRtcIPHandling") ?? "(无)")) +
+                              " QuicAllowed=" + (k == null ? "(无)" : Convert.ToString(k.GetValue("QuicAllowed") ?? "(无)")));
+            }
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Edge"))
+            {
+                sb.AppendLine("Edge WebRtcLocalhostIpHandling=" + (k == null ? "(无)" : Convert.ToString(k.GetValue("WebRtcLocalhostIpHandling") ?? "(无)")) +
+                              " QuicAllowed=" + (k == null ? "(无)" : Convert.ToString(k.GetValue("QuicAllowed") ?? "(无)")));
             }
             sb.AppendLine();
             sb.AppendLine("== 默认路由 (route print -4 0.0.0.0) ==");

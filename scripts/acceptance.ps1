@@ -563,7 +563,8 @@ Add-Result 8 $t8 ("wfp=[" + $wfp + "] bypass=[" + $bypass + "] task=$taskOk repa
 #   residential exit. Never the real IP or any other address.
 #   IPv6 straight to an overseas STUN server (the TUN is IPv4 only): no answer at all.
 #   The browsers' WebRTC settings (set by deploy.ps1) are in place: the Chrome and Edge
-#   policies, and relay_only in every Firefox profile of this user.
+#   policies (QuicAllowed=0 too, so pages do not wait for rejected QUIC before using TCP),
+#   and relay_only in every Firefox profile of this user.
 $stunLib = Join-Path $PSScriptRoot 'stun.ps1'
 if (-not (Test-Path -LiteralPath $stunLib)) {
     Add-Result 12 $false 'scripts\stun.ps1 missing' $true
@@ -626,9 +627,13 @@ if (-not (Test-Path -LiteralPath $stunLib)) {
     }
     $chrome = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name WebRtcIPHandling -ErrorAction SilentlyContinue).WebRtcIPHandling
     $edge = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name WebRtcLocalhostIpHandling -ErrorAction SilentlyContinue).WebRtcLocalhostIpHandling
+    # QuicAllowed=0 (DWORD): no QUIC, whose UDP the rules reject, so pages use TCP at once.
+    $chromeQuic = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name QuicAllowed -ErrorAction SilentlyContinue).QuicAllowed
+    $edgeQuic = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name QuicAllowed -ErrorAction SilentlyContinue).QuicAllowed
     $ffProfiles = @(Get-FirefoxProfiles $env:APPDATA)
     $ffSet = @($ffProfiles | Where-Object { Test-FirefoxRelayOnly $_ }).Count
-    $policyOk = $chrome -eq 'disable_non_proxied_udp' -and $edge -eq 'disable_non_proxied_udp' -and $ffSet -eq $ffProfiles.Count
+    $quicOk = ($null -ne $chromeQuic) -and ([string]$chromeQuic -eq '0') -and ($null -ne $edgeQuic) -and ([string]$edgeQuic -eq '0')
+    $policyOk = $chrome -eq 'disable_non_proxied_udp' -and $edge -eq 'disable_non_proxied_udp' -and $ffSet -eq $ffProfiles.Count -and $quicOk
     $leaks12 = @($probes12 | Where-Object { $_.Mapped -and (($_.Mapped -in $real12) -or ($res12 -and $_.Mapped -ne $res12)) })
     $control12 = @($dom12 | Where-Object { $_.Mapped }).Count
     $answered12 = @($probes12 | Where-Object { $_.Mapped }).Count
@@ -636,7 +641,9 @@ if (-not (Test-Path -LiteralPath $stunLib)) {
         $_.Via + '=' + $(if (-not $_.Mapped) { $_.Error } elseif ($_.Mapped -in $real12) { $_.Mapped + '(REAL-IP)' } elseif ($_.Mapped -eq $res12) { 'residential' } else { $_.Mapped + '(not-residential)' })
     })
     if ($bypass12 -ne 'n/a') { $seen += "bypass=$bypass12" }
-    $detail12 = "domestic=$control12/" + $dom12.Count + ' ' + ($seen -join ' ') + " ipv6=$v6 chromePolicy=" + $(if ($chrome) { $chrome } else { 'none' }) + " edgePolicy=" + $(if ($edge) { $edge } else { 'none' }) + " firefoxRelayOnly=$ffSet/" + $ffProfiles.Count
+    $detail12 = "domestic=$control12/" + $dom12.Count + ' ' + ($seen -join ' ') + " ipv6=$v6 chromePolicy=" + $(if ($chrome) { $chrome } else { 'none' }) + " edgePolicy=" + $(if ($edge) { $edge } else { 'none' }) + " firefoxRelayOnly=$ffSet/" + $ffProfiles.Count +
+        " chromeQuicAllowed=" + $(if ($null -ne $chromeQuic) { [string]$chromeQuic } else { 'none' }) + " edgeQuicAllowed=" + $(if ($null -ne $edgeQuic) { [string]$edgeQuic } else { 'none' })
+    if (-not $quicOk) { $detail12 += ' (QuicAllowed not 0: the tray''s Fix browser settings under the WebRTC row sets it)' }
     if ($leaks12.Count -gt 0) { $detail12 += ' (overseas UDP left DIRECT: profile lacks the UDP rules? open 管理节点, 保存并生效)' }
     if ($leaks12.Count -gt 0 -or $v6 -like 'ANSWERED*' -or -not $policyOk) {
         Add-Result 12 $false $detail12

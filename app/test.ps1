@@ -1607,6 +1607,18 @@ $bfOk = $bf -match "Join-Path \`$PSScriptRoot 'browsers\.ps1'" -and $bf -match '
     [IO.File]::ReadAllText((Join-Path $app 'Runner.cs')).Contains('RepoScript("browsers_fix.ps1")')
 if ($bfOk) { Write-Host 'PASS browsers_fix.ps1 uses Set-BrowserWebRtc' } else { Write-Host 'FAIL browsers_fix.ps1'; $fail++ }
 
+# QUIC off in Chrome and Edge (QuicAllowed=0, DWORD): set with the WebRTC policies, read back by the
+# fix, checked by acceptance test 12, recorded by the backup and put back (or removed) by restore.ps1.
+$qScr = Join-Path (Split-Path $app -Parent) 'scripts'
+$qBl = [IO.File]::ReadAllText((Join-Path $qScr 'browsers.ps1'))
+$qAcc = [IO.File]::ReadAllText((Join-Path $qScr 'acceptance.ps1'))
+$qBk = [IO.File]::ReadAllText((Join-Path $qScr 'create_exitlock_backup.ps1'))
+$qRs = [IO.File]::ReadAllText((Join-Path $qScr 'restore.ps1'))
+$qOk = $qBl.Contains("-Name 'QuicAllowed' -Value 0 -Type DWord") -and $bf.Contains("Get-RegValue `$p.Key 'QuicAllowed'") -and
+    $qAcc -match '-and \$quicOk' -and $qBk.Contains('quicAllowed   = [ordered]@{') -and $qRs.Contains("PSObject.Properties['quicAllowed']") -and
+    [IO.File]::ReadAllText((Join-Path $app 'Browsers.cs')).Contains('"QuicAllowed"') -and [IO.File]::ReadAllText((Join-Path $app 'StatusForm.Rows.cs')).Contains('bool allSet = policyOk && quicOk;')
+if ($qOk) { Write-Host 'PASS QuicAllowed set, read back, checked, backed up and restored' } else { Write-Host 'FAIL QuicAllowed in the browser scripts or the overview'; $fail++ }
+
 # The wizard starts with the built-in core (listed first), except where ExitLock already runs with
 # Clash Verge (protection set up, or its profile written by an earlier run); on Windows on ARM too (core\arm64\).
 $wz = [IO.File]::ReadAllText((Join-Path $app 'WizardForm.cs'))

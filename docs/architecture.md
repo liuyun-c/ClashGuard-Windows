@@ -233,7 +233,8 @@ deploy.ps1（管理员）
  │                      %USERPROFILE%\exitlock-backup\deploy-<时间>\，并生成该备份专用的 restore.ps1；
  │                      首次备份路径写入 C:\Program Files\ExitLock\backup-path.txt
  ├─ 2b. 浏览器 WebRTC   browsers.ps1：Chrome 策略 WebRtcIPHandling、Edge 策略 WebRtcLocalhostIpHandling
- │                      = disable_non_proxied_udp；当前用户每个 Firefox 配置文件的 user.js 写 relay_only
+ │                      = disable_non_proxied_udp，两者 QuicAllowed=0（关闭 QUIC，免得先等被拒的 UDP 失败）；
+ │                      当前用户每个 Firefox 配置文件的 user.js 写 relay_only
  ├─ 3. killswitch_install.ps1   见第 6 节
  ├─ 3b. 桌面快捷方式    「ExitLock 恢复网络」：以管理员身份运行 off.ps1
  └─ 4. acceptance.ps1   验收 1-8、12（界面上的普通验收 1-9）；带 -SkipAcceptance 时跳过

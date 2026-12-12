@@ -4,7 +4,8 @@
   button under the WebRTC row), without turning protection off and on: the browser step of
   deploy.ps1 alone, the same functions (browsers.ps1, Set-BrowserWebRtc):
     - Chrome and Edge: machine policies WebRtcIPHandling / WebRtcLocalhostIpHandling =
-      disable_non_proxied_udp, and DnsOverHttpsMode=off.
+      disable_non_proxied_udp, DnsOverHttpsMode=off, and QuicAllowed=0 (DWORD: no QUIC, whose
+      UDP the profile rejects, so pages do not wait for it to fail before using TCP).
     - Firefox: each profile of the user gets ExitLock's block in user.js (relay_only, trr.mode=5);
       the rest of the file is kept.
   The browsers apply it after they restart. The install's backup already holds the settings from
@@ -66,6 +67,8 @@ try {
         if ([string]$now -ne $wanted) { Fail ($p.Browser + ' policy ' + $p.Name + ' is ' + [string]$now + ', not ' + $wanted) }
         $doh = Get-RegValue $p.Key 'DnsOverHttpsMode'
         if ([string]$doh -ne 'off') { Fail ($p.Browser + ' policy DnsOverHttpsMode is ' + [string]$doh + ', not off') }
+        $quic = Get-RegValue $p.Key 'QuicAllowed'
+        if ($null -eq $quic -or [string]$quic -ne '0') { Fail ($p.Browser + ' policy QuicAllowed is ' + [string]$quic + ', not 0') }
     }
     Log 'Chrome and Edge: policies read back as set'
 

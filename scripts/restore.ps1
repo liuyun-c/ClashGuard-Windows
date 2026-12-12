@@ -203,6 +203,48 @@ if (Test-Path -LiteralPath $locFile) {
     }
 }
 
+# 0b. QuicAllowed (Chrome and Edge; ExitLock sets 0 so pages do not wait for QUIC, whose UDP the
+#     profile rejects, before they use TCP). Unlike the WebRTC policies (step 8 keeps them: they
+#     guard against a leak of the real IP), QUIC off is only for speed under ExitLock's rules, so
+#     the browsers go back to what they had before ExitLock. The first backup's state.json records
+#     that (quicAllowed: the value, or null when it was not set). location-before.json says nothing
+#     about QUIC. A backup made before that record existed says nothing either: then the value is
+#     removed only when it is ExitLock's 0. A 0 the user had set before looks the same, but that is
+#     rare, and leaving ExitLock's 0 behind on every such restore would be the worse error.
+#     Only warnings here, as for the location above.
+$quicBefore = $null
+$quicStateFile = Join-Path $backupRoot 'state.json'
+if (Test-Path -LiteralPath $quicStateFile) {
+    try {
+        $quicState = [IO.File]::ReadAllText($quicStateFile) | ConvertFrom-Json
+        if ($quicState.PSObject.Properties['quicAllowed']) { $quicBefore = $quicState.quicAllowed }
+    } catch { Log ('WARN: state.json unreadable (QuicAllowed is removed only when it is 0): ' + $_.Exception.Message) }
+}
+foreach ($q in @(
+        @{ Key = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; Browser = 'Chrome'; Field = 'chrome' },
+        @{ Key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; Browser = 'Edge'; Field = 'edge' })) {
+    try {
+        $now = $null
+        if (Test-Path -LiteralPath $q.Key) { $now = (Get-Item -LiteralPath $q.Key).GetValue('QuicAllowed', $null) }
+        if ($null -ne $quicBefore) {
+            $was = $quicBefore.($q.Field)
+            if ($null -ne $was) {
+                if ($null -eq $now -or [int]$now -ne [int]$was) {
+                    if (-not (Test-Path -LiteralPath $q.Key)) { New-Item -Path $q.Key -Force | Out-Null }
+                    Set-ItemProperty -Path $q.Key -Name 'QuicAllowed' -Value ([int]$was) -Type DWord
+                }
+                Log ($q.Browser + ' policy QuicAllowed=' + [int]$was + ' as before')
+            } elseif ($null -ne $now) {
+                Remove-ItemProperty -Path $q.Key -Name 'QuicAllowed'
+                Log ($q.Browser + ' policy QuicAllowed removed (it was not set before)')
+            }
+        } elseif ($null -ne $now -and [string]$now -eq '0') {
+            Remove-ItemProperty -Path $q.Key -Name 'QuicAllowed'
+            Log ($q.Browser + ' policy QuicAllowed=0 removed (the backup has no record from before; 0 is what ExitLock sets)')
+        }
+    } catch { Log ('WARN: ' + $q.Browser + ' policy QuicAllowed not put back: ' + $_.Exception.Message) }
+}
+
 # 1. Stand down the watchdog (flag + process + tasks), but keep the allow rules
 #    until the firewall profiles are restored and egress is verified.
 New-Item -ItemType File -Path (Join-Path $guardDir 'off.flag') -Force | Out-Null

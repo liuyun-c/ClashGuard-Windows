@@ -593,6 +593,28 @@ namespace ExitLock
             check(CoreHost.ComposeBuiltin(composed, "0123456789abcdef0123456789abcdef", 7897) == composed, "composed twice");
             check(CoreHost.YamlTop(composed, "geo-auto-update") == "true" && CoreHost.YamlTop(composed, "geo-update-interval") == "168" &&
                   Regex.Matches(composed, @"(?m)^geo-auto-update:").Count == 1, "geo databases updated weekly");
+            // speed defaults, unless the profile sets them itself: tcp-concurrent on (top level), the TUN's mtu 1500
+            Func<string, string> tunOf = y => { Match t = Regex.Match(y, @"(?m)^tun:[^\n]*\n(?:[ \t]+[^\n]*\n|[ \t]*\n)*"); return t.Success ? t.Value : ""; };
+            const string key32 = "0123456789abcdef0123456789abcdef";
+            check(CoreHost.YamlTop(composed, "tcp-concurrent") == "true" && Regex.Matches(composed, @"(?m)^tcp-concurrent:").Count == 1 &&
+                  tunOf(composed).Contains("\n  mtu: ") && Regex.Matches(tunOf(composed), @"(?m)^\s+mtu\s*:").Count == 1 && tunOf(composed).Contains("\n  mtu: 1500\n"),
+                  "tcp-concurrent and the TUN's mtu 1500");
+            const string bare = "proxies: []\ntun:\n  enable: true\n  stack: mixed\nrules:\n  - MATCH,DIRECT\n";
+            string bareComposed = CoreHost.ComposeBuiltin(bare, key32, 7897);
+            string ownComposed = CoreHost.ComposeBuiltin(bare.Replace("  stack: mixed\n", "  stack: mixed\n  mtu: 9000\n").Replace("rules:", "tcp-concurrent: false\nrules:"), key32, 7897);
+            string noTun = CoreHost.ComposeBuiltin("proxies: []\nrules:\n  - MATCH,DIRECT\n", key32, 7897);
+            check(tunOf(bareComposed).Contains("\n  mtu: 1500\n") && CoreHost.YamlTop(bareComposed, "tcp-concurrent") == "true" &&
+                  CoreHost.ComposeBuiltin(bareComposed, key32, 7897) == bareComposed && tunOf(noTun).Contains("\n  mtu: 1500\n"),
+                  "mtu 1500 and tcp-concurrent added to a profile without them");
+            check(tunOf(ownComposed).Contains("\n  mtu: 9000\n") && !ownComposed.Contains("mtu: 1500") &&
+                  CoreHost.YamlTop(ownComposed, "tcp-concurrent") == "false" && Regex.Matches(ownComposed, @"(?m)^tcp-concurrent:").Count == 1 &&
+                  CoreHost.ComposeBuiltin(ownComposed, key32, 7897) == ownComposed, "a profile's own mtu and tcp-concurrent kept");
+            // at start (DropStoredFakeIp): a config composed before gets tcp-concurrent where composing puts it
+            string noTcp = composed.Replace("tcp-concurrent: true\n", "");
+            check(noTcp != composed && CoreHost.WithTcpConcurrent(noTcp) == composed &&
+                  CoreHost.WithTcpConcurrent(noTcp.Replace("\n", "\r\n")) == composed.Replace("\n", "\r\n") &&
+                  CoreHost.WithTcpConcurrent(composed) == composed && CoreHost.WithTcpConcurrent(ownComposed) == ownComposed &&
+                  CoreHost.WithTcpConcurrent("unified-delay: true\n") == "unified-delay: true\n", "tcp-concurrent added to a config composed before");
             // fake-ips stay in memory: kept in cache.db, every DNS answer waits for the disk
             string oldComposed = composed.Replace("  store-selected: true\n", "  store-selected: true\n  store-fake-ip: true\n");
             check(!composed.Contains("store-fake-ip") && oldComposed != composed && CoreHost.WithoutStoredFakeIp(oldComposed) == composed &&

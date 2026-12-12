@@ -16,7 +16,7 @@
 | 6 | 1.1.1.1 trace 出口=住宅，loc 不是 CN；核心日志 `Match -> 海外出口` | PASS |
 | 7 | 安装段无 FAIL，off.flag 不存在 | PASS |
 | 8 | ExitLock 的 WFP 过滤规则全部就位（含开机副本；设置了直连程序时，直连放行规则和它的开机副本条数一致）；绑定物理网卡、绕过 TUN 的连接被过滤规则拒绝；两个自愈任务都在。旧版防火墙方案留下的规则只记录条数 | PASS |
-| 12 | 海外 UDP：国内 STUN（对照）有回应；海外 STUN 按域名、按真实 IP、绑物理网卡、IPv6 都没回应或只看到住宅 IP；Chrome、Edge 的 WebRTC 策略和 Firefox 的 relay_only 设置就位 | PASS |
+| 12 | 海外 UDP：国内 STUN（对照）有回应；海外 STUN 按域名、按真实 IP、绑物理网卡、IPv6 都没回应或只看到住宅 IP；Chrome、Edge 的 WebRTC 策略、QuicAllowed=0 和 Firefox 的 relay_only 设置就位 | PASS |
 | 9 | 死节点：claude/ipify 失败、baidu 200、无 DIRECT 回退 | PASS |
 | 10 | 停代理服务（TUN 消失）：普通 curl 被拦（exit 6/7/28） | PASS |
 | 11 | 退 GUI：服务核心/TUN 仍在，流量仍代理，不是泄露 | PASS（无泄露） |
@@ -45,6 +45,7 @@
 - **浏览器设置**（`deploy.ps1` 通过 `scripts/browsers.ps1` 写入）：
   - Chrome：`HKLM\SOFTWARE\Policies\Google\Chrome\WebRtcIPHandling` 必须是 `disable_non_proxied_udp`；
   - Edge：`HKLM\SOFTWARE\Policies\Microsoft\Edge\WebRtcLocalhostIpHandling` 必须是 `disable_non_proxied_udp`；
+  - Chrome、Edge：两者的 `QuicAllowed`（DWORD）都必须是 `0`，关闭 QUIC：海外 UDP 被规则拒绝，开着 QUIC 时网页要先等 QUIC 失败才改用 TCP，打开明显变慢；
   - Firefox：没有管 WebRTC 的企业策略，所以在当前用户每个配置文件（`%APPDATA%\Mozilla\Firefox\profiles.ini` 里列出的）的 `user.js` 中写 `user_pref("media.peerconnection.ice.relay_only", true);`，所有配置文件都要有。没有装 Firefox 时这一条不计。
 
 判定：任何一个海外探测回应里的地址属于“真实 IP”集合、或者和测试 4 的住宅 IP 不同 → FAIL；IPv6 有回应 → FAIL；任何一个浏览器设置不对 → FAIL。连国内对照都没有一个回应、海外也都没回应 → SKIP（无法判断，不当成通过）。其余 PASS：海外 UDP 没回应（被规则拒绝）或只看到住宅 IP。

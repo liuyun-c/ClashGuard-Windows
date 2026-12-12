@@ -343,7 +343,7 @@ namespace ExitLock
 
         /// <summary>
         /// WebRTC → 补全浏览器设置: the browser step of 开启保护 alone (scripts\browsers.ps1's
-        /// Set-BrowserWebRtc): the Chrome and Edge policies, and user.js of each Firefox profile of the
+        /// Set-BrowserWebRtc): the Chrome and Edge policies (QuicAllowed too), and user.js of each Firefox profile of the
         /// user in <paramref name="appData"/>.
         /// </summary>
         public static ScriptAction BrowsersFix(string appData)
@@ -352,7 +352,7 @@ namespace ExitLock
             {
                 Key = "browsers", Title = L.T("补全浏览器设置", "Fix browser settings"), Script = RepoScript("browsers_fix.ps1"),
                 Args = "-AppData " + Quote(appData), Elevated = true,
-                Running = L.T("正在为 Chrome、Edge 和 Firefox 设置 WebRTC 限制，并关闭它们自带的安全 DNS…", "Setting the WebRTC limits for Chrome, Edge and Firefox, and turning their own secure DNS off…"),
+                Running = L.T("正在为 Chrome、Edge 和 Firefox 设置 WebRTC 限制，关闭它们自带的安全 DNS，并关闭 Chrome、Edge 的 QUIC…", "Setting the WebRTC limits for Chrome, Edge and Firefox, turning their own secure DNS off, and QUIC off in Chrome and Edge…"),
                 Success = L.T("浏览器设置已补全。已打开的浏览器需要重启后生效。", "The browser settings are in place. Browsers already open need a restart first."),
                 Failure = L.T("未完成，请查看日志中的 FAIL 行。", "It did not finish; see the FAIL lines in the log."),
             };

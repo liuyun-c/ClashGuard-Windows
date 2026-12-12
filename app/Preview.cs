@@ -180,7 +180,7 @@ namespace ExitLock
         }
 
         /// <summary>
-        /// ExitLock.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|udpunsure|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|vergestrict|vergeold|vergequit|helpers|gate|gatemissing|tzbeijing|tzdiff|tzmatch|location|browsersmissing|builtin|builtindown|client|clientquit]
+        /// ExitLock.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|udpunsure|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown|vergeclosed|vergestrict|vergeold|vergequit|helpers|gate|gatemissing|tzbeijing|tzdiff|tzmatch|location|browsersmissing|quicmissing|builtin|builtindown|client|clientquit]
         /// [WxH] [page] [arg]: the window at that client size in 96-DPI pixels (default 1140x800; narrower than 940
         /// shrinks the side bar to icons, and a narrow overview stacks in one column), showing page:
         /// overview (default), ipsuper|ippure|netcoffee (loads the real site; arg = milliseconds to wait,
@@ -200,7 +200,7 @@ namespace ExitLock
                 ServiceInstalled = true, ServiceRunning = true, ClientRunning = true,
                 WatchdogLast = DateTime.Now.AddSeconds(-40), OtherOutboundAllow = 0, ChromeWebRtc = "disable_non_proxied_udp",
                 EdgeWebRtc = "disable_non_proxied_udp", ChromeInstalled = true, EdgeInstalled = true, FirefoxProfiles = 1, FirefoxRelayOnly = 1,
-                ChromeDoh = "off", EdgeDoh = "off", FirefoxTrrOff = 1,
+                ChromeDoh = "off", EdgeDoh = "off", FirefoxTrrOff = 1, ChromeQuic = "0", EdgeQuic = "0",
                 DirectApps = new System.Collections.Generic.List<string> { @"C:\Program Files\ToDesk\ToDesk.exe", @"D:\Steam\steam.exe" },
             };
             DirectApps.PreviewNames = new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -276,6 +276,7 @@ namespace ExitLock
                 case "new":
                     l.Deployed = false; l.RestoreAvailable = false; l.Wfp = new ExitLockWfp.State { Known = true, Slots = 22 }; l.WatchdogLast = null;
                     l.DirectApps.Clear(); l.ChromeWebRtc = l.EdgeWebRtc = null; l.FirefoxRelayOnly = 0; l.ChromeDoh = l.EdgeDoh = null; l.FirefoxTrrOff = 0;
+                    l.ChromeQuic = l.EdgeQuic = null;
                     break;
                 case "bad": x.Overseas = new ExitInfo { Ok = false, Error = "超时" }; streak = 2; l.TunUp = false; break;
                 case "leak": x.Overseas = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "中国 上海 电信", Country = "CN" }; break;
@@ -298,9 +299,11 @@ namespace ExitLock
                 case "risky": x.Trust.Score = 18; x.Trust.Vpn = true; x.Trust.Abuser = true; x.Trust.Residential = false; x.Trust.Datacenter = true; break;
                 case "checking": x.Udp = null; x.Claude = null; x.ChatGpt = null; x.Gemini = null; x.Pure = null; x.Type = null; x.Trust = null; x.Dns = null; break;
                 case "dnsleak": x.Dns.Servers.Add(new DnsServer { Ip = "198.51.100.53", Country = "CN", CountryName = "China", Org = "Example Telecom" }); break;
-                // Chrome's WebRTC and secure DNS policies missing (Edge's and Firefox's in place): 补全浏览器设置
-                case "browsersmissing": l.ChromeWebRtc = null; l.ChromeDoh = null; break;
-                case "nopolicy": l.ChromeWebRtc = null; l.EdgeWebRtc = null; l.FirefoxRelayOnly = 0; l.ChromeDoh = l.EdgeDoh = null; l.FirefoxTrrOff = 0; x.Dns.FakeIp = false; x.Dns.FakeIpAnswer = "93.184.215.14"; break;
+                // Chrome's WebRTC, secure DNS and QUIC policies missing (Edge's and Firefox's in place): 补全浏览器设置
+                case "browsersmissing": l.ChromeWebRtc = null; l.ChromeDoh = null; l.ChromeQuic = null; break;
+                // Only QuicAllowed missing (an install from before it): the row stays green, with 补全浏览器设置
+                case "quicmissing": l.ChromeQuic = l.EdgeQuic = null; break;
+                case "nopolicy": l.ChromeWebRtc = null; l.EdgeWebRtc = null; l.FirefoxRelayOnly = 0; l.ChromeDoh = l.EdgeDoh = null; l.FirefoxTrrOff = 0; l.ChromeQuic = l.EdgeQuic = null; x.Dns.FakeIp = false; x.Dns.FakeIpAnswer = "93.184.215.14"; break;
                 // Other accounts can change the program folder (设置 → 程序文件夹权限, and the overview's advice).
                 case "folder": l.Folder = new FolderAcl.Result { Dir = @"D:\ExitLock", Writers = { @"NT AUTHORITY\Authenticated Users" } }; break;
                 case "folderok": l.Folder = new FolderAcl.Result { Dir = @"D:\ExitLock" }; break;

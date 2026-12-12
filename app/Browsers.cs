@@ -10,13 +10,17 @@ namespace ExitLock
 {
     /// <summary>
     /// The browsers' WebRTC settings deploy.ps1 makes (scripts\browsers.ps1): the Chrome and
-    /// Edge policies, and relay_only in user.js of every Firefox profile. Only reads.
+    /// Edge policies (WebRTC, DnsOverHttpsMode, QuicAllowed), and relay_only in user.js of every
+    /// Firefox profile. Only reads.
     /// </summary>
     static class Browsers
     {
         public const string Wanted = "disable_non_proxied_udp";
         // DnsOverHttpsMode: the browser's own secure DNS off, so names go through Windows to the core.
         public const string DohWanted = "off";
+        // QuicAllowed (DWORD) 0: no QUIC. The profile rejects overseas UDP, so with QUIC on Chrome and
+        // Edge first wait for it to fail before they use TCP. Policy() reads the DWORD as "0".
+        public const string QuicWanted = "0";
 
         static readonly Regex RelayOnly = new Regex(@"user_pref\(\s*""media\.peerconnection\.ice\.relay_only""\s*,\s*true\s*\)", RegexOptions.Compiled);
         static readonly Regex TrrOff = new Regex(@"user_pref\(\s*""network\.trr\.mode""\s*,\s*5\s*\)", RegexOptions.Compiled);
@@ -39,6 +43,8 @@ namespace ExitLock
         public static string Edge { get { return Policy(@"SOFTWARE\Policies\Microsoft\Edge", "WebRtcLocalhostIpHandling"); } }
         public static string ChromeDoh { get { return Policy(@"SOFTWARE\Policies\Google\Chrome", "DnsOverHttpsMode"); } }
         public static string EdgeDoh { get { return Policy(@"SOFTWARE\Policies\Microsoft\Edge", "DnsOverHttpsMode"); } }
+        public static string ChromeQuic { get { return Policy(@"SOFTWARE\Policies\Google\Chrome", "QuicAllowed"); } }
+        public static string EdgeQuic { get { return Policy(@"SOFTWARE\Policies\Microsoft\Edge", "QuicAllowed"); } }
 
         /// <summary>Chrome or Edge is installed (App Paths, machine or user).</summary>
         public static bool Installed(string exe)

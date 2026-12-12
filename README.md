@@ -97,7 +97,7 @@ ExitLock 是 Windows 上的防泄漏工具，配合 [Mihomo](https://github.com/
 
 - DNS：系统 DNS 由 Clash 接管（fake-ip），域名交给代理在出口一侧解析；节点自身的域名也用加密 DNS（DoH）解析；托盘程序每 30 分钟做一次端到端的 DNS 泄漏测试。
 - 域名嗅探：浏览器自带的安全 DNS、写死 IP 的程序等绕过 fake-ip 的连接，内核从 TLS / HTTP / QUIC 握手中读出域名再匹配规则，Claude、ChatGPT、Gemini 的规则与出口守卫、省流和国内直连对它们同样生效；部署时还会关闭 Chrome、Edge 和 Firefox 自带的安全 DNS。旧配置打开「管理节点」保存一次即可补上嗅探设置。
-- WebRTC / QUIC：去海外的 UDP 一律拒绝（浏览器会自动改用 TCP）；Chrome、Edge 设置只经代理发送 UDP 的策略，Firefox 设置 WebRTC 只经中继服务器；托盘程序每 5 分钟用 STUN 服务器实测一次；概览页显示各浏览器的设置（都已就位时合为一行，逐个浏览器的情况在该行的提示中），有浏览器缺少设置时提供「补全浏览器设置」，只重做这一步（需要管理员确认，保护不中断）。
+- WebRTC / QUIC：去海外的 UDP 一律拒绝（浏览器会自动改用 TCP）；Chrome、Edge 设置只经代理发送 UDP 的策略，并关闭 QUIC（`QuicAllowed=0`：否则浏览器会先尝试 QUIC，等它失败后才改用 TCP，网页打开明显变慢），Firefox 设置 WebRTC 只经中继服务器；托盘程序每 5 分钟用 STUN 服务器实测一次；概览页显示各浏览器的设置（都已就位时合为一行，逐个浏览器的情况在该行的提示中），有浏览器缺少设置时提供「补全浏览器设置」，只重做这一步（需要管理员确认，保护不中断）。
 - IPv6：Clash 关闭 IPv6，断网保护同时拦截 IPv6 出站。
 - 定位：网站获得定位权限后可读取 Windows 依据附近 Wi-Fi 得出的真实位置，代理无法隐藏；概览页检查 Windows 定位服务和 Chrome、Edge、Firefox 的定位设置，开着时提供「关闭定位」。
 
@@ -189,7 +189,7 @@ ExitLock 是 Windows 上的防泄漏工具，配合 [Mihomo](https://github.com/
 
 | 内核 | 说明 |
 |---|---|
-| 内置内核（默认） | 无需安装其他代理软件。发布包附带 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核（`core\exitlock-mihomo.exe`，ARM 版 Windows 使用 `core\arm64\` 中的 arm64 版本，GPL-3.0），部署时安装到 `C:\Program Files\ExitLock\core`，由计划任务 ExitLockCore 在开机时以系统身份运行，虚拟网卡名为 ExitLock，配置在 `C:\ProgramData\ExitLock\core`。节点在「管理节点」中维护。「设置 → 代理内核」中可以重启内核、检查内核更新：新版本从 MetaCubeX/mihomo 的 GitHub 发布页下载，核对 SHA-256 并用新内核校验配置后才替换，失败时保留原内核。|
+| 内置内核（默认） | 无需安装其他代理软件。发布包附带 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核（`core\exitlock-mihomo.exe`，ARM 版 Windows 使用 `core\arm64\` 中的 arm64 版本，GPL-3.0），部署时安装到 `C:\Program Files\ExitLock\core`，由计划任务 ExitLockCore 在开机时以系统身份运行，虚拟网卡名为 ExitLock，配置在 `C:\ProgramData\ExitLock\core`。节点在「管理节点」中维护。内核配置另加 `tcp-concurrent: true`（同时连接域名解析出的各个地址，用最先连上的）和虚拟网卡的 `mtu: 1500`（与 Clash Verge 相同；Mihomo 默认为 9000），节点配置中自己设置了的以其为准。「设置 → 代理内核」中可以重启内核、检查内核更新：新版本从 MetaCubeX/mihomo 的 GitHub 发布页下载，核对 SHA-256 并用新内核校验配置后才替换，失败时保留原内核。|
 | Clash Verge Rev | ExitLock 把分流配置写入 Clash Verge，由 Clash Verge 服务运行内核。支持全部功能，包括破坏性验收和 Clash Verge 更新后的自动验收。 |
 | 其他客户端 | Mihomo Party、FlClash、Clash Nyanpasu 等使用 Mihomo 内核的客户端。部署前打开该客户端并开启虚拟网卡（TUN）模式，向导识别其内核后，断网保护只放行这个内核。节点和分流规则在该客户端中管理，ExitLock 不修改其配置，向导跳过「连接方式」和「节点信息」。破坏性验收仅支持 Clash Verge Rev。 |
 
@@ -294,7 +294,7 @@ ExitLock 常驻系统托盘，盾牌图标的颜色表示当前状态：
 | 普通 6 | 6 | 直接访问 1.1.1.1 同样从海外出口发出 |
 | 普通 7 | 7 | 断网保护的安装日志没有失败，保护未被关闭 |
 | 普通 8 | 8 | WFP 过滤规则及开机副本全部就位（包括直连程序的放行规则）；绑定物理网卡、绕过 TUN 的连接被拦截；自愈任务正常 |
-| 普通 9 | 12 | 海外 UDP（WebRTC、QUIC）不会以真实 IP 发出；Chrome、Edge 的 WebRTC 策略和 Firefox 的中继设置已就位 |
+| 普通 9 | 12 | 海外 UDP（WebRTC、QUIC）不会以真实 IP 发出；Chrome、Edge 的 WebRTC 策略、`QuicAllowed=0` 和 Firefox 的中继设置已就位 |
 | 破坏性 1 | 9 | 出口失效时，海外访问失败、国内正常，不会回落直连 |
 | 破坏性 2 | 10 | 停止代理服务（TUN 消失）后，普通程序无法联网 |
 | 破坏性 3 | 11 | 退出 Clash Verge 界面后，服务模式下内核与 TUN 仍在，流量仍经代理 |
@@ -330,7 +330,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ExitLock\r
 | Windows 筛选平台 | ExitLock 子层和其中的 22 条持久过滤规则，另有 22 条开机副本；设置了直连程序时再加 4 条放行规则及其开机副本。为生成拦截记录，网络事件收集（`FWPM_ENGINE_COLLECT_NET_EVENTS`，Windows 默认开启）若被关闭，自愈任务会将其开启，恢复到部署前时再关闭 |
 | 计划任务 | `ExitLock`（每分钟）、`ExitLockRepair`（每 5 分钟及开机时），以 SYSTEM 身份运行；使用内置内核时另有 `ExitLockCore` |
 | Clash Verge | 配置 `guard` 设为当前；TUN、服务模式、开机自启开启；DNS 覆写、IPv6 关闭 |
-| 注册表 | Chrome 策略 `WebRtcIPHandling`、Edge 策略 `WebRtcLocalhostIpHandling`，两者的 `DnsOverHttpsMode=off`；Clash Verge 与 ExitLock 的开机自启 |
+| 注册表 | Chrome 策略 `WebRtcIPHandling`、Edge 策略 `WebRtcLocalhostIpHandling`，两者的 `DnsOverHttpsMode=off` 和 `QuicAllowed=0`（关闭 QUIC；部署前的值记在备份的 `state.json`，恢复到部署前时还原，WebRTC 策略则保留）；Clash Verge 与 ExitLock 的开机自启 |
 | Firefox | 每个配置文件的 `user.js` 末尾加一段 `media.peerconnection.ice.relay_only` 和 `network.trr.mode=5`（以 ExitLock 注释标记，保留文件中原有的内容） |
 | 「补全浏览器设置」（WebRTC 一行下，浏览器缺少设置时） | 与开启保护时的浏览器设置相同：重新写入上面的 Chrome、Edge 策略和 Firefox `user.js` 中的那一段，不改其他设置；日志在 `C:\Program Files\ExitLock\browsers.log` |
 | 「关闭定位」（定位一行下，定位开着时） | Chrome、Edge 策略 `DefaultGeolocationSetting=2`；Windows 定位 `HKLM\...\CapabilityAccessManager\ConsentStore\location` 的 `Value=Deny`（与「设置 → 隐私和安全性 → 定位」是同一个开关，可在那里重新打开）；Firefox 每个配置文件的 `user.js` 另加一段 `geo.enabled=false`。改动前的设置记在 `C:\Program Files\ExitLock\location-before.json`，恢复到部署前时还原浏览器的设置，Windows 的开关留给你自己决定 |

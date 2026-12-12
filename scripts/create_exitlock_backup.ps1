@@ -37,6 +37,14 @@ if (Test-Path -LiteralPath $vergeCfg) {
     Write-Output 'Clash Verge config not present; skipping its backup'
 }
 
+# Chrome's or Edge's QuicAllowed policy (DWORD) as it is now: the number, or $null when not set.
+function Get-QuicAllowed([string]$Key) {
+    if (-not (Test-Path -LiteralPath $Key)) { return $null }
+    $v = (Get-Item -LiteralPath $Key).GetValue('QuicAllowed', $null)
+    if ($null -eq $v) { return $null }
+    return [int]$v
+}
+
 # Record original state for restore
 $state = [ordered]@{
     timestamp     = $stamp
@@ -51,6 +59,12 @@ $state = [ordered]@{
         Select-Object WebRtcIPHandling
     edgePolicy    = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -ErrorAction SilentlyContinue |
         Select-Object WebRtcLocalhostIpHandling
+    # Always written, null included (not set): restore.ps1 then tells 'not set before' from a backup
+    # made before this record existed. deploy.ps1 sets QuicAllowed=0 after this backup.
+    quicAllowed   = [ordered]@{
+        chrome = (Get-QuicAllowed 'HKLM:\SOFTWARE\Policies\Google\Chrome')
+        edge   = (Get-QuicAllowed 'HKLM:\SOFTWARE\Policies\Microsoft\Edge')
+    }
     adapters      = Get-NetAdapter |
         Select-Object Name, InterfaceDescription, Status, ifIndex
     processes     = Get-Process -ErrorAction SilentlyContinue |
@@ -255,6 +269,25 @@ netsh winhttp reset proxy | Out-Null
 if ($state.chromePolicy -and $state.chromePolicy.WebRtcIPHandling) {
     New-Item -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Force | Out-Null
     Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name WebRtcIPHandling -Value $state.chromePolicy.WebRtcIPHandling
+}
+
+# 6b. Chrome's and Edge's QuicAllowed (ExitLock sets 0) as recorded: the value back, or removed
+#     when it was not set. A backup from before this record changes nothing here.
+if ($state.PSObject.Properties['quicAllowed']) {
+    foreach ($q in @(
+            @{ Key = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; Value = $state.quicAllowed.chrome },
+            @{ Key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; Value = $state.quicAllowed.edge })) {
+        try {
+            if ($null -eq $q.Value) {
+                if ((Test-Path -LiteralPath $q.Key) -and $null -ne (Get-Item -LiteralPath $q.Key).GetValue('QuicAllowed', $null)) {
+                    Remove-ItemProperty -Path $q.Key -Name 'QuicAllowed' -ErrorAction Stop
+                }
+            } else {
+                if (-not (Test-Path -LiteralPath $q.Key)) { New-Item -Path $q.Key -Force | Out-Null }
+                Set-ItemProperty -Path $q.Key -Name 'QuicAllowed' -Value ([int]$q.Value) -Type DWord -ErrorAction Stop
+            }
+        } catch { Log ('WARN: QuicAllowed not put back: ' + $_) }
+    }
 }
 
 if (-not $hasV2) {

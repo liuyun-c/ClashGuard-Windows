@@ -13,6 +13,11 @@
 # DIRECT) apply; with a browser's own DoH it would only see addresses. The lookups still leave
 # encrypted: the core resolves overseas names over DoH through the exit.
 #
+# Chrome and Edge also get QuicAllowed=0 (DWORD): QUIC (HTTP/3) is UDP, and the profile rejects
+# overseas UDP, so with QUIC on the browsers first try it, wait for it to fail, and only then fall
+# back to TCP, which makes pages slow to open. With the policy they use TCP from the start.
+# Firefox is left as it is (no machine policy here; it falls back the same way).
+#
 # Location (location_off.ps1, the tray's turn-location-off button; restore.ps1 takes it back): Firefox
 # gets a second block of its own in user.js, geo.enabled=false, so no site can ask it for the
 # location. Its markers differ from the WebRTC block's, so each function leaves the other block alone.
@@ -140,6 +145,7 @@ function Remove-FirefoxGeoOff([string]$ProfileDir) {
 }
 
 # Sets all three; returns one line per browser for the log. Chrome and Edge need admin.
+# Chrome and Edge: WebRTC, DnsOverHttpsMode and QuicAllowed policies; Firefox: user.js.
 function Set-BrowserWebRtc([string]$AppData) {
     $out = @()
     foreach ($p in @(
@@ -150,7 +156,8 @@ function Set-BrowserWebRtc([string]$AppData) {
         if (-not (Test-Path -LiteralPath $p.Key)) { New-Item -Path $p.Key -Force | Out-Null }
         Set-ItemProperty -Path $p.Key -Name $p.Name -Value 'disable_non_proxied_udp' -Type String
         Set-ItemProperty -Path $p.Key -Name 'DnsOverHttpsMode' -Value 'off' -Type String
-        $out += ($p.Browser + ' policy ' + $p.Name + '=disable_non_proxied_udp, DnsOverHttpsMode=off (restart ' + $p.Browser + ' to apply)')
+        Set-ItemProperty -Path $p.Key -Name 'QuicAllowed' -Value 0 -Type DWord
+        $out += ($p.Browser + ' policy ' + $p.Name + '=disable_non_proxied_udp, DnsOverHttpsMode=off, QuicAllowed=0 (restart ' + $p.Browser + ' to apply)')
     }
     $profiles = @(Get-FirefoxProfiles $AppData)
     if ($profiles.Count -eq 0) {

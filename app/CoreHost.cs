@@ -351,6 +351,9 @@ namespace ExitLock
         /// The built-in core's config: the profile (as 管理节点 writes it) with what the core needs on its
         /// own over it: the proxy port, its API on 127.0.0.1 with a secret, the chosen nodes kept across
         /// restarts, geo databases from a mirror reachable in China (updated weekly), and its own TUN adapter's name.
+        /// Two speed defaults unless the profile sets them itself: tcp-concurrent (see <see cref="WithTcpConcurrent"/>)
+        /// and the TUN's mtu 1500 (mihomo's own default is 9000; Clash Verge uses 1500 too: packets the
+        /// adapter takes in fit the real network's, instead of being split or dropped on the way).
         /// </summary>
         const string ComposedHeader = "# ExitLock built-in core:";
 
@@ -379,6 +382,10 @@ namespace ExitLock
             sb.Append("external-controller: 127.0.0.1:").Append(BuiltinControllerPort).Append('\n');
             sb.Append("secret: '").Append(secret).Append("'\n");
             sb.Append("unified-delay: true\n");
+            // the profile's own tcp-concurrent, here so a composed config composes to itself; else on
+            KeyValuePair<string, List<string>> tcp = blocks.Skip(1).FirstOrDefault(b => b.Key == "tcp-concurrent");
+            if (tcp.Value != null) foreach (string l in tcp.Value) sb.Append(l).Append('\n');
+            else sb.Append("tcp-concurrent: true\n");
             // Not store-fake-ip: see WithoutStoredFakeIp.
             sb.Append("profile:\n  store-selected: true\n");
             sb.Append("geodata-mode: false\n");
@@ -393,19 +400,21 @@ namespace ExitLock
             bool tun = false;
             foreach (KeyValuePair<string, List<string>> b in blocks.Skip(1))
             {
-                if (BuiltinKeys.Contains(b.Key)) continue;
+                if (BuiltinKeys.Contains(b.Key) || b.Key == "tcp-concurrent") continue;
                 if (b.Key == "tun")
                 {
                     tun = true;
                     sb.Append(b.Value[0]).Append('\n');
                     sb.Append("  device: ").Append(BuiltinTun).Append('\n');
+                    // a user's own mtu stays (where it is)
+                    if (!b.Value.Skip(1).Any(l => Regex.IsMatch(l, @"^\s+mtu\s*:"))) sb.Append("  mtu: 1500\n");
                     foreach (string l in b.Value.Skip(1)) if (!Regex.IsMatch(l, @"^\s+device:")) sb.Append(l).Append('\n');
                     continue;
                 }
                 foreach (string l in b.Value) sb.Append(l).Append('\n');
             }
             if (!tun)
-                sb.Append("tun:\n  device: ").Append(BuiltinTun).Append("\n  enable: true\n  stack: mixed\n  auto-route: true\n  strict-route: true\n  auto-detect-interface: true\n  dns-hijack:\n    - any:53\n");
+                sb.Append("tun:\n  device: ").Append(BuiltinTun).Append("\n  mtu: 1500\n  enable: true\n  stack: mixed\n  auto-route: true\n  strict-route: true\n  auto-detect-interface: true\n  dns-hijack:\n    - any:53\n");
             return Regex.Replace(sb.ToString(), @"\n{3,}", "\n\n");
         }
 
@@ -423,27 +432,52 @@ namespace ExitLock
         }
 
         /// <summary>
-        /// At start: takes store-fake-ip out of the built-in core's config (see <see cref="WithoutStoredFakeIp"/>)
-        /// and has the core load it. The TUN, the kill switch and the chosen nodes stay as they are.
+        /// A composed config with tcp-concurrent: true after unified-delay, where <see cref="ComposeBuiltin"/>
+        /// puts it, when it has no tcp-concurrent of its own (configs composed by earlier versions have none). The core then
+        /// dials every address a name resolves to at once and keeps the first that connects, instead of one
+        /// after another, each waiting for the last to time out. Other text is unchanged; a config not
+        /// composed by ExitLock, or without that unified-delay line, is returned as it is.
+        /// </summary>
+        public static string WithTcpConcurrent(string config)
+        {
+            if (config == null || !(config.StartsWith(ComposedHeader, StringComparison.Ordinal) || config.StartsWith(Legacy.ComposedHeader, StringComparison.Ordinal)))
+                return config;
+            if (Regex.IsMatch(config, @"(?m)^tcp-concurrent\s*:")) return config;
+            return new Regex(@"(?m)^(unified-delay: true(\r?\n))").Replace(config, "${1}tcp-concurrent: true${2}", 1);
+        }
+
+        /// <summary>
+        /// At start: takes store-fake-ip out of the built-in core's config (see <see cref="WithoutStoredFakeIp"/>),
+        /// adds tcp-concurrent to it (see <see cref="WithTcpConcurrent"/>), and has the core load it. The TUN,
+        /// the kill switch and the chosen nodes stay as they are. Not the TUN's mtu: on a reload the core
+        /// makes its TUN adapter anew when the tun section changed, which would cut every connection at
+        /// an arbitrary start (after an update too), and any later reload (ResidentialHttp) would do the
+        /// same if it were only written here. The mtu comes with the next composition instead (管理节点 →
+        /// 保存并生效, turning protection on), which the user starts.
         /// </summary>
         public static void DropStoredFakeIp()
         {
             try
             {
                 if (!Current.IsBuiltin || !File.Exists(BuiltinConfigPath)) return;
+                bool fakeIp, tcp;
                 lock (ConfigGate)
                 {
                     string text = File.ReadAllText(BuiltinConfigPath, Encoding.UTF8);
-                    string fixedText = WithoutStoredFakeIp(text);
+                    string noFakeIp = WithoutStoredFakeIp(text);
+                    string fixedText = WithTcpConcurrent(noFakeIp);
+                    fakeIp = noFakeIp != text;
+                    tcp = fixedText != noFakeIp;
                     if (fixedText == text) return;
                     string tmp = BuiltinConfigPath + ".new";
                     File.WriteAllText(tmp, fixedText, new UTF8Encoding(false));
                     File.Replace(tmp, BuiltinConfigPath, null);
                 }
                 string err = ExitLock.Verge.ReloadConfig(BuiltinConfigPath);
-                App.Log("built-in core: store-fake-ip taken out of its config" + (err == null ? ", reloaded" : "; reload: " + err));
+                App.Log("built-in core: " + (fakeIp ? "store-fake-ip taken out of its config" : "") + (fakeIp && tcp ? ", " : "") +
+                        (tcp ? "tcp-concurrent added to its config" : "") + (err == null ? ", reloaded" : "; reload: " + err));
             }
-            catch (Exception e) { App.Log("built-in core: store-fake-ip not taken out: " + e.Message); }
+            catch (Exception e) { App.Log("built-in core: config not updated at start: " + e.Message); }
         }
 
         /// <summary>
