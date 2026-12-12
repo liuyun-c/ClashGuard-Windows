@@ -750,6 +750,15 @@ namespace ExitLock
         // (its page would also send the domestic IP, which this never does).
         const string IpTrustUrl = "https://ip.net.coffee/api/iprisk/";
 
+        /// <summary>
+        /// The hosts the exit checks ask. A rule must not send them around the exit they check, so the
+        /// subscription rules (ProfileEditor.SetSubscriptionRoutes) leave them out.
+        /// </summary>
+        internal static string[] CheckHosts
+        {
+            get { return new[] { DomesticUrl, OverseasUrl, OverseasFallbackUrl, IpTypeUrl, IpPureUrl, IpTrustUrl }.Select(u => new Uri(u).Host.ToLowerInvariant()).ToArray(); }
+        }
+
         /// <param name="slow">also ask STUN servers and the AI services (in parallel with the web checks)</param>
         /// <param name="known">the last type lookup; reused while the overseas IP stays the same</param>
         /// <param name="knownPure">the last IPPure lookup; reused the same way</param>

@@ -27,7 +27,11 @@ namespace ExitLock
                    t.IndexOfAny(new[] { ' ', '\n', '\t' }) < 0;
         }
 
-        /// <summary>The subscription's text (network; throws on failure). Through the TUN, like every other check.</summary>
+        /// <summary>
+        /// The subscription's text (network; throws on failure). Through the TUN, like every other check;
+        /// the profile sends the subscription hosts to the jump group alone (ProfileEditor.SetSubscriptionRoutes,
+        /// written by 管理节点): no residential traffic, and it still works while only the residential is down.
+        /// </summary>
         public static string Fetch(string url)
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
@@ -201,6 +205,31 @@ namespace ExitLock
         {
             foreach (SubscriptionEntry s in subs)
                 s.Nodes = s.Nodes.Where(n => ed.Jumps.Any(j => j.Name == n.Key && j.IsProxy && !j.Dead && !j.Auto)).ToList();
+        }
+
+        /// <summary>
+        /// The hosts of the subscriptions that still have a jump in <paramref name="ed"/>, in order, each
+        /// once: <paramref name="pending"/> (imported or refreshed, not saved yet) over <paramref name="stored"/>,
+        /// by address, as <see cref="Merge"/> does. Nothing is changed. For <see cref="ProfileEditor.SetSubscriptionRoutes"/>.
+        /// </summary>
+        public static List<string> Hosts(IEnumerable<SubscriptionEntry> stored, IEnumerable<SubscriptionEntry> pending, ProfileEditor ed)
+        {
+            var byUrl = new Dictionary<string, SubscriptionEntry>(StringComparer.Ordinal);
+            var order = new List<string>();
+            foreach (SubscriptionEntry s in (stored ?? new SubscriptionEntry[0]).Concat(pending ?? new SubscriptionEntry[0]))
+            {
+                if (!byUrl.ContainsKey(s.Url)) order.Add(s.Url);
+                byUrl[s.Url] = s;
+            }
+            var hosts = new List<string>();
+            foreach (string url in order)
+            {
+                SubscriptionEntry s = byUrl[url];
+                if (!s.Nodes.Any(n => ed.Jumps.Any(j => j.Name == n.Key && j.IsProxy && !j.Dead && !j.Auto))) continue;
+                string h = s.Host;
+                if (!hosts.Contains(h, StringComparer.OrdinalIgnoreCase)) hosts.Add(h);
+            }
+            return hosts;
         }
 
         /// <summary>

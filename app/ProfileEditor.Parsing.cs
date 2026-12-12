@@ -17,6 +17,7 @@ namespace ExitLock
         {
             Problem = null; JumpProblem = null; Chain = false; JumpOnlyOption = false; UdpGuardMissing = false; SnifferMissing = false;
             SaverOn = false; _saverLines.Clear();
+            _subLines.Clear(); _subRuleLines.Clear(); SubscriptionRoutes.Clear();
             AiGroups = new List<AiGroupInfo>();
             ExitGroup = JumpGroup = RouteTarget = ExitName = ExitHost = ExitUser = AutoJumpGroup = null;
             ExitPort = 0;
@@ -53,6 +54,7 @@ namespace ExitLock
                 _rules.Add(Scalar(l.Substring(ind + 1)));
             }
             if (_rules.Count == 0) { Problem = L.T("rules 段为空", "The rules section is empty"); return; }
+            FindSubscriptionLines(re);
             UdpGuardMissing = !_rules.Any(IsUdpReject);
             SnifferMissing = !_lines.Any(l => Regex.IsMatch(l, @"^sniffer\s*:"));
 
@@ -185,6 +187,7 @@ namespace ExitLock
             {
                 string[] parts = _rules[i].Split(',');
                 if (parts.Length < 3 || parts[2].Trim() != RouteTarget) continue;
+                if (_subRuleLines.Contains(_ruleLines[i])) continue; // a subscription address (ExitLock's own block), not a residential
                 string kind = parts[0].Trim().ToUpperInvariant(), val = parts[1].Trim();
                 string host = null;
                 if (kind == "IP-CIDR" && val.EndsWith("/32", StringComparison.Ordinal)) host = val.Substring(0, val.Length - 3);

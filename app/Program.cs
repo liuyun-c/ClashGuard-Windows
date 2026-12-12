@@ -342,6 +342,8 @@ namespace ExitLock
                     else if (k == "saver") { if (v == "0") ed.RemoveSaver(); else ed.AddSaver(); }
                     else if (k == "ai-gate" || k == "claude-gate") ed.AddAiGates();
                     else if (k == "auto-jump") { if (v == "0") ed.RemoveAutoJump(); else ed.AddAutoJump(); }
+                    // the subscription addresses (space-separated URLs; none: no subscription left), as 管理节点 saves them
+                    else if (k == "subs") ed.SetSubscriptionRoutes(v.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(u => new SubscriptionEntry { Url = u }.Host));
                     else if (k == "move-jump")
                     {
                         int c = v.LastIndexOf(':');
@@ -367,6 +369,7 @@ namespace ExitLock
                 sb.AppendLine("udpGuard=" + (ed.UdpGuardMissing ? "missing" : "ok"));
                 sb.AppendLine("sniffer=" + (ed.SnifferMissing ? "missing" : "ok"));
                 sb.AppendLine("saver=" + (ed.SaverOn ? "on" : "off"));
+                sb.AppendLine("subRoutes=" + string.Join(",", ed.SubscriptionRoutes.Select(Mask)));
                 sb.AppendLine("claudeGroup=" + (ed.ClaudeGroup ?? "") + (ed.AiGroups.Count > 0 && ed.AiGroups[0].Missing ? " missing" : ""));
                 sb.AppendLine("aiGroups=" + string.Join(",", ed.AiGroups.Select(a => a.Service.Id + ":" + (a.Group ?? (a.Missing ? (a.NoRules ? "norules" : "missing") : "")))));
                 sb.AppendLine("auto=" + (ed.AutoJumpGroup ?? "") + (ed.AutoJumpGroup != null ? "(" + ed.Jumps.First(j => j.Auto).Type + ":" + string.Join(",", ed.AutoJumpMembers) + ")" : ""));
@@ -684,6 +687,20 @@ namespace ExitLock
             synced.RemoveJump("HK 01");
             SubscriptionSync.Prune(stored, synced);
             check(stored[0].Nodes.Count == 2 && !stored[0].Nodes.Any(n => n.Key == "HK 01"), "prune");
+            // 订阅地址: the hosts of the subscriptions that still have a jump in the profile, each once, what is
+            // pending over what is stored; the profile's rules for them go to the jump group, written once
+            var noJump = new SubscriptionEntry { Url = "https://gone.example.org/x" };
+            noJump.Nodes.Add(new KeyValuePair<string, string>("No Such Jump", "No Such Jump"));
+            var sameHost = new SubscriptionEntry { Url = "https://SUB.example.com/other", Nodes = new List<KeyValuePair<string, string>>(stored[0].Nodes) };
+            List<string> subHosts = SubscriptionSync.Hosts(new[] { stored[0], noJump, sameHost }, new SubscriptionEntry[0], synced);
+            check(subHosts.Count == 1 && subHosts[0] == "sub.example.com", "subscription hosts " + string.Join(",", subHosts));
+            check(SubscriptionSync.Hosts(new[] { stored[0] }, new[] { new SubscriptionEntry { Url = stored[0].Url } }, synced).Count == 0 &&
+                  SubscriptionSync.Hosts(new SubscriptionEntry[0], new[] { stored[0] }, synced).Count == 1, "subscription hosts, pending over stored");
+            bool subAdded = synced.SetSubscriptionRoutes(subHosts);
+            string rulesText = synced.ToText();
+            check(subAdded && !synced.SetSubscriptionRoutes(subHosts) && synced.ToText() == rulesText &&
+                  Regex.Matches(rulesText, "(?m)^  - DOMAIN,sub\\.example\\.com,Jump " + Regex.Escape(ProfileEditor.SubscriptionMark) + "\\r?$").Count == 1 &&
+                  synced.SubscriptionRoutes.SequenceEqual(subHosts) && !synced.Routes.Any(r => r.Host == "sub.example.com"), "subscription rules written once");
             // 切换内核: ExitLock's own profile carries over to the new core; another config never does
             BackupContent carried = WizardForm.Carried(new UTF8Encoding(false).GetString(ed.ToBytes()));
             check(carried != null && carried.Editor().Jumps.Count(j => j.IsProxy && !j.Dead) == before + 6, "carried over");

@@ -791,12 +791,11 @@ namespace ExitLock
         /// click opens 管理节点, which makes the changes (pending) for 保存并生效. While protected, and
         /// also while only the overseas exit is down: a jump whose password the provider changed is
         /// exactly what takes it down, and what the subscription would tell.
-        /// The download goes through the TUN and the profile's rules like any other request: most
-        /// subscription hosts match the overseas rules (jump and residential), so with the exit down it
-        /// gets through only when the host is reached another way (a domestic or DIRECT rule, or a
-        /// jump that still works when the residential is what failed). A rule that sends the
-        /// subscription hosts through the jump group alone would need a profile change in 管理节点
-        /// (saved by the user); that is not done here.
+        /// The download goes through the TUN and the profile's rules like any other request. 管理节点
+        /// writes a rule per subscription host to the jump group (ProfileEditor.SetSubscriptionRoutes),
+        /// so it needs a working jump only, not the residential, and uses no residential traffic. A
+        /// profile saved before those rules gets them as a pending change the next time 管理节点 opens
+        /// (the profile is not written from here); until then the host falls to the overseas rules.
         /// </summary>
         void CheckSubscriptions()
         {

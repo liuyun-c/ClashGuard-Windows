@@ -654,12 +654,27 @@ namespace ExitLock
                 try { _ed.AddAiGates(); }
                 catch (Exception e) { App.Log("ai gate groups: " + e.Message); }
             }
+            // A profile saved before the subscription rules (or with other subscriptions): their hosts
+            // through the jump only (pending too, saved with 保存并生效).
+            SyncSubscriptionRoutes();
             SetHint(_hintJump, null, "");
             SetHint(_hintExit, null, "");
             SetHint(_hintRoute, null, "");
             Render();
             QueryLive();
             RefreshSubscriptions();
+        }
+
+        /// <summary>
+        /// The subscription addresses (the ones a jump in the profile came from, saved or imported now)
+        /// through the jump group alone, not the residential: the rules in the profile follow them
+        /// (pending, saved with 保存并生效). At the start, and again right before saving.
+        /// </summary>
+        void SyncSubscriptionRoutes()
+        {
+            if (_preview || _ed == null || _ed.Problem != null) return;
+            try { _ed.SetSubscriptionRoutes(SubscriptionSync.Hosts(SubscriptionSync.Read(), _subsPending, _ed)); }
+            catch (Exception e) { App.Log("subscription routes: " + e.Message); }
         }
 
         /// <summary>
