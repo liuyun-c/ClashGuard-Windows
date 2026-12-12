@@ -63,8 +63,34 @@ namespace ExitLock
         public int Port;
         public string Username = "";
         public string Password = "";
+        /// <summary>The mihomo proxy type: socks5, or http (an HTTP CONNECT proxy; <see cref="Tls"/> for https://).</summary>
+        public string Type = "socks5";
+        public bool Tls;
         public bool HostIsIp { get { IPAddress a; return IPAddress.TryParse(Host, out a) && a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork; } }
-        public string Summary { get { return "SOCKS5 · " + Host + ":" + Port + (Username.Length > 0 ? L.T(" · 账号 ", " · user ") + Username : L.T(" · 无账号", " · no user")); } }
+        public string Kind { get { return KindOf(Type, Tls); } }
+        public string Summary { get { return Kind + " · " + Host + ":" + Port + (Username.Length > 0 ? L.T(" · 账号 ", " · user ") + Username : L.T(" · 无账号", " · no user")); } }
+
+        /// <summary>The mihomo types a residential exit may have.</summary>
+        public static bool IsResidentialType(string type)
+        {
+            return string.Equals(type, "socks5", StringComparison.OrdinalIgnoreCase) || string.Equals(type, "http", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>SOCKS5, HTTP or HTTPS, for the lists.</summary>
+        public static string KindOf(string type, bool tls)
+        {
+            return string.Equals(type, "http", StringComparison.OrdinalIgnoreCase) ? (tls ? "HTTPS" : "HTTP") : "SOCKS5";
+        }
+
+        /// <summary>The scheme of a residential link (socks5, socks, socks5h, http, https).</summary>
+        public static bool IsResidentialScheme(string scheme)
+        {
+            switch ((scheme ?? "").Trim().ToLowerInvariant())
+            {
+                case "socks5": case "socks": case "socks5h": case "http": case "https": return true;
+                default: return false;
+            }
+        }
     }
 
     static class Yaml
@@ -86,7 +112,7 @@ namespace ExitLock
 
     /// <summary>
     /// Parses share links (hysteria2/hy2, vless, trojan, ss, vmess, tuic, anytls) and residential
-    /// SOCKS5 strings. Errors are thrown as FormatException with a Chinese message.
+    /// SOCKS5 or HTTP(S) proxy strings. Errors are thrown as FormatException with a localized message.
     /// </summary>
     static class LinkParser
     {
@@ -196,12 +222,18 @@ namespace ExitLock
             return IPAddress.TryParse(host, out a);
         }
 
-        static void Transport(JumpNode n, string network, Parts p)
+        /// <summary>
+        /// The transport of a vless / vmess / trojan link, as mihomo fields. raw is Xray's newer name for
+        /// tcp; httpupgrade is mihomo's ws with v2ray-http-upgrade; xhttp (VLESS only) is in mihomo since
+        /// before v1.19.28 (that release extends its xhttp-opts), so the bundled v1.19.34 has it.
+        /// </summary>
+        static void Transport(JumpNode n, string network, Parts p, bool xhttp = false)
         {
             switch (network)
             {
                 case "":
                 case "tcp":
+                case "raw":
                     if (p.Q("headerType") == "http") throw new FormatException(L.T("暂不支持 tcp+http 伪装", "tcp+http obfuscation is not supported yet"));
                     n.Add("network", "tcp");
                     break;
@@ -213,12 +245,39 @@ namespace ExitLock
                     n.Add("ws-opts", opts);
                     break;
                 }
+                case "httpupgrade":
+                {
+                    n.Add("network", "ws");
+                    string opts = "\npath: " + Yaml.Q(p.Q("path").Length > 0 ? p.Q("path") : "/");
+                    if (p.Q("host").Length > 0) opts += "\nheaders:\n  Host: " + Yaml.Q(p.Q("host"));
+                    opts += "\nv2ray-http-upgrade: true";
+                    n.Add("ws-opts", opts);
+                    break;
+                }
+                case "xhttp":
+                {
+                    if (!xhttp) goto default;
+                    n.Add("network", "xhttp");
+                    string opts = "\npath: " + Yaml.Q(p.Q("path").Length > 0 ? p.Q("path") : "/");
+                    if (p.Q("host").Length > 0) opts += "\nhost: " + Yaml.Q(p.Q("host"));
+                    string mode = p.Q("mode").ToLowerInvariant();
+                    if (mode.Length > 0 && mode != "auto")
+                    {
+                        if (mode != "packet-up" && mode != "stream-up" && mode != "stream-one")
+                            throw new FormatException(L.T("暂不支持 xhttp 模式 ", "not supported yet: xhttp mode ") + mode);
+                        opts += "\nmode: " + Yaml.Q(mode);
+                    }
+                    n.Add("xhttp-opts", opts);
+                    break;
+                }
                 case "grpc":
                     n.Add("network", "grpc");
                     n.Add("grpc-opts", "\ngrpc-service-name: " + Yaml.Q(p.Q("serviceName")));
                     break;
                 default:
-                    throw new FormatException(L.T("暂不支持传输方式 ", "not supported yet: transport ") + network + L.T("（支持 tcp、ws、grpc）", " (supported: tcp, ws, grpc)"));
+                    throw new FormatException(L.T("暂不支持传输方式 ", "not supported yet: transport ") + network +
+                        (xhttp ? L.T("（支持 tcp/raw、ws、httpupgrade、grpc、xhttp）", " (supported: tcp/raw, ws, httpupgrade, grpc, xhttp)")
+                               : L.T("（支持 tcp/raw、ws、httpupgrade、grpc；xhttp 仅限 vless）", " (supported: tcp/raw, ws, httpupgrade, grpc; xhttp with vless only)")));
             }
         }
 
@@ -258,7 +317,7 @@ namespace ExitLock
             if (!Regex.IsMatch(p.User, @"^[0-9a-fA-F\-]{32,36}$")) throw new FormatException(L.T("UUID 格式有误", "the UUID is malformed"));
             n.Add("uuid", Yaml.Q(p.User));
             n.Add("udp", "true");
-            Transport(n, p.Q("type").ToLowerInvariant(), p);
+            Transport(n, p.Q("type").ToLowerInvariant(), p, true);
             string security = p.Q("security").ToLowerInvariant();
             string sni = p.Q("sni").Length > 0 ? p.Q("sni") : p.Q("peer");
             if (security == "tls" || security == "reality")
@@ -295,7 +354,7 @@ namespace ExitLock
             if (p.Q("fp").Length > 0) n.Add("client-fingerprint", Yaml.Q(p.Q("fp")));
             n.Add("skip-cert-verify", p.Flag("allowInsecure") || p.Flag("insecure") ? "true" : "false");
             string type = p.Q("type").ToLowerInvariant();
-            if (type.Length > 0 && type != "tcp") Transport(n, type, p);
+            if (type.Length > 0 && type != "tcp" && type != "raw") Transport(n, type, p);
             return n;
         }
 
@@ -444,7 +503,8 @@ namespace ExitLock
         /// <summary>
         /// host:port:user:pass, socks5://user:pass@host:port, user:pass@host:port or host:port; also
         /// v2rayN's share links: socks://&lt;Base64 of user:pass&gt;@host:port#remark, or the whole
-        /// user:pass@host:port in Base64.
+        /// user:pass@host:port in Base64. http://user:pass@host:port and https://... are an HTTP proxy
+        /// (mihomo type http, with tls for https); without a scheme it is SOCKS5.
         /// </summary>
         public static Residential ParseResidential(string text)
         {
@@ -455,8 +515,13 @@ namespace ExitLock
             if (sep >= 0)
             {
                 string scheme = s.Substring(0, sep).ToLowerInvariant();
-                if (scheme != "socks5" && scheme != "socks" && scheme != "socks5h")
-                    throw new FormatException(L.T("住宅必须是 SOCKS5（", "the residential must be SOCKS5 (") + scheme + L.T(":// 不支持）", ":// will not do)"));
+                if (!Residential.IsResidentialScheme(scheme))
+                    throw new FormatException(L.T("住宅必须是 SOCKS5 或 HTTP(S) 代理（", "the residential must be a SOCKS5 or HTTP(S) proxy (") + scheme + L.T(":// 不支持）", ":// will not do)"));
+                if (scheme == "http" || scheme == "https")
+                {
+                    r.Type = "http";
+                    r.Tls = scheme == "https";
+                }
                 s = s.Substring(sep + 3);
                 // A share link's remark and query say nothing the profile needs.
                 int hash = s.IndexOf('#');
@@ -464,7 +529,8 @@ namespace ExitLock
                 int query = s.IndexOf('?');
                 if (query >= 0) s = s.Substring(0, query);
                 s = s.TrimEnd('/');
-                if (s.IndexOf('@') < 0 && s.IndexOf(':') < 0) s = Base64(s).Trim();
+                if (r.Type == "http" && s.Substring(s.LastIndexOf('@') + 1).IndexOf('/') >= 0) throw new FormatException(L.T("HTTP 代理地址中不能有路径（这像是一个网址，而不是代理）", "an HTTP proxy address has no path (this looks like a web address, not a proxy)"));
+                if (r.Type != "http" && s.IndexOf('@') < 0 && s.IndexOf(':') < 0) s = Base64(s).Trim();
             }
             string userinfo = null;
             bool decoded = false; // Base64 user:pass is taken as it is, not percent-decoded

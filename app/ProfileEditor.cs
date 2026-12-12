@@ -63,18 +63,19 @@ namespace ExitLock
     }
 
     /// <summary>
-    /// One residential SOCKS5 of the exit group (reached through the jump). Which one is
+    /// One residential (SOCKS5 or HTTP proxy) of the exit group (reached through the jump). Which one is
     /// in use is runtime state (the core's selection).
     /// </summary>
     sealed class ExitEntry
     {
         public string Name = "", Host = "", User = "";
+        public string Kind = "SOCKS5"; // SOCKS5, HTTP or HTTPS (Residential.KindOf)
         public int Port;
         public bool InUse, Pending;
 
         public override string ToString()
         {
-            string s = Name + L.T("    住宅 SOCKS5 · ", "    residential SOCKS5 · ") + Host + ":" + Port.ToString(CultureInfo.InvariantCulture) +
+            string s = Name + L.T("    住宅 ", "    residential ") + Kind + " · " + Host + ":" + Port.ToString(CultureInfo.InvariantCulture) +
                        (User.Length > 0 ? L.T(" · 账号 ", " · user ") + User : L.T(" · 无账号", " · no user"));
             return JumpEntry.Mark(InUse, Pending, s);
         }
@@ -715,7 +716,7 @@ namespace ExitLock
             RequireOk();
             YamlItem p = _exits.FirstOrDefault(x => x.Name == name);
             if (p == null) throw new InvalidOperationException(L.T("住宅出口中没有「", "Residential exits have no \"") + name + L.T("」", "\""));
-            if (SameServer(p, r) && r.Password == p.Get("password"))
+            if (SameServer(p, r) && r.Password == p.Get("password") && string.Equals(p.Get("type"), r.Type, StringComparison.OrdinalIgnoreCase) && (p.Get("tls") == "true") == r.Tls)
                 throw new InvalidOperationException(L.T("与「", "It is set up exactly like \"") + name + L.T("」当前的设置完全相同", "\" already"));
             YamlItem dup = _exits.FirstOrDefault(x => x != p && SameServer(x, r));
             if (dup != null) throw new InvalidOperationException(L.T("该住宅已是住宅出口「", "This residential is already the residential exit \"") + dup.Name + L.T("」", "\""));

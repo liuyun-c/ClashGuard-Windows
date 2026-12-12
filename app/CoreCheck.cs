@@ -217,7 +217,26 @@ namespace ExitLock
                    n == Path.GetFileNameWithoutExtension(CoreHost.BuiltinExe);
         }
 
-        /// <summary>Running proxy clients other than Clash Verge (process names), sorted.</summary>
+        static readonly object OthersLock = new object();
+        static List<string> _others;
+        static DateTime _othersAt = DateTime.MinValue;
+        static readonly TimeSpan OthersMaxAge = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// <see cref="OtherProxyClients"/> for the 10-second local check: the last scan while it is under
+        /// 30 seconds old (listing every process each time costs more than the answer is worth).
+        /// </summary>
+        public static List<string> OtherProxyClientsCached()
+        {
+            lock (OthersLock)
+            {
+                DateTime now = DateTime.Now;
+                if (_others != null && _othersAt <= now && now - _othersAt < OthersMaxAge) return new List<string>(_others);
+            }
+            return OtherProxyClients();
+        }
+
+        /// <summary>Running proxy clients other than Clash Verge (process names), sorted. Always a new scan.</summary>
         public static List<string> OtherProxyClients()
         {
             var hits = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -231,7 +250,13 @@ namespace ExitLock
                 catch { }
                 finally { p.Dispose(); }
             }
-            return hits.ToList();
+            List<string> list = hits.ToList();
+            lock (OthersLock)
+            {
+                _others = new List<string>(list);
+                _othersAt = DateTime.Now;
+            }
+            return list;
         }
 
         /// <summary>

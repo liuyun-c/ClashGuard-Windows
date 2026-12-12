@@ -55,17 +55,18 @@ namespace ExitLock
             return ki;
         }
 
-        /// <summary>A residential SOCKS5 node named <paramref name="name"/>, indented and routed like <paramref name="like"/>.</summary>
+        /// <summary>A residential node (SOCKS5 or HTTP) named <paramref name="name"/>, indented and routed like <paramref name="like"/>.</summary>
         List<string> ExitBlock(YamlItem like, string name, Residential r)
         {
             string pad = new string(' ', like.Indent), pad2 = new string(' ', KeyCol(like));
             var block = new List<string>
             {
                 pad + "- name: " + Yaml.Q(name),
-                pad2 + "type: socks5",
+                pad2 + "type: " + r.Type,
                 pad2 + "server: " + Yaml.Q(r.Host),
                 pad2 + "port: " + r.Port.ToString(CultureInfo.InvariantCulture),
             };
+            if (r.Tls) block.Add(pad2 + "tls: true");
             if (r.Username.Length > 0)
             {
                 block.Add(pad2 + "username: " + Yaml.Q(r.Username));

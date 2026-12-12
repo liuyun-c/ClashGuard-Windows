@@ -60,8 +60,10 @@ namespace ExitLock
                 _body.ScrollControlIntoView(_tbJump.Parent ?? _tbJump);
                 return;
             }
-            // a residential: a socks5:// link, or host:port:username:password with a dotted host (not any "a:b" text)
+            // a residential: a socks5:// link, an http(s):// proxy with a user (not any web address), or
+            // host:port:username:password with a dotted host (not any "a:b" text)
             if (!t.StartsWith("socks", StringComparison.OrdinalIgnoreCase) &&
+                !System.Text.RegularExpressions.Regex.IsMatch(t, @"^https?://[^/@\s]+@[A-Za-z0-9.\-_]+:\d{1,5}/?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) &&
                 !System.Text.RegularExpressions.Regex.IsMatch(t, @"^[A-Za-z0-9.-]+\.[A-Za-z0-9-]+:\d{2,5}:[^\s:]+:\S+$")) return;
             Residential r;
             try { r = LinkParser.ParseResidential(t); }
