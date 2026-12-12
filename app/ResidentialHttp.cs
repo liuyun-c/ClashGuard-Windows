@@ -62,7 +62,6 @@ namespace ExitLock
 
         static string Key(YamlItem x) { return Key(x.Get("server"), x.Port, x.Get("username"), x.Get("password")); }
 
-        /// <summary>The keys of the residentials HTTP was confirmed for.</summary>
         /// <summary>A SOCKS5 residential in the profile: only those are tried and rewritten (an HTTP or HTTPS one is used as written).</summary>
         static bool IsSocks(YamlItem x)
         {
@@ -70,6 +69,7 @@ namespace ExitLock
             return string.Equals(t, "socks5", StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>The keys of the residentials HTTP was confirmed for.</summary>
         public static HashSet<string> Confirmed()
         {
             return new HashSet<string>(Read().Values.Where(r => r.Http).Select(r => r.Key), StringComparer.Ordinal);
@@ -161,7 +161,7 @@ namespace ExitLock
             }
             string err = ExitLock.Verge.ReloadConfig(CoreHost.BuiltinConfigPath);
             App.Log("residential handshake: the built-in core's config now has " +
-                    string.Join(", ", prof.ExitItems.Select(x => x.Name + " " + (ok.Contains(Key(x)) ? "HTTP" : "SOCKS5"))) +
+                    string.Join(", ", prof.ExitItems.Select(x => x.Name + " " + (!IsSocks(x) ? "as written" : ok.Contains(Key(x)) ? "HTTP" : "SOCKS5"))) +
                     (err == null ? "; reloaded" : "; reload: " + err));
         }
 
