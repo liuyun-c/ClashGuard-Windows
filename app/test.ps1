@@ -1534,6 +1534,79 @@ $pg = [IO.File]::ReadAllText((Join-Path $app 'Program.cs'))
 $pgMain = $pg.IndexOf('static int Main('); $pgDns = $pg.IndexOf('ServicePointManager.DnsRefreshTimeout = 0;'); $pgSelf = $pg.IndexOf('"--selftest"')
 if ($pgMain -ge 0 -and $pgDns -gt $pgMain -and $pgDns -lt $pgSelf) { Write-Host 'PASS web requests look the host up each time' } else { Write-Host "FAIL DnsRefreshTimeout : main=$pgMain dns=$pgDns selftest=$pgSelf"; $fail++ }
 
+# Every string the user sees goes through L.T("<Chinese>", "<English>"). A C# string or char literal
+# with Chinese in it must sit inside L.T( or L.N( (the Chinese half), App.Log( (the log is for the
+# maintainer), or a call that only reads text (Regex.Match, Contains, StartsWith, TrimEnd, MeasureText);
+# comments do not count. Whole files and lines below are the known exceptions, each with its reason.
+# (CJK punctuation, CJK ideographs, full-width forms; built from code points: this file stays ASCII)
+$cjk = New-Object Text.RegularExpressions.Regex(('[{0}-{1}{2}-{3}{4}-{5}]' -f [char]0x3000, [char]0x303F, [char]0x4E00, [char]0x9FFF, [char]0xFF00, [char]0xFFEF))
+$csTok = New-Object Text.RegularExpressions.Regex((@'
+@"(?:[^"]|"")*"|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)+'|//[^\n]*|/\*[\s\S]*?\*/|[A-Za-z_][\w.]*\s*\(|\(|\)
+'@).Trim())
+$readsText = New-Object Text.RegularExpressions.Regex('^(L\.T|L\.N|App\.Log|Regex\.Match|Regex\.IsMatch|(.+\.)?(Contains|StartsWith|TrimEnd|MeasureText))$')
+$cjkSkip = @(
+    'Diagnostics.cs',            # the diagnostics bundle: written in Chinese for whoever helps
+    'Preview.cs',                # sample data for the previews and screenshots
+    'Program.cs',                # the self-tests' Chinese sample text
+    'Wrap.cs',                   # line breaking: the punctuation no line starts or ends with
+    'ProfileEditor.cs', 'ProfileEditor.Parsing.cs', 'ProfileBuilder.cs', # node and group names in the Clash profile
+    'Legacy.cs'                  # ClashGuard's names on disk
+)
+$cjkAllow = @{
+    'Subscription.cs'     = @('string\[\] names = \{')                 # the subscription preview's made-up nodes
+    'Runner.cs'           = @('TEST \d+ PASS')                         # the runner preview's sample log
+    'StatusForm.cs'       = @('\.match\(/')                            # reads IPSuper's own (Chinese) page
+    'Probe.cs'            = @('FirewallSource')                        # a marker for the diagnostics, never shown
+    'TrayApp.cs'          = @('FirewallSource ==')
+    'Shell.cs'            = @('EmergencyShortcutName = "')             # the desktop shortcut's file name
+    'CoreHost.cs'         = @('written by ExitLock from profile\.yaml') # a comment line in the composed YAML
+    'Widgets.cs'          = @('new Pill\("')                           # measures a Chinese character's height
+    'History.cs'          = @('string\[\] w = \{', 'd\.Month \+ "', 'History\.Duration\(d\.Running\)', '" \+ cuts\.Count \+ "', '\+ d\.Leaks \+ "') # Chinese branch of if (L.English)
+    'StatusForm.Pages.cs' = @('L\.English \?', 'Language"', 'L\.Chinese, "', 'ExitLock needs a restart', 'Restart", "') # the language picker, in both languages
+}
+$cjkBad = New-Object System.Collections.Generic.List[string]
+foreach ($cs in @(Get-ChildItem -LiteralPath $app -Filter *.cs)) {
+    if ($cjkSkip -contains $cs.Name) { continue }
+    $text = [IO.File]::ReadAllText($cs.FullName, [Text.Encoding]::UTF8)
+    if (-not $cjk.IsMatch($text)) { continue }
+    $csLines = $text -split "`n"
+    $calls = New-Object System.Collections.Generic.List[string]
+    foreach ($m in $csTok.Matches($text)) {
+        $v = $m.Value
+        $c = $v.Substring(0, 1)
+        if ($c -eq '/') { continue }
+        if ($c -eq ')') { if ($calls.Count -gt 0) { $calls.RemoveAt($calls.Count - 1) }; continue }
+        if ($c -eq '(') { $calls.Add(''); continue }
+        if ($c -eq '"' -or $c -eq '@' -or $c -eq "'") {
+            if (-not $cjk.IsMatch($v)) { continue }
+            $inside = $false
+            foreach ($n in $calls) { if ($n -and $readsText.IsMatch($n)) { $inside = $true; break } }
+            if ($inside) { continue }
+            $ln = $text.Substring(0, $m.Index).Split("`n").Count
+            $src = $csLines[$ln - 1]
+            $allowed = $false
+            if ($cjkAllow.ContainsKey($cs.Name)) { foreach ($re in $cjkAllow[$cs.Name]) { if ($src -match $re) { $allowed = $true; break } } }
+            if (-not $allowed) { $cjkBad.Add($cs.Name + ':' + $ln) }
+            continue
+        }
+        $calls.Add(($v -replace '\s*\($', ''))
+    }
+}
+if ($cjkBad.Count -eq 0) { Write-Host 'PASS Chinese strings go through L.T' } else { Write-Host ('FAIL Chinese string outside L.T( (add the English with L.T): ' + (($cjkBad | Select-Object -Unique) -join ', ')); $fail++ }
+
+# The update (apply.ps1, written by Updater.cs) waits for the single-instance mutex Program.cs holds.
+$pgm = [IO.File]::ReadAllText((Join-Path $app 'Program.cs'))
+$upd = [IO.File]::ReadAllText((Join-Path $app 'Updater.cs'))
+$mutexOk = $pgm.Contains('new Mutex(true, @"Local\ExitLockTray"') -and $upd.Contains('InstanceMutex = @"Local\ExitLockTray"') -and
+    $upd.Contains('[System.Threading.Mutex]::OpenExisting(') -and $upd -match 'code -lt 8\) \{ Write-UpdateLog'
+if ($mutexOk) { Write-Host 'PASS the update waits for the tray mutex and logs robocopy' } else { Write-Host 'FAIL update: mutex name or robocopy result'; $fail++ }
+
+# Fixing the browser settings (scripts\browsers_fix.ps1) runs the install's own browser step.
+$bf = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\browsers_fix.ps1'))
+$bfOk = $bf -match "Join-Path \`$PSScriptRoot 'browsers\.ps1'" -and $bf -match 'Set-BrowserWebRtc \$AppData' -and $bf -match 'Test-FirefoxRelayOnly' -and
+    [IO.File]::ReadAllText((Join-Path $app 'Runner.cs')).Contains('RepoScript("browsers_fix.ps1")')
+if ($bfOk) { Write-Host 'PASS browsers_fix.ps1 uses Set-BrowserWebRtc' } else { Write-Host 'FAIL browsers_fix.ps1'; $fail++ }
+
 # The wizard starts with the built-in core (listed first), except where ExitLock already runs with
 # Clash Verge (protection set up, or its profile written by an earlier run); on Windows on ARM too (core\arm64\).
 $wz = [IO.File]::ReadAllText((Join-Path $app 'WizardForm.cs'))

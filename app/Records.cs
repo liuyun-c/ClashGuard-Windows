@@ -286,6 +286,7 @@ namespace ExitLock
                 case "harden": return L.T("收紧程序文件夹权限", "Tighten the program folder's permissions");
                 case "direct": return L.T("设置直连程序", "Set direct programs");
                 case "location": return L.T("关闭定位", "Turn off location");
+                case "browsers": return L.T("补全浏览器设置", "Fix browser settings");
                 default: return key;
             }
         }

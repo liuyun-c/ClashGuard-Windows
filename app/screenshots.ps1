@@ -56,8 +56,10 @@ Invoke-Preview @('--preview-wizard', '2', (Q (Join-Path $OutDir ('ui-wizard' + $
 Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir ('ui-accept' + $suffix))), 'good', '1140x760', 'accept')
 # Leak guards with the location on (Windows and Chrome) and its Turn off location button.
 Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir ('ui-location' + $suffix))), 'location', '1140x1260')
+# Leak guards with Chrome's WebRTC policy missing and its Fix browser settings button.
+Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir ('ui-browsers' + $suffix))), 'browsersmissing', '1140x1260')
 Remove-Item -LiteralPath $work -Recurse -Force
-foreach ($n in 'ui-main', 'ui-nodes', 'ui-wizard', 'ui-accept', 'ui-location') {
+foreach ($n in 'ui-main', 'ui-nodes', 'ui-wizard', 'ui-accept', 'ui-location', 'ui-browsers') {
     $f = Get-Item -LiteralPath (Join-Path $OutDir ($n + $suffix))
     Write-Host ($f.Name + '  ' + $f.Length)
 }

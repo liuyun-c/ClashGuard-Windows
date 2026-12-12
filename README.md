@@ -97,7 +97,7 @@ ExitLock 是 Windows 上的防泄漏工具，配合 [Mihomo](https://github.com/
 
 - DNS：系统 DNS 由 Clash 接管（fake-ip），域名交给代理在出口一侧解析；节点自身的域名也用加密 DNS（DoH）解析；托盘程序每 30 分钟做一次端到端的 DNS 泄漏测试。
 - 域名嗅探：浏览器自带的安全 DNS、写死 IP 的程序等绕过 fake-ip 的连接，内核从 TLS / HTTP / QUIC 握手中读出域名再匹配规则，Claude、ChatGPT、Gemini 的规则与出口守卫、省流和国内直连对它们同样生效；部署时还会关闭 Chrome、Edge 和 Firefox 自带的安全 DNS。旧配置打开「管理节点」保存一次即可补上嗅探设置。
-- WebRTC / QUIC：去海外的 UDP 一律拒绝（浏览器会自动改用 TCP）；Chrome、Edge 设置只经代理发送 UDP 的策略，Firefox 设置 WebRTC 只经中继服务器；托盘程序每 5 分钟用 STUN 服务器实测一次，概览页逐个显示各浏览器的设置。
+- WebRTC / QUIC：去海外的 UDP 一律拒绝（浏览器会自动改用 TCP）；Chrome、Edge 设置只经代理发送 UDP 的策略，Firefox 设置 WebRTC 只经中继服务器；托盘程序每 5 分钟用 STUN 服务器实测一次；概览页显示各浏览器的设置（都已就位时合为一行，逐个浏览器的情况在该行的提示中），有浏览器缺少设置时提供「补全浏览器设置」，只重做这一步（需要管理员确认，保护不中断）。
 - IPv6：Clash 关闭 IPv6，断网保护同时拦截 IPv6 出站。
 - 定位：网站获得定位权限后可读取 Windows 依据附近 Wi-Fi 得出的真实位置，代理无法隐藏；概览页检查 Windows 定位服务和 Chrome、Edge、Firefox 的定位设置，开着时提供「关闭定位」。
 
@@ -123,7 +123,7 @@ ExitLock 是 Windows 上的防泄漏工具，配合 [Mihomo](https://github.com/
 
 **验收与维护**
 
-- 自动验收分两组：普通验收 1-9 不断网，约 15 秒；破坏性验收 1-3 主动模拟故障，验证出口失效、服务停止时不会泄漏。
+- 自动验收分两组：普通验收 1-9 不断网，通常不到 1 分钟；破坏性验收 1-3 主动模拟故障，验证出口失效、服务停止时不会泄漏。
 - 每周自动验收：距上次验收超过 7 天时，在保护正常的情况下于后台运行一次普通验收，仅在有项目未通过时提醒。
 - 换机迁移：在「设置」中把节点、住宅和直连程序导出为一个用密码加密的文件；新电脑的部署向导在「节点信息」一步导入即可部署。
 - Clash Verge 自动更新后，托盘程序等它运行稳定，在后台运行一次普通验收 1-9 并通知结果（更新有时会关闭虚拟网卡或服务模式）。可在设置中关闭。
@@ -233,7 +233,7 @@ ExitLock 常驻系统托盘，盾牌图标的颜色表示当前状态：
 
 | 页面 | 内容 |
 |---|---|
-| 概览 | 当前状态与处理建议、线路图、三项评分、各网站看到的出口、断网保护卡片（开关、暂停、虚拟网卡、Clash Verge 服务、自愈任务、DNS 与各浏览器的 WebRTC 防泄漏）、直连程序 |
+| 概览 | 当前状态与处理建议、线路图、三项评分、各网站看到的出口、断网保护卡片（开关、暂停、虚拟网卡、Clash Verge 服务、自愈任务）及其下的「防泄漏」：DNS、WebRTC（含各浏览器的设置，缺少时可「补全浏览器设置」）、时区（北京时间或与出口不符的时区时可「改为台北时区」）、定位（开着时可「关闭定位」）；直连程序 |
 | 验收 | 运行普通验收 1-9 或破坏性验收 1-3，逐项显示最近一次的结果，并可查看完整日志 |
 | 记录 | 最近 30 天的保护记录，所选那一天的事件列表，断网保护拦截的连接，出口质量，住宅流量，以及原始日志的入口 |
 | IP 检测 | 在程序内打开 IPSuper、IPPure、ip.net.coffee 的检测页面 |
@@ -255,7 +255,7 @@ ExitLock 常驻系统托盘，盾牌图标的颜色表示当前状态：
 
 关闭主窗口后程序继续在托盘运行；右键托盘图标选择「退出 ExitLock」才会退出。托盘程序以普通权限运行，需要管理员权限的操作会单独请求 UAC。断网保护由系统计划任务维持，即使托盘程序未运行也始终有效。
 
-断网保护只放行经过 Clash Verge 的流量。从托盘退出 Clash Verge 后（界面和内核都已退出），自愈任务约 1-2 分钟后自动放行，所有程序直接用真实 IP 上网；重新打开 Clash Verge，1 分钟内自动恢复保护，不用手动关闭再开启。以下情况照常断网：Clash Verge 开着但代理断线或内核崩溃、Clash Verge 正在安装或更新、刚登录 Windows 的 2 分钟内（留给 Clash Verge 自启动）。注意：直连期间没关掉的 Claude 网页或桌面版也会用真实 IP 连接。想让 Clash Verge 退出后也保持断网，在「设置 → 部署」关闭「退出 Clash Verge 后直接联网」（会弹出管理员确认）。保护开着时选择「退出 ExitLock」，会提示选择「关闭保护并退出」或「保持保护并退出」：「关闭保护并退出」会同时退出 Clash Verge（和从它的托盘菜单退出一样，由它自己停止内核；内核仍由服务留在后台时，关掉它的虚拟网卡），之后所有程序直接上网。注意：只关 Clash Verge 的窗口时，内核仍由 Clash Verge 服务在后台运行，流量照常走代理，概览的虚拟网卡一栏会显示「界面已关，内核仍在运行」。从托盘或概览重新开启保护约需 10 秒（Clash Verge 没在运行时要先启动它，再多几秒），普通验收随后在后台运行（约 1 分钟，不会断网），有未通过的项目会提醒。Clash Verge 没有运行时，概览会直接说明原因，并提供「打开 Clash Verge」按钮。
+断网保护只放行经过 Clash Verge 的流量。从托盘退出 Clash Verge 后（界面和内核都已退出），自愈任务约 1-2 分钟后自动放行，所有程序直接用真实 IP 上网；重新打开 Clash Verge，1 分钟内自动恢复保护，不用手动关闭再开启。以下情况照常断网：Clash Verge 开着但代理断线或内核崩溃、Clash Verge 正在安装或更新、刚登录 Windows 的 2 分钟内（留给 Clash Verge 自启动）。注意：直连期间没关掉的 Claude 网页或桌面版也会用真实 IP 连接。想让 Clash Verge 退出后也保持断网，在「设置 → 部署」关闭「退出 Clash Verge 后直接联网」（会弹出管理员确认）。保护开着时选择「退出 ExitLock」，会提示选择「关闭保护并退出」或「保持保护并退出」：「关闭保护并退出」会同时退出 Clash Verge（和从它的托盘菜单退出一样，由它自己停止内核；内核仍由服务留在后台时，关掉它的虚拟网卡），之后所有程序直接上网。注意：只关 Clash Verge 的窗口时，内核仍由 Clash Verge 服务在后台运行，流量照常走代理，概览的虚拟网卡一栏会显示「界面已关，内核仍在运行」。从托盘或概览重新开启保护约需 10 秒（Clash Verge 没在运行时要先启动它，再多几秒），普通验收随后在后台运行（通常不到 1 分钟，不会断网），有未通过的项目会提醒。Clash Verge 没有运行时，概览会直接说明原因，并提供「打开 Clash Verge」按钮。
 
 自愈任务和应急脚本复制在 `C:\Program Files\ExitLock\`，更新 ExitLock 不会替换它们；概览发现它们比当前版本旧时，会提供「更新自愈任务」按钮（需要管理员确认，保护不中断）。自愈任务每分钟检查一次，Clash Verge 服务停止超过 90 秒时会把它重新启动。
 
@@ -332,6 +332,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ExitLock\r
 | Clash Verge | 配置 `guard` 设为当前；TUN、服务模式、开机自启开启；DNS 覆写、IPv6 关闭 |
 | 注册表 | Chrome 策略 `WebRtcIPHandling`、Edge 策略 `WebRtcLocalhostIpHandling`，两者的 `DnsOverHttpsMode=off`；Clash Verge 与 ExitLock 的开机自启 |
 | Firefox | 每个配置文件的 `user.js` 末尾加一段 `media.peerconnection.ice.relay_only` 和 `network.trr.mode=5`（以 ExitLock 注释标记，保留文件中原有的内容） |
+| 「补全浏览器设置」（WebRTC 一行下，浏览器缺少设置时） | 与开启保护时的浏览器设置相同：重新写入上面的 Chrome、Edge 策略和 Firefox `user.js` 中的那一段，不改其他设置；日志在 `C:\Program Files\ExitLock\browsers.log` |
+| 「关闭定位」（定位一行下，定位开着时） | Chrome、Edge 策略 `DefaultGeolocationSetting=2`；Windows 定位 `HKLM\...\CapabilityAccessManager\ConsentStore\location` 的 `Value=Deny`（与「设置 → 隐私和安全性 → 定位」是同一个开关，可在那里重新打开）；Firefox 每个配置文件的 `user.js` 另加一段 `geo.enabled=false`。改动前的设置记在 `C:\Program Files\ExitLock\location-before.json`，恢复到部署前时还原浏览器的设置，Windows 的开关留给你自己决定 |
 | 桌面 | 「ExitLock 恢复网络」快捷方式 |
 | 程序文件夹（如 `D:\ExitLock`） | 权限改为管理员和 SYSTEM 完全控制、当前用户可修改、其他账户只读（不再继承上级文件夹的权限）；只改名字以 ExitLock 开头、且只有发布包内容的文件夹 |
 | `%USERPROFILE%\exitlock-backup\` | 部署前的完整备份，以及该备份专用的 `restore.ps1` |

@@ -56,6 +56,7 @@ namespace ExitLock
         public bool StrictVerge;          // 退出 Clash Verge 后直接联网 is off (strict-verge.txt): the filters stay while it is quit
         public bool CoreConflict;         // the watchdog found Clash Verge's core beside the chosen core lately (verge-core-conflict.txt)
         public bool VergeUninstalled;     // the watchdog keeps the filters because Clash Verge is uninstalled (verge-uninstalled.txt)
+        public LocationCheck.Result Location; // 定位 (registry and Firefox files, read here off the UI thread); null when not read
 
         /// <summary>
         /// Paused (暂停保护): a pause is set and the filters are off. Once the time has come the
@@ -386,7 +387,7 @@ namespace ExitLock
                 }
                 catch (Exception e2)
                 {
-                    s.FirewallError = inner.GetType().Name + " " + inner.Message + " / 注册表: " + e2.Message;
+                    s.FirewallError = inner.GetType().Name + " " + inner.Message + L.T(" / 注册表：", " / registry: ") + e2.Message;
                     s.FirewallDetail = L.T("读取失败", "could not read");
                 }
             }
@@ -451,6 +452,8 @@ namespace ExitLock
             s.ChromeDoh = Browsers.ChromeDoh;
             s.EdgeDoh = Browsers.EdgeDoh;
             s.FirefoxTrrOff = Browsers.FirefoxTrrOff(ff);
+            try { s.Location = LocationCheck.Now(); }
+            catch (Exception e) { App.Log("location check: " + e.Message); }
             s.DirectApps = DirectApps.Read();
             try { s.Folder = FolderAcl.Cached(); }
             catch (Exception e) { App.Log("folder acl: " + e.Message); }
