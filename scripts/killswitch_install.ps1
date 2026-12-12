@@ -113,7 +113,12 @@ $listen = Get-NetTCPConnection -LocalPort $MixedPort -State Listen -ErrorAction 
 if (-not $listen) { Fail ('proxy port ' + $MixedPort + ' not listening') }
 $src = Join-Path $PSScriptRoot 'wfp.cs'
 if (-not (Test-Path -LiteralPath $src)) { Fail ('wfp.cs missing: ' + $src) }
-try { if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path $src } } catch { Fail ('cannot compile wfp.cs: ' + $_) }
+# Compiled once into the guard dir (wfp-<hash>.dll, corehost.ps1 Import-WfpGuard): the watchdog
+# then loads it every minute instead of compiling wfp.cs again.
+try {
+    $how = Import-WfpGuard $src $guard
+    Log ('wfp.cs: ' + $how + $(if ($how -eq 'dll' -or $how -eq 'built') { ' (' + (Split-Path -Leaf (Get-WfpDllPath $src $guard)) + ')' } else { '' }))
+} catch { Fail ('cannot compile wfp.cs: ' + $_) }
 if ($egress) {
     $code = Wait-Curl $egress
     if ($code -notmatch '^(204|200)$') { Fail "TUN egress test failed $code" }
@@ -142,7 +147,27 @@ if (Test-Path -LiteralPath $directFile) {
 $origFile = Join-Path $guard 'firewall-original.json'
 $allowFile = Join-Path $guard 'firewall-allow-original.json'
 
+# Helper scripts into the admin-only guard dir. off.ps1 needs wfp.cs next to it. Copied before
+# the filters go in: if this run is cut short after that, off.ps1 is there to take them off, and
+# the app sees ExitLock as set up. Those new here are removed again if this first install fails.
+$helpers = @(@('wfp.cs', 'wfp.cs'), @('killswitch_watchdog.ps1', 'watchdog.ps1'), @('killswitch_off.ps1', 'off.ps1'),
+             @('acceptance.ps1', 'acceptance.ps1'), @('corehost.ps1', 'corehost.ps1'), @('restore.ps1', 'restore.ps1'))
+$newHelpers = @()
+foreach ($h in $helpers) {
+    $from = Join-Path $PSScriptRoot $h[0]
+    $to = Join-Path $guard $h[1]
+    if ($h[0] -eq 'restore.ps1' -and -not (Test-Path -LiteralPath $from)) { continue }
+    if (-not (Test-Path -LiteralPath $to)) { $newHelpers += $to }
+    try { Copy-Item -LiteralPath $from -Destination $to -Force } catch { Fail ('could not copy ' + $h[0] + ' to the guard dir: ' + $_) }
+}
+Log 'helper scripts copied'
+
 $applied = $false
+# The filters in place before this run, when they are protection that works (exactly the plan
+# the watchdog or the last install kept, or this run's own): a later failure puts them back
+# instead of turning protection off. $null when there is nothing (a first install, protection
+# off or paused) or they match no known plan.
+$prevPlan = $null
 try {
     $plan = [ExitLockWfp.Guard]::MakePlan([string[]]$paths, (Get-TunName $tunCfg), [string[]]$direct)
     if ($plan.CorePaths.Count -eq 0) { throw 'no Clash core program found to permit' }
@@ -150,6 +175,15 @@ try {
     foreach ($p in $plan.CorePaths) { Log ('  permit ' + $p) }
     foreach ($p in $plan.DirectPaths) { Log ('  permit (direct, set by the user) ' + $p) }
     if ($direct.Count -gt $plan.DirectPaths.Count) { Log ('  WARN: ' + ($direct.Count - $plan.DirectPaths.Count) + ' direct program(s) not found on disk, left out') }
+    try {
+        $before = [ExitLockWfp.Guard]::Read()
+        if ($before.On) {
+            foreach ($cand in @($plan, (Read-GoodPlan))) {
+                if ($cand -and -not [ExitLockWfp.Guard]::Verify($cand)) { $prevPlan = $cand; break }
+            }
+            Log ('filters before this run: ' + $before + '; ' + $(if ($prevPlan) { 'kept to fall back to (' + $prevPlan + ')' } else { 'they match no known plan' }))
+        }
+    } catch { $prevPlan = $null; Log ('filters before this run not read: ' + $_) }
 
     # One transaction: the filters are all there or none are.
     $applied = $true
@@ -170,22 +204,23 @@ try {
     if ($legacy) { Log 'old Windows Firewall kill switch found: it is replaced once the WFP filters hold' }
     $c1 = Wait-Curl $p1
     $c2 = Wait-Curl $p2
+    # One request through a core just filtered can fail (a connection cut by the new filters, a
+    # slow node): up to two more tries, 3 s apart, of the check that failed.
+    for ($try = 1; $try -le 2 -and ($c1 -notmatch '^(204|200)$' -or $c2 -notmatch '^(204|200)$'); $try++) {
+        Log ('post-block egress gave TUN ' + $c1 + ', proxy port ' + $c2 + '; trying again (' + $try + '/2)')
+        Start-Sleep -Seconds 3
+        $again1 = $c1 -notmatch '^(204|200)$'
+        $again2 = $c2 -notmatch '^(204|200)$'
+        if ($again1) { $p1 = Start-Curl '--noproxy "*"' 15 }
+        if ($again2) { $p2 = Start-Curl ('-x http://127.0.0.1:' + $MixedPort) 15 }
+        if ($again1) { $c1 = Wait-Curl $p1 }
+        if ($again2) { $c2 = Wait-Curl $p2 }
+    }
     if ($c1 -notmatch '^(204|200)$') { throw "post-block TUN egress failed $c1" }
     if ($c2 -notmatch '^(204|200)$') { throw "post-block proxy port $MixedPort egress failed $c2" }
     Log ('bypass probe: ' + $b)
     if (-not $b.StartsWith('blocked')) { throw ('a connection around the TUN was not blocked: ' + $b) }
     Log 'post-block egress OK'
-
-    # Helper scripts into the admin-only guard dir. off.ps1 needs wfp.cs next to it.
-    Copy-Item -LiteralPath $src -Destination (Join-Path $guard 'wfp.cs') -Force
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'killswitch_watchdog.ps1') -Destination (Join-Path $guard 'watchdog.ps1') -Force
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'killswitch_off.ps1') -Destination (Join-Path $guard 'off.ps1') -Force
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'acceptance.ps1') -Destination (Join-Path $guard 'acceptance.ps1') -Force
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'corehost.ps1') -Destination (Join-Path $guard 'corehost.ps1') -Force
-    if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'restore.ps1')) {
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'restore.ps1') -Destination (Join-Path $guard 'restore.ps1') -Force
-    }
-    Log 'helper scripts copied'
 
     if ($legacy) {
         # The WFP filters hold, so Windows Firewall can go back to how it was before ExitLock:
@@ -209,6 +244,7 @@ try {
     Register-ScheduledTask -TaskName 'ExitLockRepair' -Action $action -Trigger @($trigger1, $trigger3) -Principal $principal -Settings $settings -Description 'ExitLock independent repair task' -Force | Out-Null
     Log 'watchdog tasks registered'
 
+    Save-GoodPlan $plan
     Remove-Item -LiteralPath (Join-Path $guard 'off.flag') -Force -ErrorAction SilentlyContinue
     # Turned on again: a pause from before is over.
     Remove-Item -LiteralPath (Join-Path $guard 'pause-until.txt') -Force -ErrorAction SilentlyContinue
@@ -216,9 +252,36 @@ try {
 } catch {
     Log ("FAIL: " + $_)
     if ($applied) {
-        # Never leave a half-made kill switch: take it all off (the network stays usable).
-        # This version's off script also undoes the old Windows Firewall kill switch.
-        & (Join-Path $PSScriptRoot 'killswitch_off.ps1') *>> $log
+        # Never leave a half-made kill switch. Protection that worked before this run comes back
+        # as it was; with none before, it all goes off (the network stays usable).
+        $kept = $false
+        if ($prevPlan) {
+            try {
+                [ExitLockWfp.Guard]::Apply($prevPlan)
+                $d = [ExitLockWfp.Guard]::Verify($prevPlan)
+                if ($d) { throw $d }
+                $kept = $true
+            } catch { Log ('the filters from before this run could not be put back: ' + $_) }
+        }
+        if ($kept) {
+            Log ('protection is ON with the filters from before this run (' + $prevPlan + '); this change was not made')
+        } else {
+            # This version's off script also undoes the old Windows Firewall kill switch.
+            $global:LASTEXITCODE = 0
+            & (Join-Path $PSScriptRoot 'killswitch_off.ps1') *>> $log
+            $offOk = -not $LASTEXITCODE
+            Log ('protection is OFF: ' + $(if ($offOk) { 'the kill switch was taken off' } else { 'taking the kill switch off failed too; see killswitch-off.log' }) +
+                $(if ($prevPlan) { '' } else { ' (no working protection before this run to go back to)' }))
+            if ($offOk -and $newHelpers.Count -gt 0) {
+                # A first install that failed: not set up, as before it ran.
+                foreach ($f in $newHelpers) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+                Log 'helper scripts copied by this run removed again'
+            }
+        }
+    } elseif ($newHelpers.Count -gt 0) {
+        # Nothing changed in the filters: a first install leaves no helpers behind either.
+        foreach ($f in $newHelpers) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+        Log 'helper scripts copied by this run removed again'
     }
     exit 1
 }

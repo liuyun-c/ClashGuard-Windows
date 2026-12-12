@@ -477,8 +477,79 @@ try {
 $taskOk = ($task -and ($task.State -in @('Ready', 'Running')) -and (-not [bool]$task.Settings.DisallowStartIfOnBatteries) -and (-not [bool]$task.Settings.StopIfGoingOnBatteries)) -or $watchdogRecent
 $repairOk = ($repair -and ($repair.State -in @('Ready', 'Running'))) -or $watchdogRecent
 $oldRules = @(Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue).Count
-$t8 = $wfpOk -and $bypassOk -and $taskOk -and $repairOk
-Add-Result 8 $t8 ("wfp=[" + $wfp + "] bypass=[" + $bypass + "] task=$taskOk repair=$repairOk oldFirewallRules=$oldRules")
+# Also in test 8: a DNS query to the router (the physical adapter's gateway, UDP 53) from the
+# physical adapter, around the TUN, gets no answer (the filter on port 53), while the local
+# network still works: the gateway answers a ping, or at least ARP knows it. What cannot be told
+# for sure (no answer to anything) is an INFO line, not a failure.
+$dnsGw = 'not run'
+$dnsOk = $true
+$lan = 'not run'
+$lanOk = $true
+$info8 = @()
+try {
+    $phys = ''
+    $localIp = [ExitLockWfp.Guard]::PhysicalV4([ref]$phys)
+    $gw = $null
+    if ($localIp) {
+        $nic = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.Name -eq $phys }) | Select-Object -First 1
+        if ($nic) {
+            $gw = @($nic.GetIPProperties().GatewayAddresses | ForEach-Object { $_.Address } |
+                Where-Object { $_.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork -and -not $_.Equals([Net.IPAddress]::Any) }) | Select-Object -First 1
+        }
+    }
+    if (-not $gw) {
+        $dnsGw = 'no gateway on the physical adapter'
+        $lan = $dnsGw
+        $info8 += 'DNS and LAN checks not run: no gateway on the physical adapter'
+    } else {
+        # A query for www.baidu.com (type A), sent from the physical adapter's address.
+        $q = New-Object 'System.Collections.Generic.List[byte]'
+        $q.AddRange([byte[]](0x45, 0x4C, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        foreach ($label in 'www', 'baidu', 'com') { $q.Add([byte]($label.Length)); $q.AddRange([Text.Encoding]::ASCII.GetBytes($label)) }
+        $q.AddRange([byte[]](0, 0, 1, 0, 1))
+        $query = $q.ToArray()
+        $udp = New-Object Net.Sockets.UdpClient((New-Object Net.IPEndPoint($localIp, 0)))
+        try {
+            $udp.Client.ReceiveTimeout = 3000
+            [void]$udp.Send($query, $query.Length, (New-Object Net.IPEndPoint($gw, 53)))
+            $dnsFrom = New-Object Net.IPEndPoint([Net.IPAddress]::Any, 0)
+            $answer = $udp.Receive([ref]$dnsFrom)
+            $dnsGw = 'ANSWERED by ' + $dnsFrom + ' (' + $answer.Length + ' bytes): DNS gets around the TUN'
+            $dnsOk = $false
+        } catch [Net.Sockets.SocketException] {
+            $sockErr = $_.Exception.SocketErrorCode
+            if ($sockErr -eq [Net.Sockets.SocketError]::AccessDenied) { $dnsGw = 'blocked (' + $gw + ':53 from ' + $phys + ')' }
+            elseif ($sockErr -eq [Net.Sockets.SocketError]::TimedOut) {
+                $dnsGw = 'no answer (' + $gw + ':53 from ' + $phys + ')'
+                $info8 += 'DNS to the router: no answer in 3 s (blocked, or the router has no DNS)'
+            } else {
+                $dnsGw = [string]$sockErr + ' (' + $gw + ':53 from ' + $phys + ')'
+                $info8 += ('DNS to the router: ' + $sockErr + ' (the query may have reached it; no answer came back)')
+            }
+        } finally { $udp.Close() }
+        # The local network: a ping to the gateway, else its ARP entry.
+        $pingOk = $false
+        try { $pingOk = (New-Object Net.NetworkInformation.Ping).Send($gw, 1000).Status -eq [Net.NetworkInformation.IPStatus]::Success } catch { $pingOk = $false }
+        if ($pingOk) { $lan = 'gateway ' + $gw + ' answers ping' }
+        else {
+            $arp = $null
+            try { $arp = Get-NetNeighbor -IPAddress ([string]$gw) -AddressFamily IPv4 -ErrorAction Stop | Where-Object { [string]$_.State -match '^(Reachable|Stale|Delay|Probe|Permanent)$' } | Select-Object -First 1 } catch { $arp = $null }
+            if ($arp) {
+                $lan = 'gateway ' + $gw + ' in ARP (' + $arp.State + '), no ping answer'
+                $info8 += ('the gateway ' + $gw + ' does not answer ping (many routers do not); ARP knows it')
+            } else {
+                $lan = 'gateway ' + $gw + ': no ping answer and not in ARP'
+                $lanOk = $false
+            }
+        }
+    }
+} catch {
+    $dnsGw = 'error: ' + $_.Exception.Message
+    $info8 += ('DNS and LAN checks could not run: ' + $_.Exception.Message)
+}
+foreach ($infoLine in $info8) { Log ('INFO test 8: ' + $infoLine) }
+$t8 = $wfpOk -and $bypassOk -and $taskOk -and $repairOk -and $dnsOk -and $lanOk
+Add-Result 8 $t8 ("wfp=[" + $wfp + "] bypass=[" + $bypass + "] task=$taskOk repair=$repairOk oldFirewallRules=$oldRules dnsGateway=[" + $dnsGw + "] lan=[" + $lan + "]")
 
 # Test 12 (runs here, before the disruptive 9-11): UDP never leaves with the real IP.
 # The residential SOCKS5 is TCP only. The core skips a rule whose proxy cannot carry UDP

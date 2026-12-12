@@ -24,10 +24,15 @@ if ($hasV2) {
     Write-Output 'v2rayN not present; skipping v2rayN backup'
 }
 
-# Clash Verge config dir (includes profiles, verge.yaml, generated configs, geo data); none when
-# ExitLock guards its own core or another client's.
+# Clash Verge config dir (profiles, verge.yaml, generated configs); none when ExitLock guards its
+# own core or another client's. Not its logs folder nor the geo data (geoip.dat, geosite.dat,
+# *.mmdb, *.metadb): large, and Clash Verge downloads them again; a restore leaves those on disk.
+function Test-BackupItem([string]$Name, [bool]$IsDir) {
+    if ($IsDir) { return ($Name -ne 'logs') }
+    return ($Name -notmatch '^(geoip\.dat|geosite\.dat|.+\.mmdb|.+\.metadb)$')
+}
 if (Test-Path -LiteralPath $vergeCfg) {
-    Get-ChildItem $vergeCfg -Force | Copy-Item -Destination $vergeDest -Recurse -Force
+    Get-ChildItem $vergeCfg -Force | Where-Object { Test-BackupItem $_.Name $_.PSIsContainer } | Copy-Item -Destination $vergeDest -Recurse -Force
 } else {
     Write-Output 'Clash Verge config not present; skipping its backup'
 }

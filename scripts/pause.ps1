@@ -61,7 +61,16 @@ foreach ($pair in $pairs) {
         Log ('updated ' + $to)
     }
 }
-try { if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $guard 'wfp.cs') } } catch { Fail ('cannot compile wfp.cs: ' + $_) }
+# wfp.cs compiled once into the guard dir (wfp-<hash>.dll, corehost.ps1 Import-WfpGuard), so the
+# watchdog runs that follow load it instead of compiling it each minute.
+try {
+    if (-not ('ExitLockWfp.Guard' -as [type])) {
+        . (Join-Path $guard 'corehost.ps1')
+        $how = Import-WfpGuard (Join-Path $guard 'wfp.cs') $guard
+        if ($how -eq 'built') { Log ('wfp.cs compiled once to ' + (Split-Path -Leaf (Get-WfpDllPath (Join-Path $guard 'wfp.cs') $guard))) }
+        elseif ($how -eq 'source') { Log 'WARN: wfp.cs could not be saved as a DLL; the watchdog compiles it each run' }
+    }
+} catch { Fail ('cannot compile wfp.cs: ' + $_) }
 
 if ($Helpers) {
     Log 'helpers start'

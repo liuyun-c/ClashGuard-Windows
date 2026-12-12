@@ -54,6 +54,8 @@ namespace ExitLock
         public bool HelpersOutdated;      // the watchdog (or another helper) in the guard dir is not this version's: 更新自愈任务
         public DateTime? VergeQuitSince;  // local time the watchdog took the filters off because Clash Verge was quit; null otherwise
         public bool StrictVerge;          // 退出 Clash Verge 后直接联网 is off (strict-verge.txt): the filters stay while it is quit
+        public bool CoreConflict;         // the watchdog found Clash Verge's core beside the chosen core lately (verge-core-conflict.txt)
+        public bool VergeUninstalled;     // the watchdog keeps the filters because Clash Verge is uninstalled (verge-uninstalled.txt)
 
         /// <summary>
         /// Paused (暂停保护): a pause is set and the filters are off. Once the time has come the
@@ -386,6 +388,9 @@ namespace ExitLock
             {
                 s.Wfp = new ExitLockWfp.State { Error = e.GetType().Name + " " + e.Message };
             }
+            // Set up also when ExitLock's filters are there without off.ps1 (an install cut short
+            // between putting them in and copying its helpers): the filters are what count.
+            if (!s.Deployed && s.Wfp != null && s.Wfp.Known && s.Wfp.SubLayer) s.Deployed = true;
 
             try
             {
@@ -449,6 +454,7 @@ namespace ExitLock
             s.PauseUntil = ReadPause();
             s.VergeQuitSince = ReadVergeQuit();
             s.StrictVerge = File.Exists(Paths.StrictVergeFile);
+            ReadWatchdogFlags(s);
             s.VergeVersion = VergeVersion();
             s.HelpersOutdated = s.Deployed && HelpersOutdated();
             return s;
@@ -510,6 +516,22 @@ namespace ExitLock
                 return DateTime.Now; // unreadable: the watchdog ends it at its next run
             }
             catch { return null; }
+        }
+
+        /// <summary>
+        /// What the watchdog notes for the app: Clash Verge's core running beside the chosen core
+        /// (verge-core-conflict.txt, rewritten each minute it is found: recent means now), and the
+        /// filters kept because Clash Verge is uninstalled (verge-uninstalled.txt).
+        /// </summary>
+        static void ReadWatchdogFlags(LocalState s)
+        {
+            try
+            {
+                var conflict = new FileInfo(Path.Combine(Paths.GuardDir, "verge-core-conflict.txt"));
+                s.CoreConflict = conflict.Exists && (DateTime.UtcNow - conflict.LastWriteTimeUtc).TotalMinutes < 20;
+                s.VergeUninstalled = File.Exists(Path.Combine(Paths.GuardDir, "verge-uninstalled.txt"));
+            }
+            catch { }
         }
 
         static DateTime? ReadVergeQuit()
@@ -1274,7 +1296,13 @@ namespace ExitLock
                 // settings. Unless strict, the watchdog takes them off once it has seen it quit.
                 v.State = Overall.TunDown; v.Severity = Severity.Warn; v.VergeClosed = true;
                 v.Headline = L.T("Clash Verge 未运行，网络已断开", "Clash Verge is not running: offline");
-                if (l.StrictVerge)
+                if (l.VergeUninstalled)
+                {
+                    v.Headline = L.T("Clash Verge 已卸载，网络已断开", "Clash Verge is uninstalled: offline");
+                    v.Advice = L.T("断网保护只放行经过 Clash Verge 的流量，Clash Verge 卸载后网络保持断开，真实 IP 不会泄漏。\n", "Protection only lets traffic out through Clash Verge, so with Clash Verge uninstalled the network stays cut and your real IP cannot leak.\n") +
+                               L.T("请重新安装 Clash Verge；如不再使用，请关闭断网保护，或在「设置」中「恢复到部署前」。", "Install Clash Verge again. If you no longer use it, turn protection off, or use Restore the pre-install state in Settings.");
+                }
+                else if (l.StrictVerge)
                     v.Advice = L.T("断网保护只放行经过 Clash Verge 的流量，且设置中已关闭「退出 Clash Verge 后直接联网」，因此 Clash Verge 退出后网络保持断开，真实 IP 不会泄漏。\n", "Protection only lets traffic out through Clash Verge, and \"Go online directly when Clash Verge is quit\" is off in Settings, so the network stays cut while Clash Verge is closed and your real IP cannot leak.\n") +
                                L.T("点击「打开 Clash Verge」，连接后网络自动恢复。如需不经代理直接上网，请先关闭断网保护，或在设置中开启该选项。", "Click Open Clash Verge; the network comes back once it connects. To go online without the proxy, turn protection off, or turn that setting on.");
                 else if (l.HelpersOutdated)
@@ -1284,7 +1312,7 @@ namespace ExitLock
                                L.T("如需使用代理，请点击「打开 Clash Verge」，连接后网络自动恢复。", "To use the proxy, click Open Clash Verge; the network comes back once it connects.");
                 }
                 else
-                    v.Advice = L.T("如已主动退出 Clash Verge，断网保护将在 1-2 分钟后自动放行，直接使用真实 IP 上网（刚登录 Windows 时额外等待 2 分钟，供 Clash Verge 启动）。\n", "If you quit Clash Verge, protection lets traffic through directly (your real IP) in 1-2 minutes; right after you sign in to Windows it waits 2 more minutes for Clash Verge to start.\n") +
+                    v.Advice = L.T("如已主动退出 Clash Verge，断网保护将在 1-2 分钟后自动放行，直接使用真实 IP 上网（仅当本次登录 Windows 后 Clash Verge 运行过；尚未启动过时网络保持断开，等待它启动）。\n", "If you quit Clash Verge, protection lets traffic through directly (your real IP) in 1-2 minutes. That needs Clash Verge to have run since you signed in to Windows; until it has, the network stays cut while it starts.\n") +
                                L.T("如需使用代理，请点击「打开 Clash Verge」，连接后网络自动恢复。", "To use the proxy, click Open Clash Verge; the network comes back once it connects.");
                 v.Headline = CoreHost.For(v.Headline);
                 v.Advice = CoreHost.For(v.Advice) + OthersAdvice(l, "\n");
@@ -1312,7 +1340,8 @@ namespace ExitLock
                 v.Advice = OthersAdvice(l, "") ?? "";
                 v.Advice += (v.Advice.Length > 0 ? "\n" : "") + (CoreHost.Current.IsBuiltin
                     ? L.T("内置内核可能已停止响应，请在「遇到问题」页点击「重启内核」。\n断网保护仍在生效，IP 不会泄漏。", "The built-in core may have stopped responding: click Restart the core on the Help page.\nProtection is still on, and the IP does not leak.")
-                    : CoreHost.For(L.T("Clash Verge 内核可能已停止响应，请在 Clash Verge 中重启内核，或退出后重新打开。\n断网保护仍在生效，IP 不会泄漏。", "The Clash Verge core may have stopped responding: restart the core in Clash Verge, or quit and open it again.\nProtection is still on, and the IP does not leak.")));
+                    : CoreHost.For(L.T("Clash Verge 内核可能已停止响应，请在 Clash Verge 中重启内核，或退出后重新打开。\n断网保护仍在生效，IP 不会泄漏。", "The Clash Verge core may have stopped responding: restart the core in Clash Verge, or quit and open it again.\nProtection is still on, and the IP does not leak."))) +
+                    "\n" + CaptivePortalHint();
                 return v;
             }
             if (x != null && x.Overseas != null && !x.Overseas.Ok && overseasFailStreak >= 2)
@@ -1320,7 +1349,8 @@ namespace ExitLock
                 v.State = Overall.OverseasDown; v.Severity = Severity.Warn;
                 v.Headline = L.T("海外网站无法连接", "Overseas sites cannot be reached");
                 v.Advice = OthersAdvice(l, "") ?? "";
-                v.Advice += (v.Advice.Length > 0 ? "\n" : "") + L.T("跳板节点或住宅代理可能不可用（或住宅已到期）。断网保护正常，真实 IP 不会泄漏。\n请在「管理节点」中更换跳板或住宅，或检查住宅代理的状态。", "The jump node or the residential proxy may be down (or the residential has expired). Protection works, and the real IP does not leak.\nChange the jump or the residential in Nodes, or check the residential proxy's status.");
+                v.Advice += (v.Advice.Length > 0 ? "\n" : "") + L.T("跳板节点或住宅代理可能不可用（或住宅已到期）。断网保护正常，真实 IP 不会泄漏。\n请在「管理节点」中更换跳板或住宅，或检查住宅代理的状态。", "The jump node or the residential proxy may be down (or the residential has expired). Protection works, and the real IP does not leak.\nChange the jump or the residential in Nodes, or check the residential proxy's status.") +
+                    "\n" + CaptivePortalHint();
                 return v;
             }
 
@@ -1423,6 +1453,40 @@ namespace ExitLock
         /// neither; else the advice, after <paramref name="lead"/>.
         /// </summary>
         public static string OthersAdvice(LocalState l, string lead)
+        {
+            string conflict = CoreConflictText(l);
+            string others = OtherClientsAdvice(l, lead);
+            if (conflict == null) return others;
+            return lead + conflict + (others == null ? "" : "\n" + others.Substring(lead.Length));
+        }
+
+        /// <summary>
+        /// A network that wants a web sign-in first (campus, hotel): its login page is reached
+        /// directly, which the filters refuse (DNS outside the TUN too, on purpose), so the proxy
+        /// never connects. Said where the proxy is down, as it cannot be told apart from here.
+        /// </summary>
+        static string CaptivePortalHint()
+        {
+            return L.T("如在校园网、酒店等需要网页登录的网络：请点击「暂停…」暂停保护几分钟完成登录，或把登录客户端加入「直连程序」。",
+                       "On a network that needs a web sign-in first (campus, hotel): click Pause… for a few minutes to sign in, or add its login client to Direct programs.");
+        }
+
+        /// <summary>
+        /// Clash Verge's core keeps running beside the chosen core (its service or its start at login
+        /// starts it), and the two take the virtual adapter from each other: the watchdog stops it, at
+        /// most twice in 10 minutes (scripts\killswitch_watchdog.ps1, step 2a). Null when not seen lately.
+        /// </summary>
+        static string CoreConflictText(LocalState l)
+        {
+            if (!l.CoreConflict) return null;
+            CoreHost host = CoreHost.Current;
+            if (host.IsVerge) return null;
+            string mine = host.IsBuiltin ? L.T("内置内核", "the built-in core") : L.T(host.Name + " 的内核", host.Name + "'s core");
+            return L.T("Clash Verge 的内核在和" + mine + "抢虚拟网卡：请退出 Clash Verge，或关闭它的开机自启。",
+                       "Clash Verge's core is fighting " + mine + " for the virtual adapter: quit Clash Verge, or turn off its start at login.");
+        }
+
+        static string OtherClientsAdvice(LocalState l, string lead)
         {
             string what = l.OtherClients.Count > 0
                 ? string.Join(L.T("、", ", "), l.OtherClients) + L.T(" 正在运行", (l.OtherClients.Count > 1 ? " are" : " is") + " running")

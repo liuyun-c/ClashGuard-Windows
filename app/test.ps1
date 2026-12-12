@@ -974,19 +974,196 @@ $cases = [ordered]@{
     gone       = @($false, $false, $false, $now.AddSeconds(-61), $long, @(), $false)
     stayopen   = @($false, $false, $false, $null, $now.AddSeconds(-30), @(), $true)
     reopened   = @($false, $true, $false, $null, $long, @(), $true)
+    notseen    = @($false, $false, $false, $long, $long, @(), $false, $false, $true)
+    notseenold = @($false, $false, $false, $null, $long, @(), $false, $false, $true)
+    notseenjust = @($false, $false, $false, $long, $now.AddSeconds(-30), @(), $false, $false, $true)
+    notseenopen = @($false, $false, $false, $null, $long, @(), $true, $false, $true)
+    seengone   = @($false, $false, $false, $now.AddSeconds(-61), $long, @(), $false, $true, $true)
+    uninst     = @($false, $false, $false, $now.AddSeconds(-61), $long, @(), $false, $true, $false)
+    uninstopen = @($false, $false, $false, $null, $long, @(), $true, $true, $false)
+    uninstrun  = @($false, $true, $false, $null, $long, @(), $false, $true, $false)
+    uninststrict = @($true, $false, $false, $long, $long, @(), $false, $true, $false)
+    uninstsetup = @($false, $false, $false, $long, $long, @('Clash.Verge_2.5.11_x64-setup'), $false, $true, $false)
 }
-$out = foreach ($k in $cases.Keys) { $c = $cases[$k]; $k + ':' + (Get-VergeStep $c[0] $c[1] $c[2] $c[3] $c[4] $now ([string[]]$c[5]) $c[6]) }
+$out = foreach ($k in $cases.Keys) {
+    $c = $cases[$k]
+    $k + ':' + $(if ($c.Count -gt 7) { Get-VergeStep $c[0] $c[1] $c[2] $c[3] $c[4] $now ([string[]]$c[5]) $c[6] $c[7] $c[8] } else { Get-VergeStep $c[0] $c[1] $c[2] $c[3] $c[4] $now ([string[]]$c[5]) $c[6] })
+}
 Write-Host ('STEPS ' + ($out -join ' '))
 '@
 [IO.File]::WriteAllText($vergeCase, $body, (New-Object Text.UTF8Encoding($true)))
 $o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $vergeCase 2>&1 | Out-String)
 $got = $(if ($o -match 'STEPS (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
 $want = 'running:running window:running core:running strict:strict noproc:unknown nocore:unknown setup:setup nologon:nologon ' +
-        'signedin:starting futurelog:starting first:note futuregone:note recent:wait gone:open stayopen:open reopened:running'
+        'signedin:starting futurelog:starting first:note futuregone:note recent:wait gone:open stayopen:open reopened:running ' +
+        'notseen:notseen notseenold:notseen notseenjust:starting notseenopen:open seengone:open uninst:uninstalled uninstopen:uninstalled ' +
+        'uninstrun:running uninststrict:strict uninstsetup:setup'
 if ($got -eq $want) { Write-Host 'PASS watchdog Clash Verge quit handling' } else { Write-Host "FAIL watchdog Clash Verge quit : $got"; $fail++ }
 # Only 'open' takes the filters off, and the step that does it removes them only from there.
 $openOnly = ([regex]::Matches($wd, 'Guard\]::Remove\(\)')).Count -eq 1 -and $wd -match '(?s)if \(\$vergeOpen\) \{\s+\$s = \[ExitLockWfp\.Guard\]::Read\(\).{0,400}Guard\]::Remove\(\)'
 if ($openOnly) { Write-Host 'PASS watchdog removes filters only for a quit Clash Verge' } else { Write-Host 'FAIL watchdog filter removal is not limited to the open step'; $fail++ }
+# Seen in this sign-in (verge-seen.txt, the watchdog's Update-VergeSeen): a new sign-in starts
+# unseen and keeps where clash-verge.exe ran; running marks it seen; nobody signed in changes only
+# the program's path. The watchdog passes both to Get-VergeStep, and the uninstalled flag is shown.
+$fn = [regex]::Match($wd, '(?s)function Update-VergeSeen.*?\r?\n\}\r?\n').Value
+$seenCase = Join-Path $work 'verge-seen.ps1'
+$body = $fn + @'
+$st = @{}
+$r = @()
+$r += 'a=' + (Update-VergeSeen $st 'L1' $false '') + '/' + $st['seen']
+$r += 'b=' + (Update-VergeSeen $st 'L1' $true 'C:\CV\clash-verge.exe') + '/' + $st['seen'] + '/' + $st['exe']
+$r += 'c=' + (Update-VergeSeen $st 'L1' $false 'C:\CV\clash-verge.exe') + '/' + $st['seen']
+$st['said'] = '1'
+$r += 'd=' + (Update-VergeSeen $st 'L2' $false '') + '/' + $st['seen'] + '/' + $st['said'] + '/' + $st['exe']
+$r += 'e=' + (Update-VergeSeen $st '' $true 'D:\CV\clash-verge.exe') + '/' + $st['seen'] + '/' + $st['logon'] + '/' + $st['exe']
+Write-Host ('SEEN ' + ($r -join ' '))
+'@
+[IO.File]::WriteAllText($seenCase, $body, (New-Object Text.UTF8Encoding($true)))
+$o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $seenCase 2>&1 | Out-String)
+$got = $(if ($o -match 'SEEN (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+$want = 'a=True/ b=True/1/C:\CV\clash-verge.exe c=False/1 d=True///C:\CV\clash-verge.exe e=True//L2/D:\CV\clash-verge.exe'
+$wired = ($wd -match 'Get-VergeStep \(Test-Path -LiteralPath \$strictFile\).{0,200}\$wasOpen \(\$seenSt\[''seen''\] -eq ''1''\) \$installed') -and
+    ($wd -match "Test-VergeInstalled \(\[string\]\`$seenSt\['exe'\]\)") -and ($wd -match "verge-uninstalled\.txt") -and
+    ($wd -match 'has not started since sign-in; filters stay')
+if ($got -eq $want -and $wired) { Write-Host 'PASS watchdog: Clash Verge not started since sign-in or uninstalled keeps the filters' } else { Write-Host "FAIL watchdog seen/uninstalled wired=$wired : $got"; $fail++ }
+
+# Clash Verge's core beside the chosen core (step 2a): stopped at most twice within 10 minutes,
+# then left 15 minutes after the last time (the watchdog's Get-ConflictStep); the app is told.
+$fn = [regex]::Match($wd, '(?s)function Get-ConflictStep.*?\r?\n\}\r?\n').Value
+$cfCase = Join-Path $work 'conflict-step.ps1'
+$body = $fn + @'
+$now = [datetime]::UtcNow
+$cases = [ordered]@{
+    none     = @()
+    one      = @($now.AddMinutes(-1))
+    twonow   = @($now.AddMinutes(-5), $now.AddMinutes(-2))
+    two14    = @($now.AddMinutes(-20), $now.AddMinutes(-14))
+    two16    = @($now.AddMinutes(-20), $now.AddMinutes(-16))
+    twofar   = @($now.AddMinutes(-30), $now.AddMinutes(-2))
+    three    = @($now.AddMinutes(-40), $now.AddMinutes(-9), $now.AddMinutes(-3))
+    unsorted = @($now.AddMinutes(-3), $now.AddMinutes(-40), $now.AddMinutes(-9))
+    future   = @($now.AddMinutes(5), $now.AddMinutes(6))
+}
+$out = foreach ($k in $cases.Keys) { $k + ':' + (Get-ConflictStep ([datetime[]]$cases[$k]) $now) }
+Write-Host ('STEPS ' + ($out -join ' '))
+'@
+[IO.File]::WriteAllText($cfCase, $body, (New-Object Text.UTF8Encoding($true)))
+$o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $cfCase 2>&1 | Out-String)
+$got = $(if ($o -match 'STEPS (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+$want = 'none:restart one:restart twonow:wait two14:wait two16:restart twofar:restart three:wait unsorted:wait future:restart'
+$wired = ($wd -match '(?s)\(Test-VergeCore\) -and \(Test-ConflictRestart\)\) \{.{0,200}Enter-CoreStart') -and
+    ($wd -match "(?s)function Test-ConflictRestart \{.{0,200}verge-core-conflict\.txt.{0,600}Get-ConflictStep") -and
+    ([IO.File]::ReadAllText((Join-Path $app 'Probe.cs')) -match 'verge-core-conflict\.txt')
+if ($got -eq $want -and $wired) { Write-Host 'PASS watchdog backs off from Clash Verge''s core beside the chosen one' } else { Write-Host "FAIL watchdog core clash backoff wired=$wired : $got"; $fail++ }
+
+# wfp.cs compiled once (corehost.ps1 Import-WfpGuard): the first run builds wfp-<hash>.dll and
+# deletes DLLs of other versions, the next loads it (same keys as from the source); the last
+# filters in place are saved and read back as the same plan (Save-GoodPlan, Read-GoodPlan), and an
+# unchanged plan is not written again. The watchdog, the install and pause.ps1 use it.
+$dllDir = Join-Path ([IO.Path]::GetTempPath()) ('exitlock-wfpdll-' + $PID)
+Remove-Item -LiteralPath $dllDir -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $dllDir | Out-Null
+$dllCase = Join-Path $work 'wfp-dll.ps1'
+$body = @'
+param([string]$Scripts, [string]$Dir)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $Scripts 'corehost.ps1')
+$src = Join-Path $Dir 'wfp.cs'
+if (-not (Test-Path -LiteralPath $src)) { Copy-Item -LiteralPath (Join-Path $Scripts 'wfp.cs') -Destination $src }
+$old = Join-Path $Dir 'wfp-000000000000.dll'
+if (-not (Test-Path -LiteralPath (Get-WfpDllPath $src $Dir))) { [IO.File]::WriteAllText($old, 'old') }
+$how = Import-WfpGuard $src $Dir
+$dll = Get-WfpDllPath $src $Dir
+$p = New-Object ExitLockWfp.Plan
+$p.TunV4 = '198.18.0.9'
+$p.CorePaths.Add('C:\cg\verge-mihomo.exe')
+$p.DirectPaths.Add('D:\Steam\steam.exe')
+$pf = Join-Path $Dir 'plan-good.txt'
+Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue
+Save-GoodPlan $p $pf
+$t1 = (Get-Item -LiteralPath $pf).LastWriteTimeUtc
+Start-Sleep -Milliseconds 100
+Save-GoodPlan $p $pf
+$r = Read-GoodPlan $pf
+Write-Host ('WFPDLL how=' + $how + ' name=' + ((Split-Path -Leaf $dll) -match '^wfp-[0-9a-f]{12}\.dll$') + ' from=' + ([IO.Path]::GetFileName([ExitLockWfp.Guard].Assembly.Location) -eq (Split-Path -Leaf $dll)) +
+    ' old=' + (Test-Path -LiteralPath $old) + ' key=' + [ExitLockWfp.Guard]::SubLayerKey + ' plan=' + ($r.Id -eq $p.Id) + ' rewritten=' + ((Get-Item -LiteralPath $pf).LastWriteTimeUtc -ne $t1) +
+    ' none=' + ($null -eq (Read-GoodPlan (Join-Path $Dir 'none.txt'))))
+'@
+[IO.File]::WriteAllText($dllCase, $body, (New-Object Text.UTF8Encoding($true)))
+$dllGot = @()
+foreach ($run in 1, 2) {
+    $o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $dllCase -Scripts (Join-Path (Split-Path $app -Parent) 'scripts') -Dir $dllDir 2>&1 | Out-String)
+    $dllGot += $(if ($o -match 'WFPDLL (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+}
+Remove-Item -LiteralPath $dllDir -Recurse -Force -ErrorAction SilentlyContinue
+$got = $dllGot -join ' | '
+$rest = ' name=True from=True old=False key=be495091-5a5e-3c7f-bb22-55f8a9bf1a1a plan=True rewritten=False none=True'
+$want = 'how=built' + $rest + ' | how=dll' + $rest
+$ksText = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\killswitch_install.ps1'), [Text.Encoding]::UTF8)
+$psText = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\pause.ps1'), [Text.Encoding]::UTF8)
+$wired = ($wd -match 'Import-WfpGuard \(Join-Path \$PSScriptRoot ''wfp\.cs''\) \$guard') -and ($wd -notmatch '(?m)^\s+if \(-not \(''ExitLockWfp\.Guard'' -as \[type\]\)\) \{ Add-Type') -and
+    ($ksText -match 'Import-WfpGuard \$src \$guard') -and ($psText -match 'Import-WfpGuard \(Join-Path \$guard ''wfp\.cs''\) \$guard') -and
+    ($wd -match 'Save-GoodPlan \$plan') -and ($ksText -match 'Save-GoodPlan \$plan')
+if ($got -eq $want -and $wired) { Write-Host 'PASS wfp.cs compiled once to a DLL in the guard dir; last plan kept' } else { Write-Host "FAIL wfp.cs DLL wired=$wired : $got"; $fail++ }
+
+# A redeploy that fails keeps protection that worked before (the plan before Apply, put back);
+# only with nothing before does it turn protection off. The helpers (off.ps1 first of all) are in
+# the guard dir before the filters go in, and the post-block checks are tried again.
+$kiRedeploy = ($ksText -match '(?s)helper scripts copied.*?\$before = \[ExitLockWfp\.Guard\]::Read\(\).{0,200}Read-GoodPlan.*?Guard\]::Apply\(\$plan\)') -and
+    ($ksText -match '(?s)\} catch \{\s+Log \("FAIL: " \+ \$_\).{0,600}Guard\]::Apply\(\$prevPlan\).{0,600}protection is ON with the filters from before.{0,400}killswitch_off\.ps1') -and
+    ($ksText -match '(?s)\$c2 = Wait-Curl \$p2.{0,300}for \(\$try = 1; \$try -le 2.{0,700}\$c1 = Wait-Curl \$p1.{0,200}\}\r?\n\s+if \(\$c1 -notmatch')
+if ($kiRedeploy) { Write-Host 'PASS a failed redeploy keeps the protection from before' } else { Write-Host 'FAIL killswitch_install redeploy fallback / helper order / retries'; $fail++ }
+
+# Old protection-on backups go (deploy.ps1 Select-PrunedBackups): the first one (backup-path.txt)
+# and the newest 3 stay, and nothing but deploy-<time> folders is touched. The backup leaves out
+# Clash Verge's logs and geo data (create_exitlock_backup.ps1 Test-BackupItem).
+$depText2 = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\deploy.ps1'), [Text.Encoding]::UTF8)
+$bkText = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\create_exitlock_backup.ps1'), [Text.Encoding]::UTF8)
+$fn = [regex]::Match($depText2, '(?s)function Select-PrunedBackups.*?\r?\n\}\r?\n').Value + [regex]::Match($bkText, '(?s)function Test-BackupItem.*?\r?\n\}\r?\n').Value
+$pruneCase = Join-Path $work 'prune-backups.ps1'
+$body = $fn + @'
+$names = @('deploy-20261201-090000', 'deploy-20261203-090000', 'latest', 'deploy-20261202-090000', 'deploy-20261205-090000', 'deploy-20261204-090000', 'deploy-x', 'deploy-20261206-090000')
+$a = @(Select-PrunedBackups $names @('deploy-20261206-090000', 'deploy-20261201-090000') 3) -join ','
+$b = @(Select-PrunedBackups $names @('deploy-20261206-090000', '') 3) -join ','
+$c = @(Select-PrunedBackups @('deploy-20261201-090000', 'deploy-20261202-090000') @('') 3) -join ','
+$d = @(Select-PrunedBackups $names @('DEPLOY-20261202-090000') 3) -join ','
+$items = foreach ($i in @(@('verge.yaml', $false), @('profiles', $true), @('logs', $true), @('geoip.dat', $false), @('GeoSite.dat', $false), @('Country.mmdb', $false), @('geoip.metadb', $false), @('logs.txt', $false))) { $i[0] + '=' + (Test-BackupItem $i[0] $i[1]) }
+Write-Host ('PRUNE ' + $a + ' | ' + $b + ' | ' + $c + ' | ' + $d + ' | ' + ($items -join ' '))
+'@
+[IO.File]::WriteAllText($pruneCase, $body, (New-Object Text.UTF8Encoding($true)))
+$o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $pruneCase 2>&1 | Out-String)
+$got = $(if ($o -match 'PRUNE (.+)') { $Matches[1].Trim() } else { 'error: ' + $o.Trim() })
+$want = 'deploy-20261202-090000,deploy-20261203-090000 | deploy-20261201-090000,deploy-20261202-090000,deploy-20261203-090000 |  | deploy-20261201-090000,deploy-20261203-090000 | ' +
+        'verge.yaml=True profiles=True logs=False geoip.dat=False GeoSite.dat=False Country.mmdb=False geoip.metadb=False logs.txt=True'
+$pruneWired = $depText2 -match '(?s)Log ''backup done''.{0,1500}Select-PrunedBackups \$names \$keep 3'
+if ($got -eq $want -and $pruneWired) { Write-Host 'PASS old deploy backups pruned (first and newest 3 kept); logs and geo data not backed up' } else { Write-Host "FAIL backup pruning wired=$pruneWired : $got"; $fail++ }
+
+# Without a guard dir copy of wfp.cs, restore.ps1 still takes the filters off (next to it, the DLL,
+# then the release's scripts folder the app passes); with none, it stops before the helpers go.
+# The app counts filters without off.ps1 as set up, and turns them off with this version's script.
+$rsText2 = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\restore.ps1'), [Text.Encoding]::UTF8)
+$probeText = [IO.File]::ReadAllText((Join-Path $app 'Probe.cs'), [Text.Encoding]::UTF8)
+$runnerText = [IO.File]::ReadAllText((Join-Path $app 'Runner.cs'), [Text.Encoding]::UTF8)
+$rescue = ($rsText2 -match '(?s)foreach \(\$c in @\(\(Join-Path \$guardDir ''wfp\.cs''\), \(Join-Path \$PSScriptRoot ''wfp\.cs''\),.{0,300}''wfp-\*\.dll''.{0,400}Join-Path \$ScriptsDir ''wfp\.cs''') -and
+    ($rsText2 -match '(?s)\} else \{\s+Fail \(''wfp\.cs not found.{0,300}helper scripts stay.{0,400}# ExitLock''s own core or another client''s') -and
+    ($runnerText -match '-ScriptsDir " \+ Quote\(Paths\.ScriptsDir\)') -and ($runnerText -match 'File\.Exists\(Paths\.OffScript\) \|\| RepoScript\("killswitch_off\.ps1"\) == null') -and
+    ($probeText -match 'if \(!s\.Deployed && s\.Wfp != null && s\.Wfp\.Known && s\.Wfp\.SubLayer\) s\.Deployed = true;')
+if ($rescue) { Write-Host 'PASS filters without helpers: counted as set up, turned off and restored with the release''s scripts' } else { Write-Host 'FAIL restore wfp.cs fallback / Deployed by sublayer / off script fallback'; $fail++ }
+
+# The app says it: Clash Verge uninstalled, its core beside the chosen one, and a network that
+# wants a web sign-in where the proxy is down (all in both languages).
+$appSays = ($probeText -match 'if \(l\.VergeUninstalled\)\s+\{\s+v\.Headline = L\.T\("Clash Verge [^"]+", "Clash Verge is uninstalled: offline"\)') -and
+    ($probeText -match 'verge-uninstalled\.txt') -and ($probeText -match '(?s)static string CoreConflictText\(LocalState l\).{0,600}return L\.T\("Clash Verge [^"]+" \+ mine \+ "[^"]+",\s+"Clash Verge''s core is fighting') -and
+    (([regex]::Matches($probeText, '"\\n" \+ CaptivePortalHint\(\)')).Count -eq 2) -and ($probeText -match '(?s)static string CaptivePortalHint\(\)\s+\{\s+return L\.T\(')
+if ($appSays) { Write-Host 'PASS app shows Clash Verge uninstalled, the core clash and the web sign-in hint' } else { Write-Host 'FAIL app: uninstalled / core clash / captive portal texts'; $fail++ }
+
+# Acceptance test 8 also sends DNS to the router around the TUN (must get no answer) and checks
+# the local network (ping, else ARP); what cannot be told for sure is INFO, not a failure.
+$acc8 = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\acceptance.ps1'), [Text.Encoding]::UTF8)
+$t8Sub = ($acc8 -match '(?s)PhysicalV4\(\[ref\]\$phys\).{0,1800}New-Object Net\.IPEndPoint\(\$gw, 53\).{0,400}\$dnsOk = \$false') -and
+    ($acc8 -match '(?s)Ping\)\.Send\(\$gw, 1000\).{0,400}Get-NetNeighbor.{0,600}\$lanOk = \$false') -and
+    ($acc8 -match 'Log \(''INFO test 8: '' \+ \$infoLine\)') -and ($acc8 -match '\$t8 = \$wfpOk -and \$bypassOk -and \$taskOk -and \$repairOk -and \$dnsOk -and \$lanOk\r?\nAdd-Result 8 ')
+if ($t8Sub) { Write-Host 'PASS acceptance test 8 checks DNS to the router and the local network' } else { Write-Host 'FAIL acceptance test 8 DNS/LAN sub-checks'; $fail++ }
 
 # 关闭保护并退出 (quit_verge.ps1): a core the Clash Verge service runs gets its TUN turned off (the
 # service would start a killed one again), any other is ended; a system proxy or PAC on this PC

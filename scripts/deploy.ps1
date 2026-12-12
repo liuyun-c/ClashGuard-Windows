@@ -119,6 +119,18 @@ function Wait-Curl($P) {
     $P.WaitForExit()
     return $out.Trim()
 }
+# Each turn-on makes a deploy-<time> backup, with the node passwords of Clash Verge's profiles in
+# it. Of the folder names in $Names, the deploy backups to delete, oldest first: all but the
+# newest $Newest and those in $Keep (the first backup, the state before ExitLock, which
+# backup-path.txt names for restore.ps1; and this run's). Other folders are never touched.
+function Select-PrunedBackups([string[]]$Names, [string[]]$Keep, [int]$Newest = 3) {
+    $all = @($Names | Where-Object { $_ -match '^deploy-\d{8}-\d{6}$' } | Sort-Object)
+    $drop = @()
+    for ($i = 0; $i -lt $all.Count - $Newest; $i++) {
+        if ($Keep -notcontains $all[$i]) { $drop += $all[$i] }
+    }
+    return $drop
+}
 if (-not (Test-Path -LiteralPath (Join-Path $V2rayNDir 'v2rayN.exe'))) {
     $d = Find-ExeDir 'v2rayN.exe' @(
         (Join-Path $env:ProgramFiles 'v2rayN'),
@@ -327,6 +339,18 @@ if (Test-Path -LiteralPath $backup) {
     } else {
         Log ('restore backup kept: ' + (Get-Content -LiteralPath $pointer -Raw).Trim())
     }
+    # Older backups go (Select-PrunedBackups): the first and the newest 3 stay.
+    try {
+        $first = ''
+        if (Test-Path -LiteralPath $pointer) { $first = [string](Get-Content -LiteralPath $pointer -Raw -Encoding UTF8) }
+        $parent = Split-Path -Parent $BackupDir
+        $names = @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction Stop | ForEach-Object { $_.Name })
+        $keep = @((Split-Path -Leaf $BackupDir), $(if ($first.Trim()) { Split-Path -Leaf $first.Trim() } else { '' }))
+        foreach ($n in @(Select-PrunedBackups $names $keep 3)) {
+            Remove-Item -LiteralPath (Join-Path $parent $n) -Recurse -Force -ErrorAction Stop
+            Log ('old backup removed: ' + $n)
+        }
+    } catch { Log ('WARN: old backups not pruned: ' + $_) }
 } else {
     Log 'WARN: create_exitlock_backup.ps1 missing; skipping backup'
 }

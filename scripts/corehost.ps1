@@ -487,3 +487,109 @@ function Find-ClientCore {
     if (-not $h.tun) { return ($h.name + ': no TUN adapter is up; turn TUN (virtual adapter) on in it first') }
     return $h
 }
+
+# ---------------------------------------------------------------- the kill switch's code (wfp.cs)
+
+# wfp.cs is compiled once instead of on every run: csc takes seconds, and the watchdog starts a
+# new PowerShell every minute. The DLL sits in the admin-only guard dir and is named after the
+# first 12 hex digits of wfp.cs's SHA-256 (wfp-<hash>.dll), so a changed wfp.cs gets a DLL of its
+# own and an old one is never loaded for it. '' when wfp.cs cannot be read.
+function Get-WfpDllPath([string]$Source, [string]$Dir = 'C:\Program Files\ExitLock') {
+    try { $h = [string](Get-FileHash -LiteralPath $Source -Algorithm SHA256 -ErrorAction Stop).Hash }
+    catch { return '' }
+    if ($h.Length -lt 12) { return '' }
+    return (Join-Path $Dir ('wfp-' + $h.Substring(0, 12).ToLowerInvariant() + '.dll'))
+}
+# Compiles $Source to $Dll without loading it: the C# compiler Add-Type uses (CodeDom, C# 5), but
+# to a file, with its temporary files in the guard dir too. Written under a name of its own and
+# then renamed, so a run that starts meanwhile never loads half a file. $true when the DLL is there.
+function Build-WfpDll([string]$Source, [string]$Dll) {
+    $tmp = $Dll -replace '\.dll$', ('.' + $PID + '.tmp.dll')
+    try {
+        $opt = New-Object 'System.Collections.Generic.Dictionary[string,string]'
+        $opt['CompilerVersion'] = 'v4.0'
+        $cp = [Microsoft.CSharp.CSharpCodeProvider]::new($opt)
+        $p = New-Object System.CodeDom.Compiler.CompilerParameters
+        $p.GenerateExecutable = $false
+        $p.GenerateInMemory = $false
+        $p.IncludeDebugInformation = $false
+        $p.OutputAssembly = $tmp
+        $p.CompilerOptions = '/optimize+'
+        $p.TempFiles = New-Object System.CodeDom.Compiler.TempFileCollection((Split-Path -Parent $Dll), $false)
+        [void]$p.ReferencedAssemblies.Add('System.dll')
+        [void]$p.ReferencedAssemblies.Add('System.Core.dll')
+        $r = $cp.CompileAssemblyFromFile($p, [string[]]@($Source))
+        if ($r.Errors.HasErrors -or -not (Test-Path -LiteralPath $tmp)) { return $false }
+        Move-Item -LiteralPath $tmp -Destination $Dll -Force
+        return (Test-Path -LiteralPath $Dll)
+    } catch {
+        return $false
+    } finally {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+}
+# Deletes the DLLs of other wfp.cs versions (and leftover temporary ones). One a running script
+# still has loaded cannot be deleted: it goes at a later build.
+function Remove-OldWfpDll([string]$Dir, [string]$Keep) {
+    Get-ChildItem -LiteralPath $Dir -Filter 'wfp-*.dll' -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -ne $Keep } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+}
+# Loads ExitLockWfp.Guard for $Source: from its DLL in $Dir when that is there; else compiled once
+# into that DLL (the DLLs of other versions deleted) and loaded from it; else compiled in memory
+# as Add-Type always did. Returns how: loaded (it already was), dll, built or source. Throws only
+# when wfp.cs cannot be compiled at all.
+function Import-WfpGuard([string]$Source, [string]$Dir = 'C:\Program Files\ExitLock') {
+    if ('ExitLockWfp.Guard' -as [type]) { return 'loaded' }
+    $dll = Get-WfpDllPath $Source $Dir
+    $how = 'dll'
+    if ($dll -and -not (Test-Path -LiteralPath $dll)) {
+        $how = 'built'
+        if (-not (Build-WfpDll $Source $dll)) { $dll = '' }
+    }
+    if ($dll) {
+        try {
+            [void][Reflection.Assembly]::LoadFrom($dll)
+            if ('ExitLockWfp.Guard' -as [type]) {
+                if ($how -eq 'built') { Remove-OldWfpDll $Dir $dll }
+                return $how
+            }
+        } catch { }
+    }
+    Add-Type -Path $Source
+    return 'source'
+}
+
+# The last filters known to work: what the install or the watchdog put in place and checked
+# (plan-good.txt in the guard dir). A failed change of the filters can put these back instead of
+# leaving the PC without protection. Written only when it changes.
+$GoodPlanFile = 'C:\Program Files\ExitLock\plan-good.txt'
+function Save-GoodPlan($Plan, [string]$Path = $GoodPlanFile) {
+    $lines = @('tun=' + $Plan.TunV4, ('boot=' + $(if ($Plan.Boot) { '1' } else { '0' })))
+    foreach ($c in $Plan.CorePaths) { $lines += 'core=' + $c }
+    foreach ($c in $Plan.DirectPaths) { $lines += 'direct=' + $c }
+    try {
+        if ((Test-Path -LiteralPath $Path) -and (([IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8)) -join "`n") -ceq ($lines -join "`n")) { return }
+        [IO.File]::WriteAllLines($Path, [string[]]$lines, (New-Object Text.UTF8Encoding($false)))
+    } catch { }
+}
+# The plan in plan-good.txt, or $null (no file, unreadable, or no core program in it). Needs
+# ExitLockWfp.Guard loaded.
+function Read-GoodPlan([string]$Path = $GoodPlanFile) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    try {
+        $p = New-Object ExitLockWfp.Plan
+        foreach ($l in [IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8)) {
+            $i = $l.IndexOf('=')
+            if ($i -le 0) { continue }
+            $k = $l.Substring(0, $i)
+            $v = $l.Substring($i + 1)
+            if ($k -eq 'tun') { $p.TunV4 = $v }
+            elseif ($k -eq 'boot') { $p.Boot = ($v -eq '1') }
+            elseif ($k -eq 'core') { $p.CorePaths.Add($v) }
+            elseif ($k -eq 'direct') { $p.DirectPaths.Add($v) }
+        }
+        if ($p.CorePaths.Count -eq 0) { return $null }
+        return $p
+    } catch { return $null }
+}

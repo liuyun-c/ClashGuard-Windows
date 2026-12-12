@@ -268,23 +268,97 @@ function Restart-BuiltinCore([string]$TunName) {
 #   unknown   a process or adapter list failed
 #   setup     a Clash Verge setup or service (un)installer runs (an update closes it for a while)
 #   nologon   nobody is signed in (at boot, before Clash Verge can start)
+#   uninstalled  clash-verge.exe is gone from where it was seen ($Installed false): not a quit
 #   starting  signed in less than 2 minutes ago: Clash Verge may still be starting
+#   notseen   it has not run since this sign-in ($Seen false: a slow start, or no start at login):
+#             not a quit either
 #   note      first seen gone: noted, the filters stay
 #   wait      gone for less than 50 s (so at least two runs a minute apart agree)
 #   open      take the filters off, or leave them off ($Open: they are off already for this, and
 #             stay off without waiting again, as long as someone is signed in)
 # $Gui and $Core are $true, $false or $null (unknown); $GoneSince and $LogonAt UTC or $null.
-function Get-VergeStep([bool]$Strict, $Gui, $Core, $GoneSince, $LogonAt, [datetime]$Now, [string[]]$Setup, [bool]$Open) {
+function Get-VergeStep([bool]$Strict, $Gui, $Core, $GoneSince, $LogonAt, [datetime]$Now, [string[]]$Setup, [bool]$Open, [bool]$Seen = $true, [bool]$Installed = $true) {
     if ($Strict) { return 'strict' }
     if ($null -eq $Gui -or $null -eq $Core) { return 'unknown' }
     if ($Gui -or $Core) { return 'running' }
     if ($Setup.Count -gt 0) { return 'setup' }
     if (-not $LogonAt) { return 'nologon' }
+    if (-not $Installed) { return 'uninstalled' }
     if ($Open) { return 'open' }
     if ($LogonAt -gt $Now -or ($Now - $LogonAt).TotalSeconds -lt 120) { return 'starting' }
+    if (-not $Seen) { return 'notseen' }
     if (-not $GoneSince -or $GoneSince -gt $Now) { return 'note' }
     if (($Now - $GoneSince).TotalSeconds -lt 50) { return 'wait' }
     return 'open'
+}
+# key=value lines (verge-seen.txt) as a hashtable, and back.
+function Read-KeyFile([string]$Path) {
+    $h = @{}
+    if (Test-Path -LiteralPath $Path) {
+        try {
+            foreach ($line in [IO.File]::ReadAllLines($Path, [Text.Encoding]::UTF8)) { $i = $line.IndexOf('='); if ($i -gt 0) { $h[$line.Substring(0, $i)] = $line.Substring($i + 1) } }
+        } catch { $h = @{} }
+    }
+    return $h
+}
+function Write-KeyFile([string]$Path, $H) {
+    try { [IO.File]::WriteAllLines($Path, [string[]]@($H.Keys | Sort-Object | ForEach-Object { $_ + '=' + $H[$_] }), (New-Object Text.UTF8Encoding($false))) } catch { }
+}
+# Whether Clash Verge ran in this sign-in (Get-VergeStep's $Seen), kept in verge-seen.txt: logon
+# (the sign-in it is about: the oldest Explorer's start, UTC), seen (1 once Clash Verge or its core
+# ran in it), said (1 once 'has not started' is logged) and exe (where clash-verge.exe last ran,
+# kept across sign-ins, so an uninstall can be told from a quit). $St is changed in place; returns
+# $true when it changed.
+function Update-VergeSeen($St, [string]$Logon, [bool]$Running, [string]$Exe) {
+    $changed = $false
+    if ($Logon -and $St['logon'] -ne $Logon) { $St['logon'] = $Logon; $St['seen'] = ''; $St['said'] = ''; $changed = $true }
+    if ($Logon -and $Running -and $St['seen'] -ne '1') { $St['seen'] = '1'; $changed = $true }
+    if ($Exe -and $St['exe'] -ne $Exe) { $St['exe'] = $Exe; $changed = $true }
+    return $changed
+}
+# Whether Clash Verge (or the client core-host.txt names) is still installed (Get-VergeStep's
+# $Installed). $false only when its program was seen at a known path and neither that path nor
+# any usual install folder (also each user's own) has it any more: a folder never seen counts.
+function Test-VergeInstalled([string]$Exe) {
+    if ($coreHost) { return ((-not $coreHost.gui) -or (Test-Path -LiteralPath $coreHost.gui)) }
+    if (-not $Exe -or (Test-Path -LiteralPath $Exe)) { return $true }
+    $dirs = @($ClashVergeDir, (Join-Path $env:ProgramFiles 'Clash Verge'), 'D:\Clash Verge')
+    try { $dirs += @(Get-ChildItem -LiteralPath (Join-Path $env:SystemDrive 'Users') -Directory -ErrorAction Stop | ForEach-Object { Join-Path $_.FullName 'AppData\Local\Programs\Clash Verge' }) }
+    catch { return $true }
+    foreach ($d in $dirs) { if ($d -and (Test-Path -LiteralPath (Join-Path $d 'clash-verge.exe'))) { return $true } }
+    return $false
+}
+# 2a's backoff: stopping Clash Verge's core and starting the chosen core again is done at most
+# twice within 10 minutes; after that the next time waits until 15 minutes after the last.
+# $Restarts: when it was done (UTC). Returns restart or wait.
+function Get-ConflictStep([datetime[]]$Restarts, [datetime]$Now) {
+    $r = @($Restarts | Where-Object { $_ -le $Now } | Sort-Object)
+    if ($r.Count -lt 2) { return 'restart' }
+    $last = $r[$r.Count - 1]
+    if (($last - $r[$r.Count - 2]).TotalMinutes -le 10 -and ($Now - $last).TotalMinutes -lt 15) { return 'wait' }
+    return 'restart'
+}
+# Whether 2a may stop Clash Verge's core now (Get-ConflictStep); a restart is recorded. The times
+# are kept in verge-core-conflict.txt (UTC, one per line, the last 2 hours), rewritten on every
+# run that finds the clash, so the app warns while the file is recent.
+function Test-ConflictRestart {
+    $file = Join-Path $guard 'verge-core-conflict.txt'
+    $now = [datetime]::UtcNow
+    $times = @()
+    if (Test-Path -LiteralPath $file) {
+        try { $times = @([IO.File]::ReadAllLines($file) | ForEach-Object { ConvertTo-Utc $_ } | Where-Object { $_ -and $_ -le $now -and ($now - $_).TotalHours -lt 2 }) }
+        catch { $times = @() }
+    }
+    $step = Get-ConflictStep ([datetime[]]$times) $now
+    if ($step -eq 'restart') { $times += $now }
+    try { [IO.File]::WriteAllLines($file, [string[]]@($times | ForEach-Object { $_.ToString('o') })) } catch { }
+    if ($step -eq 'wait') {
+        $next = ($times | Sort-Object | Select-Object -Last 1).AddMinutes(15)
+        Log ('Clash Verge core runs beside ' + $coreHost.name + ' core again; it was stopped twice within 10 minutes, so it is left until ' +
+            $next.ToLocalTime().ToString('HH:mm') + '. Quit Clash Verge or turn off its start at login')
+        return $false
+    }
+    return $true
 }
 # blocked.log lines for the drops of one run (oldest first): per program, tab-separated: the first
 # drop's UTC time, the program ('?' when WFP had none), how many, one address it wanted, the last
@@ -322,21 +396,31 @@ try {
     if ($runMutex) { try { [void]$runMutex.WaitOne(120000) } catch [System.Threading.AbandonedMutexException] { } }
     Stop-IfOff
     Stop-IfPaused
-    if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
+    # wfp.cs from its DLL, compiled once (corehost.ps1 Import-WfpGuard); an older corehost.ps1
+    # next to this script has no such helper: compiled as before.
+    if (-not ('ExitLockWfp.Guard' -as [type])) {
+        if (Get-Command Import-WfpGuard -ErrorAction SilentlyContinue) {
+            $how = Import-WfpGuard (Join-Path $PSScriptRoot 'wfp.cs') $guard
+            if ($how -eq 'built') { Log ('wfp.cs compiled once to ' + (Split-Path -Leaf (Get-WfpDllPath (Join-Path $PSScriptRoot 'wfp.cs') $guard))) }
+            elseif ($how -eq 'source') { Log 'wfp.cs compiled for this run only (its DLL could not be written or loaded)' }
+        } else { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
+    }
 
     # 0. Clash Verge quit (see Get-VergeStep). verge-gone.txt: when it was first seen closed;
     #    verge-closed.txt: the filters are off because it is quit (the app reads it). Both UTC.
     $strictFile = Join-Path $guard 'strict-verge.txt'
     $goneFile = Join-Path $guard 'verge-gone.txt'
     $quitFile = Join-Path $guard 'verge-closed.txt'
-    $gui = $null; $core = $null; $logonAt = $null
+    $gui = $null; $core = $null; $logonAt = $null; $guiExe = ''
     try {
         if ($coreHost) {
             # ExitLock's own core has no window to quit: it is never "quit on purpose".
             $gui = if (@($coreHost.guiproc).Count -eq 0) { $true } else { [bool](Get-Process -Name $coreHost.guiproc -ErrorAction SilentlyContinue) }
             $core = [bool](Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue)
         } else {
-            $gui = [bool](Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue)
+            $gp = @(Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue)
+            $gui = $gp.Count -gt 0
+            $guiExe = [string](@($gp | Where-Object { $_.Path } | ForEach-Object { $_.Path }) | Select-Object -First 1)
             $core = [bool](Get-Process -Name 'verge-mihomo', 'verge-mihomo-alpha' -ErrorAction SilentlyContinue)
         }
         if (-not $core) { $core = [bool](Get-NetAdapter -Name (Get-TunName $tunCfg) -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -eq 'Up' }) }
@@ -348,8 +432,32 @@ try {
     } catch { $logonAt = $null }
     $now = [datetime]::UtcNow
     $wasOpen = Test-Path -LiteralPath $quitFile
-    $vstep = Get-VergeStep (Test-Path -LiteralPath $strictFile) $gui $core (Read-UtcFile $goneFile) $logonAt $now ([string[]](Get-VergeSetup)) $wasOpen
+    # Seen running in this sign-in (verge-seen.txt, Update-VergeSeen), and still installed.
+    $seenFile = Join-Path $guard 'verge-seen.txt'
+    $seenSt = Read-KeyFile $seenFile
+    $logonKey = if ($logonAt) { $logonAt.ToString('o') } else { '' }
+    $seenChanged = Update-VergeSeen $seenSt $logonKey (($gui -eq $true) -or ($core -eq $true)) $guiExe
+    $installed = $true
+    if ($gui -eq $false -and $core -eq $false) { $installed = Test-VergeInstalled ([string]$seenSt['exe']) }
+    $vstep = Get-VergeStep (Test-Path -LiteralPath $strictFile) $gui $core (Read-UtcFile $goneFile) $logonAt $now ([string[]](Get-VergeSetup)) $wasOpen ($seenSt['seen'] -eq '1') $installed
     $vergeOpen = $vstep -eq 'open'
+    $vname = if ($coreHost) { $coreHost.name } else { 'Clash Verge' }
+    if ($vstep -eq 'notseen' -and $seenSt['said'] -ne '1') {
+        Log ($vname + ' has not started since sign-in; filters stay')
+        $seenSt['said'] = '1'
+        $seenChanged = $true
+    }
+    if ($seenChanged) { Write-KeyFile $seenFile $seenSt }
+    # verge-uninstalled.txt: the filters stay because it is uninstalled (the app says so).
+    $uninstFile = Join-Path $guard 'verge-uninstalled.txt'
+    if ($vstep -eq 'uninstalled') {
+        if (-not (Test-Path -LiteralPath $uninstFile)) {
+            try { [System.IO.File]::WriteAllText($uninstFile, $now.ToString('o')) } catch { }
+            Log ($vname + ' is gone from where it ran and from its usual folders: taken as uninstalled, the filters stay')
+        }
+    } elseif ($vstep -ne 'unknown' -and (Test-Path -LiteralPath $uninstFile)) {
+        Remove-Item -LiteralPath $uninstFile -Force -ErrorAction SilentlyContinue
+    }
     if ($vstep -eq 'note') {
         try { [System.IO.File]::WriteAllText($goneFile, $now.ToString('o')) } catch { }
         Log 'Clash Verge and its core are not running; the filters come off if it stays closed'
@@ -414,6 +522,8 @@ try {
         } else {
             Log 'WFP filters verified'
         }
+        # What is in place now: a failed install puts it back (corehost.ps1 Save-GoodPlan).
+        if (Get-Command Save-GoodPlan -ErrorAction SilentlyContinue) { Save-GoodPlan $plan }
     }
     Stop-IfOff
 
@@ -483,8 +593,9 @@ try {
     # 2a. Clash Verge's core beside the chosen one: its service starts it at boot by itself, and
     #     it then holds the TUN address and the proxy port the chosen core needs. It is stopped,
     #     its service kept from starting at boot (Stop-VergeService), and ExitLock's own core
-    #     started again, as it does not take the address or the port once they are free.
-    if ($coreHost -and (Get-Command Stop-VergeService -ErrorAction SilentlyContinue) -and (Test-VergeCore)) {
+    #     started again, as it does not take the address or the port once they are free. Not
+    #     every minute when it keeps coming back: see Test-ConflictRestart (the app warns).
+    if ($coreHost -and (Get-Command Stop-VergeService -ErrorAction SilentlyContinue) -and (Test-VergeCore) -and (Test-ConflictRestart)) {
         $mutex = Enter-CoreStart
         if ($mutex) {
             try {
@@ -514,22 +625,21 @@ try {
         Remove-Item -LiteralPath $noTunFile -Force -ErrorAction SilentlyContinue
     }
 
-    # 3. Self-heal both watchdog tasks.
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ExitLock\watchdog.ps1"'
-    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    $tasks = @(
-        @{ Name = 'ExitLock'; Triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1))) },
-        @{ Name = 'ExitLockRepair'; Triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5))) }
-    )
-    foreach ($t in $tasks) {
+    # 3. Self-heal both watchdog tasks: ExitLock every minute, ExitLockRepair every 5. The task
+    #    objects to register are made only when one needs it (they cost time every minute).
+    foreach ($t in @(@{ Name = 'ExitLock'; Every = 1 }, @{ Name = 'ExitLockRepair'; Every = 5 })) {
         Stop-IfOff
         $task = Get-ScheduledTask -TaskName $t.Name -ErrorAction SilentlyContinue
         $needRegister = (-not $task) -or ($task.State -eq 'Disabled') -or
             ([bool]$task.Settings.DisallowStartIfOnBatteries) -or ([bool]$task.Settings.StopIfGoingOnBatteries) -or
             ([string]$task.Principal.UserId -ne 'SYSTEM') -or ([string]$task.Principal.RunLevel -ne 'Highest')
         if ($needRegister) {
-            Register-ScheduledTask -TaskName $t.Name -Action $action -Trigger $t.Triggers -Principal $principal -Settings $settings -Description 'ExitLock watchdog' -Force | Out-Null
+            $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
+            $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ExitLock\watchdog.ps1"'
+            $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+            $triggers = @((New-ScheduledTaskTrigger -AtStartup),
+                (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes($t.Every) -RepetitionInterval (New-TimeSpan -Minutes $t.Every)))
+            Register-ScheduledTask -TaskName $t.Name -Action $action -Trigger $triggers -Principal $principal -Settings $settings -Description 'ExitLock watchdog' -Force | Out-Null
             Log ('task registered/repaired: ' + $t.Name)
         }
     }

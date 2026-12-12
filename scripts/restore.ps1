@@ -4,7 +4,10 @@ param(
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
     [string]$BackupRoot = (Join-Path $env:USERPROFILE 'exitlock-backup\latest'),
     # The signed-in user's AppData\Roaming, for Firefox's profiles (optional: see the location step).
-    [string]$UserAppData = ''
+    [string]$UserAppData = '',
+    # The release's scripts folder (the app passes it): its wfp.cs removes the WFP filters when the
+    # guard dir has neither wfp.cs nor its DLL any more.
+    [string]$ScriptsDir = ''
 )
 $ErrorActionPreference = 'Stop'
 $log = 'C:\Program Files\ExitLock\restore.log'
@@ -222,12 +225,24 @@ if ($coreHost) {
     Start-Sleep -Seconds 3
 }
 
-# 3. Remove the WFP kill switch (ExitLock 0.5 and later). wfp.cs is taken only from the
-#    admin-only guard dir: this script runs elevated.
-$wfpSrc = Join-Path $guardDir 'wfp.cs'
-if (Test-Path -LiteralPath $wfpSrc) {
+# 3. Remove the WFP kill switch (ExitLock 0.5 and later), with the first of: wfp.cs in the
+#    admin-only guard dir (this script runs elevated), next to this script, its DLL in the guard
+#    dir (wfp-<hash>.dll), or the release's scripts\wfp.cs. With none of them, the filters could
+#    still be in place: nothing more is removed (off.ps1 and the rest stay to rescue the network),
+#    unless this is a kill switch of 0.4 or earlier, which never had any.
+$wfpSrc = ''
+foreach ($c in @((Join-Path $guardDir 'wfp.cs'), (Join-Path $PSScriptRoot 'wfp.cs'),
+                 [string](@(Get-ChildItem -LiteralPath $guardDir -Filter 'wfp-*.dll' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch '\.tmp\.dll$' } |
+                     Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName }) | Select-Object -First 1),
+                 $(if ($ScriptsDir) { Join-Path $ScriptsDir 'wfp.cs' } else { '' }))) {
+    if ($c -and (Test-Path -LiteralPath $c)) { $wfpSrc = $c; break }
+}
+if ($wfpSrc) {
     try {
-        if (-not ('ExitLockWfp.Guard' -as [type])) { Add-Type -Path $wfpSrc }
+        if (-not ('ExitLockWfp.Guard' -as [type])) {
+            if ($wfpSrc -like '*.dll') { [void][Reflection.Assembly]::LoadFrom($wfpSrc) } else { Add-Type -Path $wfpSrc }
+        }
+        Log ('WFP code from ' + $wfpSrc)
         $n = [ExitLockWfp.Guard]::Remove()
         $ws = [ExitLockWfp.Guard]::Read()
         Log ('WFP filters removed: ' + $n + '; now ' + $ws)
@@ -239,15 +254,21 @@ if (Test-Path -LiteralPath $wfpSrc) {
         }
     } catch { Fail ('could not remove the WFP filters: ' + $_) }
     if (-not $ws.Known -or $ws.SubLayer -or $ws.Filters -gt 0 -or $ws.BootFilters -gt 0) { Fail ('WFP filters still present: ' + $ws) }
+} elseif ((Test-Path -LiteralPath $origFile) -or (Test-Path -LiteralPath $allowFile) -or (@(Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue).Count -gt 0)) {
+    Log 'no wfp.cs: the old Windows Firewall kill switch (0.4 and earlier) has no WFP filters'
+} else {
+    Fail ('wfp.cs not found (guard dir, wfp-*.dll, ' + $(if ($ScriptsDir) { $ScriptsDir } else { 'no release scripts folder given' }) +
+        '): the WFP filters could not be removed, so the helper scripts stay. Run restore.ps1 from the release''s scripts folder, or off.ps1')
 }
 
 # ExitLock's own core or another client's: nothing of Clash Verge or v2rayN to put back. The
 # helpers and the choice of core go; ExitLock's core program too (its profile stays).
 if ($coreHost) {
-    foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1', 'wfp.cs', 'direct-apps.txt', 'pause-until.txt', 'core-host.txt', 'corehost.ps1') {
+    foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1', 'wfp.cs', 'direct-apps.txt', 'pause-until.txt', 'core-host.txt', 'corehost.ps1', 'plan-good.txt', 'verge-seen.txt', 'verge-uninstalled.txt', 'verge-core-conflict.txt') {
         $p = Join-Path $guardDir $f
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
     }
+    Get-ChildItem -LiteralPath $guardDir -Filter 'wfp-*.dll' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     Log 'helpers and core-host.txt removed'
     # Clash Verge's service starts at boot again, if choosing this core stopped that.
     if (Get-Command Restore-VergeServiceStart -ErrorAction SilentlyContinue) { $m = Restore-VergeServiceStart; if ($m) { Log $m } }
@@ -353,10 +374,11 @@ if ($legacy) {
 
 # 3c. Only now remove the guard rules and helper scripts.
 Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1', 'wfp.cs', 'direct-apps.txt', 'pause-until.txt') {
+foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1', 'wfp.cs', 'direct-apps.txt', 'pause-until.txt', 'plan-good.txt', 'verge-seen.txt', 'verge-uninstalled.txt', 'verge-core-conflict.txt') {
     $p = Join-Path $guardDir $f
     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
 }
+Get-ChildItem -LiteralPath $guardDir -Filter 'wfp-*.dll' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 Log 'guard rules/helpers removed'
 
 if ($hasV2) {

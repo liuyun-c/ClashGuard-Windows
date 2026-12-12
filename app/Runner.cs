@@ -74,7 +74,11 @@ namespace ExitLock
         {
             return new ScriptAction
             {
-                Key = "off", Title = L.T("关闭断网保护", "Turn protection off"), Script = Paths.OffScript, Elevated = true, MustNotInterrupt = true,
+                // The guard dir's off.ps1; this version's own when it is missing (filters put in by an
+                // install that was cut short before it copied its helpers).
+                Key = "off", Title = L.T("关闭断网保护", "Turn protection off"),
+                Script = File.Exists(Paths.OffScript) || RepoScript("killswitch_off.ps1") == null ? Paths.OffScript : RepoScript("killswitch_off.ps1"),
+                Elevated = true, MustNotInterrupt = true,
                 Running = L.T("正在关闭断网保护，删除 ExitLock 的过滤规则…", "Turning protection off: removing ExitLock's filters…"),
                 Success = L.T("断网保护已关闭，过滤规则已删除，Clash Verge 可正常使用。\n请注意：此后代理一旦断开，程序会直接使用真实 IP 联网。如为误操作，请点击下方的「重新开启保护」。", "Protection is off and its filters are gone; Clash Verge works as before.\nNote: from now on, programs use your real IP as soon as the proxy drops. If this was a mistake, click Turn protection back on below."),
                 Failure = L.T("关闭未完成，请查看日志中的 FAIL 行。如仍无法上网，请按「遇到问题」页的步骤处理。", "Turning off did not finish; see the FAIL lines in the log. If you still cannot get online, follow the steps on the Help page."),
@@ -132,6 +136,8 @@ namespace ExitLock
             return new ScriptAction
             {
                 Key = "restore", Title = L.T("恢复到部署前", "Restore the pre-install state"), Script = Paths.RestoreScript, Elevated = true, MustNotInterrupt = true,
+                // This version's wfp.cs, for when the guard dir has lost its own (restore.ps1 step 3).
+                Args = Paths.ScriptsDir == null ? "" : "-ScriptsDir " + Quote(Paths.ScriptsDir),
                 Running = L.T("正在恢复到部署前的状态…", "Restoring the state from before the install…"),
                 Success = L.T("已恢复到部署前的状态，ExitLock 的过滤规则和自愈任务均已移除。", "The pre-install state is back; ExitLock's filters and watchdog tasks are removed."),
                 Failure = L.T("恢复未完成，请查看日志中的 FAIL 行；如无法上网，请按「遇到问题」页的步骤处理。", "The restore did not finish; see the FAIL lines in the log. If you cannot get online, follow the steps on the Help page."),
