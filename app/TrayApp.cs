@@ -165,6 +165,7 @@ namespace ExitLock
             Tick(true);
             StartUpdateChecks();
             ThreadPool.QueueUserWorkItem(_ => Shell.RepairShortcuts());
+            ThreadPool.QueueUserWorkItem(_ => CoreHost.DropStoredFakeIp());
             ShowOnTaskbar(0);
         }
 

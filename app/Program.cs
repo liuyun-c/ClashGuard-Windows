@@ -585,6 +585,12 @@ namespace ExitLock
             check(CoreHost.ComposeBuiltin(composed, "0123456789abcdef0123456789abcdef", 7897) == composed, "composed twice");
             check(CoreHost.YamlTop(composed, "geo-auto-update") == "true" && CoreHost.YamlTop(composed, "geo-update-interval") == "168" &&
                   Regex.Matches(composed, @"(?m)^geo-auto-update:").Count == 1, "geo databases updated weekly");
+            // fake-ips stay in memory: kept in cache.db, every DNS answer waits for the disk
+            string oldComposed = composed.Replace("  store-selected: true\n", "  store-selected: true\n  store-fake-ip: true\n");
+            check(!composed.Contains("store-fake-ip") && oldComposed != composed && CoreHost.WithoutStoredFakeIp(oldComposed) == composed &&
+                  CoreHost.WithoutStoredFakeIp(oldComposed.Replace("\n", "\r\n")) == composed.Replace("\n", "\r\n") &&
+                  CoreHost.WithoutStoredFakeIp(composed) == composed && CoreHost.WithoutStoredFakeIp("profile:\n  store-fake-ip: true\n") == "profile:\n  store-fake-ip: true\n",
+                  "fake-ips not kept on disk");
 
             // from before the rename (ClashGuard): the markers it wrote are still recognised
             check(CoreHost.ComposeBuiltin(Legacy.ComposedHeader + " written by ClashGuard from profile.yaml\n" + profile, "0123456789abcdef0123456789abcdef", 7897) == composed &&
