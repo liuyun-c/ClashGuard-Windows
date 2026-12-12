@@ -379,7 +379,8 @@ namespace ExitLock
             sb.Append("external-controller: 127.0.0.1:").Append(BuiltinControllerPort).Append('\n');
             sb.Append("secret: '").Append(secret).Append("'\n");
             sb.Append("unified-delay: true\n");
-            sb.Append("profile:\n  store-selected: true\n  store-fake-ip: true\n");
+            // Not store-fake-ip: see WithoutStoredFakeIp.
+            sb.Append("profile:\n  store-selected: true\n");
             sb.Append("geodata-mode: false\n");
             // weekly, so GEOSITE,cn / geolocation-!cn keep up with the lists (the core itself is let through the kill switch)
             sb.Append("geo-auto-update: true\n");
@@ -406,6 +407,43 @@ namespace ExitLock
             if (!tun)
                 sb.Append("tun:\n  device: ").Append(BuiltinTun).Append("\n  enable: true\n  stack: mixed\n  auto-route: true\n  strict-route: true\n  auto-detect-interface: true\n  dns-hijack:\n    - any:53\n");
             return Regex.Replace(sb.ToString(), @"\n{3,}", "\n\n");
+        }
+
+        /// <summary>
+        /// A composed config without profile.store-fake-ip (0.13.0 and earlier wrote it). With it, mihomo
+        /// writes each new name's fake-ip to cache.db and waits for the disk while it holds the fake-ip
+        /// pool's lock, so every DNS answer queues behind those writes: 30 new names at once took up to
+        /// 0.7 s here, against 22 ms without it. Clash Verge does not set it either. Other text is unchanged.
+        /// </summary>
+        public static string WithoutStoredFakeIp(string config)
+        {
+            if (config == null || !(config.StartsWith(ComposedHeader, StringComparison.Ordinal) || config.StartsWith(Legacy.ComposedHeader, StringComparison.Ordinal)))
+                return config;
+            return Regex.Replace(config, @"(?m)^  store-fake-ip: true\r?\n", "");
+        }
+
+        /// <summary>
+        /// At start: takes store-fake-ip out of the built-in core's config (see <see cref="WithoutStoredFakeIp"/>)
+        /// and has the core load it. The TUN, the kill switch and the chosen nodes stay as they are.
+        /// </summary>
+        public static void DropStoredFakeIp()
+        {
+            try
+            {
+                if (!Current.IsBuiltin || !File.Exists(BuiltinConfigPath)) return;
+                lock (ConfigGate)
+                {
+                    string text = File.ReadAllText(BuiltinConfigPath, Encoding.UTF8);
+                    string fixedText = WithoutStoredFakeIp(text);
+                    if (fixedText == text) return;
+                    string tmp = BuiltinConfigPath + ".new";
+                    File.WriteAllText(tmp, fixedText, new UTF8Encoding(false));
+                    File.Replace(tmp, BuiltinConfigPath, null);
+                }
+                string err = ExitLock.Verge.ReloadConfig(BuiltinConfigPath);
+                App.Log("built-in core: store-fake-ip taken out of its config" + (err == null ? ", reloaded" : "; reload: " + err));
+            }
+            catch (Exception e) { App.Log("built-in core: store-fake-ip not taken out: " + e.Message); }
         }
 
         /// <summary>
@@ -445,18 +483,30 @@ namespace ExitLock
         {
             try
             {
-                string profile = File.ReadAllText(profilePath, Encoding.UTF8);
+                byte[] bytes = File.ReadAllBytes(profilePath);
+                string profile = new UTF8Encoding(false).GetString(bytes).TrimStart('﻿');
                 string text = ComposeBuiltin(profile, BuiltinSecret(), Current.MixedPort);
-                if (!string.Equals(Path.GetFullPath(profilePath), Path.GetFullPath(BuiltinProfilePath), StringComparison.OrdinalIgnoreCase))
-                    File.Copy(profilePath, BuiltinProfilePath, true);
-                string tmp = BuiltinConfigPath + ".new";
-                File.WriteAllText(tmp, text, new UTF8Encoding(false));
-                if (File.Exists(BuiltinConfigPath)) File.Replace(tmp, BuiltinConfigPath, null);
-                else File.Move(tmp, BuiltinConfigPath);
+                // the residentials HTTP was confirmed for (ResidentialHttp)
+                text = ResidentialHttp.Apply(text, new ProfileEditor(profilePath, bytes), ResidentialHttp.Confirmed());
+                lock (ConfigGate)
+                {
+                    if (!string.Equals(Path.GetFullPath(profilePath), Path.GetFullPath(BuiltinProfilePath), StringComparison.OrdinalIgnoreCase))
+                        File.Copy(profilePath, BuiltinProfilePath, true);
+                    string tmp = BuiltinConfigPath + ".new";
+                    File.WriteAllText(tmp, text, new UTF8Encoding(false));
+                    if (File.Exists(BuiltinConfigPath)) File.Replace(tmp, BuiltinConfigPath, null);
+                    else File.Move(tmp, BuiltinConfigPath);
+                }
             }
             catch (Exception e) { return L.T("无法写入内置内核的配置：", "Could not write the built-in core's config: ") + e.Message; }
             if (progress != null) progress(L.T("正在让内置内核加载新配置…", "Having the built-in core load the new config…"));
-            return ExitLock.Verge.ReloadConfig(BuiltinConfigPath);
+            string err = ExitLock.Verge.ReloadConfig(BuiltinConfigPath);
+            // a residential added or changed here is tried at once, not at the next start
+            if (err == null) System.Threading.ThreadPool.QueueUserWorkItem(_ => ResidentialHttp.Check(1));
+            return err;
         }
+
+        /// <summary>Held while the built-in core's config is read and written in place.</summary>
+        internal static readonly object ConfigGate = new object();
     }
 }

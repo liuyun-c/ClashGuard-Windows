@@ -14,7 +14,7 @@
     <LangVersion>12</LangVersion>
     <AssemblyName>ExitLock</AssemblyName>
     <RootNamespace>ExitLock</RootNamespace>
-    <Version>0.13.0</Version>
+    <Version>0.13.1</Version>
     <Product>ExitLock</Product>
     <Company>ExitLock</Company>
     <Description>ExitLock tray: kill switch status, on/off, restore, diagnostics</Description>

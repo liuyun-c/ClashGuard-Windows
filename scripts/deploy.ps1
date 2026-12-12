@@ -211,6 +211,40 @@ if ($coreHost -and $coreHost.task -and -not (Get-Process -Name $coreHost.corepro
     }
 }
 
+# Clash Verge's core beside ExitLock's own (Clash Verge opened while protection was off, or its
+# service started it at boot): it holds the TUN address and the proxy port, so until it goes the
+# traffic and the checks below and after this (the acceptance) may go through it. Stopped now, as
+# the watchdog would within a minute, and ExitLock's core started again, as it does not take the
+# address or the port once they are free. The watchdog's mutex keeps the two from doing it at once.
+if ($coreHost -and $coreHost.kind -eq 'builtin' -and $coreHost.task -and (Get-Command Test-VergeCore -ErrorAction SilentlyContinue) -and (Test-VergeCore)) {
+    $mutex = $null
+    $owned = $false
+    try {
+        $sec = New-Object System.Security.AccessControl.MutexSecurity
+        foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+            $sec.AddAccessRule((New-Object System.Security.AccessControl.MutexAccessRule(
+                (New-Object System.Security.Principal.SecurityIdentifier $sid), 'FullControl', 'Allow')))
+        }
+        $made = $false
+        $mutex = New-Object System.Threading.Mutex($false, 'Global\ExitLockCoreStart', [ref]$made, $sec)
+        try { $owned = $mutex.WaitOne(30000) } catch [Threading.AbandonedMutexException] { $owned = $true }
+    } catch { $owned = $false }
+    try {
+        if (Test-VergeCore) {
+            Log 'Clash Verge core runs beside the ExitLock core, holding its TUN address and proxy port; stopping it'
+            foreach ($l in (Stop-VergeService)) { Log ('  ' + $l) }
+            try { Stop-ScheduledTask -TaskName $coreHost.task -ErrorAction SilentlyContinue } catch { }
+            Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            for ($i = 0; $i -lt 20 -and (Get-Process -Name $coreHost.coreproc -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+            Start-ScheduledTask -TaskName $coreHost.task
+            for ($i = 0; $i -lt 60 -and (Get-NicStatus ([string]$coreHost.tun)) -ne 'Up'; $i++) { Start-Sleep -Milliseconds 500 }
+            Log ('  ExitLock core started again: ' + $(if ((Get-NicStatus ([string]$coreHost.tun)) -eq 'Up') { 'TUN up' } else { 'no TUN yet' }))
+        }
+    } finally {
+        if ($mutex) { if ($owned) { $mutex.ReleaseMutex() }; $mutex.Dispose() }
+    }
+}
+
 # 0. cutover: make Clash Verge the only active client. If TUN is down or the
 #    restored config.yaml would override the profile (IPv6/mips/no strict-route),
 #    run the full cutover so Clash Verge is restarted with hardened settings.

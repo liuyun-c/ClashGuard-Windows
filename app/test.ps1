@@ -1419,7 +1419,7 @@ New-Item -ItemType Directory -Force $coreOut | Out-Null
 $code = Invoke-Exe ('--core-selftest "' + (Join-Path $work 'chain-hy2-vless-reality.yaml') + '" "' + (Join-Path $app 'testdata') + '" "' + $coreOut + '"')
 $got = if (Test-Path -LiteralPath (Join-Path $coreOut 'result.txt')) { (Get-Content -LiteralPath (Join-Path $coreOut 'result.txt') -Raw -Encoding UTF8).Trim() } else { '(no output)' }
 if ($code -eq 0 -and $got -like 'PASS *') { Write-Host "PASS core-selftest ($got)" } else { Write-Host "FAIL core-selftest : $got"; $fail++ }
-foreach ($f in 'builtin.yaml', 'subscription-profile.yaml', 'subscription-synced.yaml') {
+foreach ($f in 'builtin.yaml', 'builtin-http.yaml', 'subscription-profile.yaml', 'subscription-synced.yaml') {
     $p = Join-Path $coreOut $f
     if (-not $core -or -not (Test-Path -LiteralPath $p)) { continue }
     $t = & $core -d $home2 -f $p -t 2>&1 | Out-String

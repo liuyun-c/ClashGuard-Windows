@@ -318,6 +318,7 @@ foreach ($resName in $groupProxies) {
     if ($resName -eq $jumpGroup) { continue }
     $resEntry = if ($resName -in 'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS') { '' } else { Get-YamlEntry $allProxies $resName }
     $dialerDirect = $resEntry -match '(?m)^\s*dialer-proxy:\s*"?DIRECT"?\s*$'
+    # http: an HTTP residential, or the built-in core asking one that takes it with HTTP CONNECT (app\ResidentialHttp.cs)
     if (-not $resEntry -or $resEntry -notmatch 'type:\s*"?(socks5|http)\b' -or $dialerDirect) { $resOk = $false }
     $resModes += $(if ($resEntry -match '(?m)^\s*dialer-proxy:') { 'chain' } else { 'direct' })
 }
