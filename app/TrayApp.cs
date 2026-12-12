@@ -14,14 +14,14 @@ using Timer = System.Windows.Forms.Timer;
 namespace ExitLock
 {
     /// <summary>
-    /// Tray icon + menu. Polls local state every 10 s and the exit IPs every 60 s,
-    /// all off the UI thread, and never needs admin rights itself.
+    /// Tray icon + menu. Polls local state every 10 s and the exit IPs every 60 s (3 minutes
+    /// once the exit has been steady for a while, see <see cref="ExitPace"/>), all off the UI
+    /// thread, and never needs admin rights itself.
     /// </summary>
     sealed class TrayApp : ApplicationContext
     {
         const int LocalIntervalMs = 10 * 1000;
-        const int ExitIntervalSec = 60;
-        const int SlowIntervalSec = 5 * 60; // STUN and the AI services; also on 立即检查 and every confirming re-check
+        const int SlowIntervalSec = 5 * 60; // STUN and the AI services; also on 立即检查 (not on the 15-second confirming re-checks)
 
         readonly Control _ui; // marshals background results onto the UI thread
         readonly NotifyIcon _tray;
@@ -42,6 +42,7 @@ namespace ExitLock
         int _overseasFailStreak;
         int _udpRetries; // slow checks brought forward in a row because no STUN server answered
         DateTime _lastExitCheck = DateTime.MinValue, _lastSlowCheck = DateTime.MinValue;
+        readonly ExitPace _pace = new ExitPace(); // how often the overseas exit is checked
         int _localBusy, _exitBusy;
         Overall? _notified;
         // Traffic may leave directly (protection off, paused, not set up, or Clash Verge quit) or
@@ -161,7 +162,8 @@ namespace ExitLock
             }
             History.Mark("start", App.Version);
             SystemEvents.SessionEnding += OnSessionEnding;
-            _meter = new TrafficMeter();
+            // read faster while the main window is on screen (it shows the numbers); Visible needs no handle, so any thread may read it
+            _meter = new TrafficMeter(() => { StatusForm f = _form; return f != null && !f.IsDisposed && f.Visible; });
             Tick(true);
             StartUpdateChecks();
             ThreadPool.QueueUserWorkItem(_ => Shell.RepairShortcuts());
@@ -229,7 +231,7 @@ namespace ExitLock
         void OnNetworkChanged(object sender, EventArgs e)
         {
             // TUN up/down shows up here; re-check soon, including exits.
-            Post(() => CheckSoon(3000, false));
+            Post(() => { _pace.Reset(); CheckSoon(3000, false); });
         }
 
         void OnSessionEnding(object sender, SessionEndingEventArgs e)
@@ -242,7 +244,7 @@ namespace ExitLock
             if (e.Mode == PowerModes.Suspend) History.Mark("sleep");
             // Back from sleep: the TUN and the core may still be coming up, and the last
             // results are from before the sleep. Check everything, the slow checks too.
-            if (e.Mode == PowerModes.Resume) Post(() => CheckSoon(5000, true));
+            if (e.Mode == PowerModes.Resume) Post(() => { _pace.Reset(); CheckSoon(5000, true); });
         }
 
         void OnTimeChanged(object sender, EventArgs e)
@@ -268,6 +270,24 @@ namespace ExitLock
             Tick(true);
         }
 
+        /// <summary>
+        /// The exits again in <paramref name="delayMs"/>, to confirm what the last check saw (a new IP, a
+        /// failure): the exit check alone, not the slow ones (STUN, the AI services, the DNS leak test),
+        /// unless they are due anyway.
+        /// </summary>
+        void RecheckExits(int delayMs)
+        {
+            var t = new Timer { Interval = delayMs };
+            t.Tick += (s, a) =>
+            {
+                t.Stop();
+                t.Dispose();
+                _lastExitCheck = DateTime.MinValue;
+                Tick(false);
+            };
+            t.Start();
+        }
+
         /// <summary>Traffic may leave without the filters: protection off, paused, not set up, or Clash Verge quit.</summary>
         static bool LetsDirect(LocalState l)
         {
@@ -287,6 +307,7 @@ namespace ExitLock
                 _exits = null; // 正在检查出口 IP… until a check from after the flip comes back
                 _overseasFailStreak = 0;
                 App.Log("protection " + (direct ? "lets traffic out directly" : "filters traffic again") + ": exit results from before dropped, checking again");
+                _pace.Reset();
                 Update();
                 _lastExitCheck = DateTime.MinValue;
                 Tick(true, false); // busy: the check under way is dropped when it comes back, and starts this one
@@ -308,7 +329,9 @@ namespace ExitLock
                     if (l != null) Post(() => OnLocal(l));
                 });
             }
-            bool due = forceExits || (DateTime.Now - _lastExitCheck).TotalSeconds >= ExitIntervalSec;
+            // (the slow checks keep their own 5 minutes when the exit check is spaced wider)
+            bool due = forceExits || (DateTime.Now - _lastExitCheck).TotalSeconds >= _pace.IntervalSec(DateTime.Now) ||
+                       (DateTime.Now - _lastSlowCheck).TotalSeconds >= SlowIntervalSec;
             if (due && Interlocked.CompareExchange(ref _exitBusy, 1, 0) == 0)
             {
                 _lastExitCheck = DateTime.Now;
@@ -320,6 +343,7 @@ namespace ExitLock
                 IpTrust knownTrust = k != null ? k.Trust : null;
                 DnsState knownDns = k != null ? k.Dns : null;
                 int epoch = _exitEpoch;
+                bool lookups = _watch == null || !_watch.Rotating; // no IP lookups for each IP of a rotating exit
                 // Nothing shown yet (just started, or protection went on or off) or 立即检查: the two
                 // exits as soon as they are in, the slower checks after. Otherwise one update at the end.
                 Action<ExitState> early = null;
@@ -336,7 +360,7 @@ namespace ExitLock
                     ExitState x = null;
                     try
                     {
-                        x = Probe.Exits(slow, known, knownPure, knownTrust, knownDns, forceExits, early);
+                        x = Probe.Exits(slow, known, knownPure, knownTrust, knownDns, forceExits, early, lookups);
                         try { x.Route = Probe.Route(); }
                         catch (Exception e) { App.Log("route: " + e.Message); }
                     }
@@ -374,6 +398,7 @@ namespace ExitLock
         public void ExpectExitChange()
         {
             _expectExitChangeUntil = DateTime.Now.AddMinutes(3);
+            _pace.Reset();
         }
 
         public void DismissExitNotice()
@@ -411,11 +436,22 @@ namespace ExitLock
                 catch (Exception e) { App.Log("last exit: " + e.Message); }
             }
             ExitEvent ev = _watch.Observe(o.Ip, o.Country, DateTime.Now < _expectExitChangeUntil);
+            if (ev == ExitEvent.Rotating)
+            {
+                OnExitRotating();
+                return;
+            }
+            if (_watch.Rotating) return; // told once: no confirming re-check and no balloon for each IP
+            if (_rotatingNotice != null)
+            {
+                // one IP for a whole window again: the notice goes, that IP is confirmed as usual
+                App.Log("exit ip: no longer rotating");
+                if (_exitNotice == _rotatingNotice) _exitNotice = null;
+                _rotatingNotice = null;
+            }
             if (ev == ExitEvent.Unconfirmed)
             {
-                var t = new Timer { Interval = 15000 };
-                t.Tick += (s, a) => { t.Stop(); t.Dispose(); RefreshNow(); };
-                t.Start();
+                RecheckExits(15000);
                 return;
             }
             if (ev != ExitEvent.Recorded && ev != ExitEvent.Changed && ev != ExitEvent.ChangedExpected) return;
@@ -428,6 +464,23 @@ namespace ExitLock
             _exitNotice = DateTime.Now.ToString("HH:mm") + L.T(" 海外出口 IP 发生变化：", " The overseas exit IP changed: ") + from + " → " + to + "\n" +
                           CoreHost.For(L.T("如非本人切换，请暂时不要登录重要账号：可能是住宅服务商更换了 IP，或在 Clash Verge 中选择了其他节点。", "If you did not switch it yourself, hold off on signing in to important accounts: the residential provider may have changed the IP, or another node was picked in Clash Verge."));
             Balloon(10000, L.T("海外出口 IP 发生变化", "The overseas exit IP changed"), from + " → " + to + L.T("\n如非本人切换，请暂时不要登录重要账号，并打开主界面查看。", "\nIf you did not switch it yourself, hold off on signing in to important accounts, and open ExitLock to look."), ToolTipIcon.Warning);
+        }
+
+        string _rotatingNotice; // the notice shown while the exit rotates, or null
+
+        /// <summary>
+        /// The residential hands out another IP every few requests or minutes (a rotating session):
+        /// said once, on the overview and in a balloon. Until it holds one IP again there is no
+        /// confirming re-check, no balloon per IP and no IP lookup per IP, and the AI gate stays as it is.
+        /// </summary>
+        void OnExitRotating()
+        {
+            App.Log("exit ip: rotating (" + ExitWatch.RotateIps + "+ ips within " + ExitWatch.RotateWindow.TotalMinutes + " minutes)");
+            string text = L.T("住宅出口 IP 一直在变（轮换型住宅）：AI 服务的出口无法固定，建议在住宅服务商处改用固定（sticky）会话。",
+                              "The residential exit IP keeps changing (a rotating residential): the AI services cannot keep one exit IP. Switch to a fixed (sticky) session at your residential provider.");
+            _rotatingNotice = DateTime.Now.ToString("HH:mm") + " " + text;
+            _exitNotice = _rotatingNotice;
+            Balloon(15000, L.T("住宅出口 IP 一直在变", "The residential exit IP keeps changing"), text, ToolTipIcon.Warning);
         }
 
         // ------------------------------------------------------------ AI 闸门
@@ -514,12 +567,15 @@ namespace ExitLock
             _gateRoute = r;
             ExitInfo o = x.Overseas;
             bool seen = o != null && o.Ok && !string.IsNullOrEmpty(o.Ip) && !Probe.IsLeak(x) && o.Country != "CN";
+            // A rotating exit with the gate closed: it stays closed on the IP it waits on, instead of a
+            // new close, balloon and record for each IP of the rotation (null: "no IP seen", unchanged).
+            if (seen && _gate.Pending != null && _watch != null && _watch.Rotating) seen = false;
             List<AiService> held = AiGate.Held(r);
             AiGate.Step step = _gate.Observe(held.Count > 0, seen ? o.Ip : null, seen ? o.Country : null);
             if (!r.Ai.Any(a => a.Group != null)) return;
             // (Now null: the core did not answer; asking it again every minute would only fill the log)
             SwitchGates(step == AiGate.Step.Close || step == AiGate.Step.Open);
-            if (step != AiGate.Step.Close) return;
+            if (step != AiGate.Step.Close || (_watch != null && _watch.Rotating)) return;
             string names = AiService.Names(held);
             Balloon(15000, held.Count == 1 ? L.T("出口 IP 已变化，" + names + " 已暂停", "The exit IP changed: " + names + " waits") : L.T("出口 IP 已变化，AI 服务已暂停", "The exit IP changed: the AI services wait"),
                 Where(o.Ip, o.Country) + L.T("\n确认之前 " + names + " 的连接被拒绝，其他网站不受影响。核对无误后，请在主界面点击「确认使用此 IP」。",
@@ -543,7 +599,8 @@ namespace ExitLock
             }
             _exits = e;
             ApplyGate(e);
-            CheckExitChange(e);
+            // No CheckExitChange here: the full result of the same check follows (OnExits), and a
+            // second look at the same IP would turn an unconfirmed new IP into a change at once.
             Update();
         }
 
@@ -583,16 +640,12 @@ namespace ExitLock
             if (x.Guarded && x.Overseas != null && !Probe.IsLeak(x)) Quality.Record(x.Time, x.Overseas.Ok, x.Overseas.Ms);
             ApplyGate(x);
             CheckExitChange(x);
+            _pace.Result(x.Overseas != null && x.Overseas.Ok && !Probe.IsLeak(x), x.Overseas != null ? x.Overseas.Ip : null, DateTime.Now);
             if (x.Overseas != null && !x.Overseas.Ok)
             {
                 _overseasFailStreak++;
-                if (_overseasFailStreak == 1)
-                {
-                    // One miss can be a blip: confirm in 15 s instead of alarming.
-                    var t = new Timer { Interval = 15000 };
-                    t.Tick += (s, a) => { t.Stop(); t.Dispose(); RefreshNow(); };
-                    t.Start();
-                }
+                // One miss can be a blip: confirm in 15 s (the exit check alone) instead of alarming.
+                if (_overseasFailStreak == 1) RecheckExits(15000);
             }
             else _overseasFailStreak = 0;
             Update();
@@ -733,14 +786,22 @@ namespace ExitLock
         /// <summary>
         /// Once a day per subscription the jumps came from: downloaded through the proxy and compared with
         /// the profile, nothing written. When a jump changed there (or is gone) a balloon says so, and a
-        /// click opens 管理节点, which makes the changes (pending) for 保存并生效. Only while protected.
+        /// click opens 管理节点, which makes the changes (pending) for 保存并生效. While protected, and
+        /// also while only the overseas exit is down: a jump whose password the provider changed is
+        /// exactly what takes it down, and what the subscription would tell.
+        /// The download goes through the TUN and the profile's rules like any other request: most
+        /// subscription hosts match the overseas rules (jump and residential), so with the exit down it
+        /// gets through only when the host is reached another way (a domestic or DIRECT rule, or a
+        /// jump that still works when the residential is what failed). A rule that sends the
+        /// subscription hosts through the jump group alone would need a profile change in 管理节点
+        /// (saved by the user); that is not done here.
         /// </summary>
         void CheckSubscriptions()
         {
             if ((DateTime.Now - _subsCheck).TotalMinutes < 10) return;
             _subsCheck = DateTime.Now;
             if (_subsChecking || !SubscriptionSync.CheckOn || (DateTime.Now - _started).TotalMinutes < 5) return;
-            if (_verdict.State != Overall.Protected || CoreHost.Current.IsClient) return;
+            if ((_verdict.State != Overall.Protected && _verdict.State != Overall.OverseasDown) || CoreHost.Current.IsClient) return;
             List<SubscriptionEntry> due = SubscriptionSync.Read().Where(s => s.Nodes.Count > 0 && Due(s.Checked)).ToList();
             if (due.Count == 0) return;
             _subsChecking = true;

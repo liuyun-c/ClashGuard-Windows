@@ -212,7 +212,8 @@ namespace ExitLock
         public string Ip = "", CountryCode = "", Country = "", Region = "", City = "", AsOrg = "", Error = "";
         public int Asn;
         public int Score = -1;     // 风险系数 0-100, larger is riskier; -1 when not given (IPPure skips IPv6)
-        public bool Residential, Broadcast;
+        public bool? Residential;  // null when the answer does not say (no conclusion is drawn then)
+        public bool Broadcast;
 
         public bool Risky { get { return Ok && Score >= RiskyScore; } }
 
@@ -361,6 +362,13 @@ namespace ExitLock
             s.Deployed = File.Exists(Paths.OffScript);
             s.RestoreAvailable = File.Exists(Paths.RestoreScript);
             s.OffFlag = File.Exists(Paths.OffFlag);
+            // The WFP filters first: with them in place the firewall rules are read less often (ReadFirewall).
+            try { s.Wfp = ExitLockWfp.Guard.Read(); }
+            catch (Exception e)
+            {
+                s.Wfp = new ExitLockWfp.State { Error = e.GetType().Name + " " + e.Message };
+            }
+
             try { ReadFirewall(s); }
             catch (Exception e)
             {
@@ -379,12 +387,6 @@ namespace ExitLock
                     s.FirewallError = inner.GetType().Name + " " + inner.Message + " / 注册表: " + e2.Message;
                     s.FirewallDetail = L.T("读取失败", "could not read");
                 }
-            }
-
-            try { s.Wfp = ExitLockWfp.Guard.Read(); }
-            catch (Exception e)
-            {
-                s.Wfp = new ExitLockWfp.State { Error = e.GetType().Name + " " + e.Message };
             }
 
             try
@@ -428,7 +430,7 @@ namespace ExitLock
                 catch { }
             }
             else s.ClientRunning = host.GuiRunning();
-            try { s.OtherClients = CoreCheck.OtherProxyClients(); } catch { }
+            try { s.OtherClients = CoreCheck.OtherProxyClientsCached(); } catch { }
             try { s.ForeignProxy = CoreCheck.ForeignSystemProxy(); } catch { }
 
             ReadWatchdog(s);
@@ -585,6 +587,16 @@ namespace ExitLock
             }
         }
 
+        // Enumerating every firewall rule through COM is the costly part of the 10-second local check.
+        // While the WFP filters are in place the kill switch does not rest on those rules (their counts
+        // are shown, and the legacy ones looked for), so they are read again at most once a minute;
+        // the profiles' block / allow is read every time, and a change there reads the rules at once.
+        static readonly object RulesLock = new object();
+        static DateTime _rulesAt = DateTime.MinValue;
+        static int _rulesGuard, _rulesOther;
+        static bool _rulesBlock;
+        static readonly TimeSpan RulesMaxAge = TimeSpan.FromMinutes(1);
+
         static void ReadFirewall(LocalState s)
         {
             Type t = Type.GetTypeFromProgID("HNetCfg.FwPolicy2");
@@ -607,6 +619,17 @@ namespace ExitLock
                 s.FirewallBlock = allBlock;
                 s.FirewallDetail = sb.ToString();
 
+                bool wfpOn = s.Wfp != null && s.Wfp.On;
+                lock (RulesLock)
+                {
+                    DateTime now = DateTime.Now;
+                    if (wfpOn && _rulesBlock == allBlock && _rulesAt <= now && now - _rulesAt < RulesMaxAge)
+                    {
+                        s.GuardRules = _rulesGuard;
+                        s.OtherOutboundAllow = _rulesOther;
+                        return;
+                    }
+                }
                 int guard = 0, other = 0;
                 object rules = GetProp(t, pol, "Rules");
                 try
@@ -623,6 +646,13 @@ namespace ExitLock
                 finally { Marshal.ReleaseComObject(rules); }
                 s.GuardRules = guard;
                 s.OtherOutboundAllow = other;
+                lock (RulesLock)
+                {
+                    _rulesAt = DateTime.Now;
+                    _rulesGuard = guard;
+                    _rulesOther = other;
+                    _rulesBlock = allBlock;
+                }
             }
             finally
             {
@@ -705,8 +735,12 @@ namespace ExitLock
         /// still good for that IP, before the slower checks (STUN, Claude, DNS, the IP lookups)
         /// end: the overview shows the verdict in a second or two instead of after all of them
         /// </param>
+        /// <param name="lookups">
+        /// false: no IP lookup (ip-api, IPPure, ip.net.coffee) for a new IP, the known ones are kept: the
+        /// exit rotates (ExitWatch.Rotating), and a lookup of an IP that is gone at the next request says nothing
+        /// </param>
         public static ExitState Exits(bool slow = true, IpType known = null, IpPure knownPure = null, IpTrust knownTrust = null, DnsState knownDns = null, bool force = false,
-                                      Action<ExitState> early = null)
+                                      Action<ExitState> early = null, bool lookups = true)
         {
             var st = new ExitState { Time = DateTime.Now, Guarded = DnsLeak.GuardOnNow() };
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -757,11 +791,11 @@ namespace ExitLock
                 bool guarded = st.Guarded;
                 bool flipped = knownDns != null && knownDns.Guarded != guarded;
                 Task<DnsState> dns = (slow || flipped) && DnsLeak.Due(knownDns, ip, guarded, force) ? Task.Run(() => (DnsState)timed("dns", () => DnsLeak.Check(ip, guarded))()) : null;
-                bool pureDue = knownPure == null || Due(knownPure.ForIp, knownPure.Time, knownPure.Ok, ip);
+                bool pureDue = lookups && (knownPure == null || Due(knownPure.ForIp, knownPure.Time, knownPure.Ok, ip));
                 Task<IpPure> pure = pureDue ? Task.Run(() => (IpPure)timed("ippure", () => CheckIpPure(ip))()) : null;
-                bool trustDue = knownTrust == null || Due(knownTrust.ForIp, knownTrust.Time, knownTrust.Ok, ip);
+                bool trustDue = lookups && (knownTrust == null || Due(knownTrust.ForIp, knownTrust.Time, knownTrust.Ok, ip));
                 Task<IpTrust> trust = trustDue ? Task.Run(() => (IpTrust)timed("netcoffee", () => CheckIpTrust(ip))()) : null;
-                if (TypeDue(known, ip))
+                if (lookups && TypeDue(known, ip))
                 {
                     // A failed lookup keeps the last good answer for the same IP.
                     IpType t = (IpType)timed("ipapi", () => CheckIpType())();
@@ -869,7 +903,8 @@ namespace ExitLock
                 int n;
                 if (int.TryParse(JsonField(body, "asn"), out n)) p.Asn = n;
                 if (int.TryParse(JsonField(body, "fraudScore"), out n)) p.Score = Math.Max(0, Math.Min(100, n));
-                p.Residential = JsonField(body, "isResidential") == "true";
+                string res = JsonField(body, "isResidential");
+                p.Residential = res == "true" ? true : res == "false" ? false : (bool?)null;
                 p.Broadcast = JsonField(body, "isBroadcast") == "true";
             }
             catch (Exception ex) { p.Error = Short(ex); }
@@ -1153,7 +1188,7 @@ namespace ExitLock
             IpPure pure = CurrentPure(x);
             if (pure != null && pure.Ok && pure.Ip == pure.ForIp)
             {
-                if (!pure.Residential) why.Add(L.T("IPPure 将其识别为机房 IP", "IPPure sees it as a datacenter IP"));
+                if (pure.Residential == false) why.Add(L.T("IPPure 将其识别为机房 IP", "IPPure sees it as a datacenter IP"));
                 if (pure.Risky) why.Add(L.T("IPPure 风险系数 ", "IPPure risk score ") + pure.Score + L.T("（", " (") + pure.ScoreWord + L.T("）", ")"));
             }
             IpTrust trust = CurrentTrust(x);

@@ -281,13 +281,12 @@ namespace ExitLock
             Render();
         }
 
-        /// <summary>A share link of a jump (hysteria2:// etc.), not a residential socks5:// address.</summary>
+        /// <summary>A share link of a jump (hysteria2:// etc.), not a residential socks5:// or http(s):// proxy address.</summary>
         static bool IsJumpLink(string t)
         {
             int i = (t ?? "").IndexOf("://", StringComparison.Ordinal);
             if (i <= 0) return false;
-            string scheme = t.Substring(0, i).Trim().ToLowerInvariant();
-            return scheme != "socks5" && scheme != "socks" && scheme != "socks5h";
+            return !Residential.IsResidentialScheme(t.Substring(0, i));
         }
 
         void PreviewExit()

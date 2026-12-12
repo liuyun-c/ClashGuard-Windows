@@ -46,6 +46,19 @@ $cases = [ordered]@{
         'jump=tuic://11111111-2222-3333-4444-555555555555:p%40ss@tuic.example.com:443?sni=tuic.example.com&alpn=h3,h2&congestion_control=BBR&udp_relay_mode=quic#TUIC',
         'jump=anytls://any-pass@198.51.100.9:8443?sni=www.example.com&insecure=1#AnyTLS',
         'residential=192.0.2.5:1080:u:p')
+    # Transports: raw (Xray's name for tcp), httpupgrade (ws with v2ray-http-upgrade), xhttp (VLESS only).
+    'chain-vless-transports' = @(
+        'mode=chain',
+        'jump=vless://11111111-2222-3333-4444-555555555555@raw.example.com:443?encryption=none&security=tls&sni=raw.example.com&type=raw#RAW',
+        'jump=vless://11111111-2222-3333-4444-555555555555@hu.example.com:443?encryption=none&security=tls&sni=hu.example.com&type=httpupgrade&path=%2Fup&host=cdn.example.com#HU',
+        'jump=vless://11111111-2222-3333-4444-555555555555@xh.example.com:443?encryption=none&security=tls&sni=xh.example.com&type=xhttp&path=%2Fxh&host=xh.example.com&mode=packet-up#XH',
+        'residential=192.0.2.5:1080:u:p')
+    # Residential HTTP proxies: http:// (type http) and https:// (type http with tls).
+    'chain-http-residential' = @(
+        'mode=chain',
+        'jump=hysteria2://a@one.example.com:443#H',
+        'residential=http://user1:p%40ss@192.0.2.5:8080')
+    'direct-https-residential' = @('mode=direct', 'residential=https://u%40x:pw@res.example.com:8443')
     'same-names-get-suffix' = @(
         'mode=chain',
         'jump=hysteria2://a@one.example.com:443#Jump',
@@ -62,6 +75,9 @@ $mustFail = [ordered]@{
     'jump-without-jump' = @('mode=jump')
     'jump-with-residential' = @('mode=jump', 'jump=hysteria2://a@one.example.com:443#H', 'residential=192.0.2.5:1080:a:b')
     'direct-without-residential' = @('mode=direct')
+    'trojan-xhttp' = @('mode=chain', 'jump=trojan://pass@tj.example.com:443?sni=tj.example.com&type=xhttp#TJ', 'residential=192.0.2.5:1080:a:b')
+    'residential-web-address' = @('mode=direct', 'residential=https://sub.example.com/api/v1/client?token=x')
+    'residential-ftp' = @('mode=direct', 'residential=ftp://u:p@192.0.2.5:21')
 }
 
 if ($Core) {
@@ -118,6 +134,19 @@ foreach ($k in $cases.Keys) {
         $text -notmatch 'congestion-controller: "bbr"' -or $text -notmatch 'udp-relay-mode: "quic"' -or $text -notmatch 'type: anytls' -or
         $text -notmatch 'sni: "www\.example\.com"' -or $text -notmatch '(?s)type: anytls.*?skip-cert-verify: true')) {
         Write-Host "FAIL $k : the TUIC or AnyTLS fields were not read"; $fail++; continue
+    }
+    if ($k -eq 'chain-vless-transports' -and ($text -notmatch '(?s)name: "RAW".*?network: tcp' -or
+        $text -notmatch '(?s)name: "HU".*?network: ws.*?path: "/up".*?Host: "cdn\.example\.com".*?v2ray-http-upgrade: true' -or
+        $text -notmatch '(?s)name: "XH".*?network: xhttp.*?xhttp-opts:.*?path: "/xh".*?host: "xh\.example\.com".*?mode: "packet-up"')) {
+        Write-Host "FAIL $k : raw, httpupgrade or xhttp was not written as expected"; $fail++; continue
+    }
+    if ($k -eq 'chain-http-residential' -and ($text -notmatch '(?m)^  - name: "ResidentialSOCKS5"\r?\n    type: http\r?\n    server: "192\.0\.2\.5"' -or
+        $text -match '(?s)type: http\r?\n    tls: true' -or $text -notmatch 'password: "p@ss"' -or $text -notmatch 'port: 8080')) {
+        Write-Host "FAIL $k : the HTTP residential was not written as type http"; $fail++; continue
+    }
+    if ($k -eq 'direct-https-residential' -and ($text -notmatch '(?m)^  - name: "ResidentialSOCKS5"\r?\n    type: http\r?\n    tls: true\r?\n' -or
+        $text -notmatch 'username: "u@x"' -or $text -notmatch 'DOMAIN,res\.example\.com,DIRECT')) {
+        Write-Host "FAIL $k : the HTTPS residential was not written as type http with tls"; $fail++; continue
     }
     if ($k -eq 'same-names-get-suffix' -and ($text -notmatch 'name: "Jump-2"' -or $text -notmatch 'name: "Jump-3"')) {
         Write-Host "FAIL $k : reserved/duplicate names not renamed"; $fail++; continue
@@ -235,6 +264,9 @@ $edits = [ordered]@{
         @('exitName=ResidentialSOCKS5-2$', 'exits=ResidentialSOCKS5-2\(203\.x\.x\.70:2080\)$', 'routes=192\.x\.x\.5,203\.x\.x\.70\(exit\)$', 'proxies=HY2 Tokyo,VLESS-R,ResidentialSOCKS5-2,Dead$'))
     'edit-replace-exit-by-name' = @($chainYaml, @('add-exit=203.0.113.70:2080:u3:p3', 'replace-exit=ResidentialSOCKS5-2 | 203.0.113.71:3080:u4:p4'),
         @('exits=ResidentialSOCKS5\(192\.x\.x\.5:1080\),ResidentialSOCKS5-2\(203\.x\.x\.71:3080\)$', 'routes=192\.x\.x\.5\(exit\),203\.x\.x\.70,203\.x\.x\.71\(exit\)$'))
+    # An HTTPS proxy as another residential exit (type http, tls, the same dialer-proxy as the first).
+    'edit-add-https-exit' = @($chainYaml, @('add-exit=https://u5:p5@203.0.113.90:8443'),
+        @('mode=chain', 'exits=ResidentialSOCKS5\(192\.x\.x\.5:1080\),ResidentialSOCKS5-2\(203\.x\.x\.90:8443\)$', 'routes=192\.x\.x\.5\(exit\),203\.x\.x\.90\(exit\)$'))
     'edit-direct-add-exit' = @($directYaml, @('add-exit=198.51.100.40:1080'),
         @('mode=direct', 'exits=ResidentialSOCKS5\(\*\.example\.com:1080\),ResidentialSOCKS5-2\(198\.x\.x\.40:1080\)$', 'routes=\*\.example\.com\(exit\),198\.x\.x\.40\(exit\)$'))
     # Mode switches carry every exit: direct drops all their dialers, chain gives all of them one.

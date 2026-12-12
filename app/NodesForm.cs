@@ -198,7 +198,7 @@ namespace ExitLock
             _btnAddExit.MinimumSize = new Size(Math.Max(Ui.Px(130), _btnAddExit.Width), 0);
             _btnAddExit.Text = L.T("添加", "Add");
             _btnAddExit.Glyph = Theme.GlyphAdd;
-            _tbExit = Input(exit, L.T("host:端口:用户名:密码，或 socks5:// 链接", "host:port:username:password, or a socks5:// link"), out _inputs[1], _btnAddExit);
+            _tbExit = Input(exit, L.T("host:端口:用户名:密码，或 socks5:// / http:// 链接", "host:port:username:password, or a socks5:// or http:// link"), out _inputs[1], _btnAddExit);
             _hintExit = Hint(xw);
             exit.Add(_hintExit);
             _body.Controls.Add(exit);
@@ -403,7 +403,7 @@ namespace ExitLock
                 return WithDelay(new EntryRow
                 {
                     Title = x.Name,
-                    Detail = L.T("住宅 SOCKS5 · ", "Residential SOCKS5 · ") + x.Host + ":" + x.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                    Detail = L.T("住宅 ", "Residential ") + x.Kind + " · " + x.Host + ":" + x.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) +
                              (x.User.Length > 0 ? L.T(" · 账号 ", " · user ") + x.User : L.T(" · 无账号", " · no user")),
                     Badge = x.InUse ? L.T("使用中", "In use") : x.Pending ? L.T("保存后使用", "After saving") : null,
                     BadgeMark = x.InUse ? Mark.Ok : Mark.Info,

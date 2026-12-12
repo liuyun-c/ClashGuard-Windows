@@ -137,24 +137,39 @@ namespace ExitLock
     }
 
     /// <summary>
-    /// Reads the core's connections every 2 seconds and adds what each one moved since the last read
+    /// Reads the core's connections every 2 seconds (every 5 while the main window is hidden; not at
+    /// all without a residential, see <see cref="IntervalFor"/>) and adds what each one moved since the last read
     /// to the residential it goes out through (the first proxy of its chain, when that is a residential
     /// of the profile in use). The first read after start (or after the core was unreachable) only sets
     /// the baseline, so bytes from before are not counted again. Runs in the tray app.
     /// </summary>
     sealed class TrafficMeter : IDisposable
     {
-        const int IntervalMs = 2000;
+        const int TickMs = 1000;           // the timer; a read when IntervalFor says it is due
+        public const int FastMs = 2000, SlowMs = 5000;
         readonly Timer _timer;
+        readonly Func<bool> _windowShown;  // the main window is on screen (null: taken as shown)
+        DateTime _readAt = DateTime.MinValue;
         int _busy;
         Dictionary<string, long[]> _last;     // connection id -> up, down at the last read; null: next read is the baseline
         Dictionary<string, string> _keys = new Dictionary<string, string>(StringComparer.Ordinal); // residential proxy name -> key
         DateTime _keysAt = DateTime.MinValue, _flushAt = DateTime.Now;
         bool _logged;
 
-        public TrafficMeter()
+        public TrafficMeter(Func<bool> windowShown = null)
         {
-            _timer = new Timer(_ => Tick(), null, 5000, IntervalMs);
+            _windowShown = windowShown;
+            _timer = new Timer(_ => Tick(), null, 5000, TickMs);
+        }
+
+        /// <summary>
+        /// Milliseconds between reads of the core's connections (the whole list each time): 0 without a
+        /// residential (nothing to count), 2 s while the main window shows the numbers, 5 s otherwise
+        /// (a connection that opens and closes between two reads is missed either way).
+        /// </summary>
+        public static int IntervalFor(bool residential, bool windowShown)
+        {
+            return !residential ? 0 : windowShown ? FastMs : SlowMs;
         }
 
         void RefreshKeys()
@@ -210,7 +225,14 @@ namespace ExitLock
             try
             {
                 RefreshKeys();
-                object[] conns = _keys.Count == 0 ? null : Verge.Connections();
+                bool shown;
+                try { shown = _windowShown == null || _windowShown(); } catch { shown = true; }
+                int every = IntervalFor(_keys.Count > 0, shown);
+                DateTime now = DateTime.Now;
+                // (half a tick early is on time: the timer does not fire to the millisecond)
+                if (every > 0 && _readAt <= now && (now - _readAt).TotalMilliseconds < every - TickMs / 2) return;
+                _readAt = now;
+                object[] conns = every == 0 ? null : Verge.Connections();
                 if (conns == null) { _last = null; return; }
                 DateTime day = DateTime.Today;
                 _last = Count(conns, _last, _keys, (key, up, down) => Traffic.Add(day, key, up, down));

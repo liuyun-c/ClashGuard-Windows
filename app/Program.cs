@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace ExitLock
 {
-    static class Program
+    static partial class Program
     {
         [STAThread]
         static int Main(string[] args)
@@ -406,11 +406,19 @@ namespace ExitLock
             {
                 var w = new ExitWatch();
                 var sb = new System.Text.StringBuilder();
+                // An optional fourth column is the check's time in minutes from the start; without it
+                // the checks are further apart than ExitWatch.RotateWindow (no rotation is seen).
+                DateTime start = new DateTime(2026, 1, 1, 0, 0, 0);
+                int line = 0;
                 foreach (string raw in File.ReadAllLines(input))
                 {
                     string[] p = raw.Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
                     if (p.Length < 3) continue;
-                    ExitEvent ev = w.Observe(p[0], p[1], p[2] == "1");
+                    double minutes;
+                    if (p.Length < 4 || !double.TryParse(p[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out minutes))
+                        minutes = line * (ExitWatch.RotateWindow.TotalMinutes + 1);
+                    line++;
+                    ExitEvent ev = w.Observe(p[0], p[1], p[2] == "1", start.AddMinutes(minutes));
                     sb.AppendLine(ev + (ev == ExitEvent.Changed || ev == ExitEvent.ChangedExpected ? " " + w.PrevIp + "->" + w.LastIp : ""));
                 }
                 sb.AppendLine("last=" + w.LastIp + " " + w.LastCountry);
@@ -819,6 +827,8 @@ namespace ExitLock
             check(whole, "wrap: every character kept");
             check(words, "wrap: Latin words not split");
             check(widows, "wrap: no last line of one character");
+
+            ExitChecks(check); // Program.ExitChecks.cs
             return (bad.Count == 0 ? "PASS " : "FAIL ") + n + " checks" + (bad.Count > 0 ? ": " + string.Join("; ", bad) : "");
         }
 

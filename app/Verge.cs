@@ -364,10 +364,31 @@ namespace ExitLock
         static bool Endpoint(out string endpoint, out string secret)
         {
             if (!CoreHost.Current.IsVerge) return CoreHost.Current.Endpoint(out endpoint, out secret);
+            lock (PipeLock)
+            {
+                if (_pipe != null)
+                {
+                    endpoint = "pipe:" + _pipe;
+                    secret = _pipeSecret;
+                    return true;
+                }
+            }
             string pipe;
             bool ok = VergePipe(out pipe, out secret);
             endpoint = ok ? "pipe:" + pipe : "";
+            if (ok) lock (PipeLock) { _pipe = pipe; _pipeSecret = secret; }
             return ok;
+        }
+
+        // Clash Verge's pipe and secret as found last (listing \\.\pipe\ and reading the runtime config
+        // for every call, every 2 seconds, costs more than the call); found again after a call that
+        // could not connect or was refused (the core restarted under another name or secret).
+        static readonly object PipeLock = new object();
+        static string _pipe, _pipeSecret;
+
+        static void ForgetEndpoint()
+        {
+            lock (PipeLock) { _pipe = null; _pipeSecret = null; }
         }
 
         static bool VergePipe(out string pipe, out string secret)
@@ -413,12 +434,14 @@ namespace ExitLock
                     string resp = Encoding.UTF8.GetString(ms.ToArray());
                     Match m = Regex.Match(resp, @"^HTTP/\d\.\d (\d{3})");
                     if (m.Success) status = int.Parse(m.Groups[1].Value);
+                    if (status == 401 || status == 403) ForgetEndpoint(); // another secret now
                     int body = resp.IndexOf("\r\n\r\n", StringComparison.Ordinal);
                     return body < 0 ? null : resp.Substring(body + 4);
                 }
             }
             catch (Exception e)
             {
+                ForgetEndpoint();
                 App.Log("core api " + method + " " + Regex.Replace(path, @"\?.*$", "") + ": " + e.GetType().Name);
                 return null;
             }

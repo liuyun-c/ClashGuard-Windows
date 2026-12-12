@@ -57,7 +57,7 @@ namespace ExitLock
         /// <param name="res">null with <paramref name="chain"/>: 只用跳板, no residential yet.</param>
         public static string Build(bool chain, IList<JumpNode> jumps, Residential res)
         {
-            if (res == null && !chain) throw new ArgumentException(L.T("只用住宅需要一个住宅 SOCKS5", "Residential only needs one residential SOCKS5"));
+            if (res == null && !chain) throw new ArgumentException(L.T("只用住宅需要一个住宅代理（SOCKS5 或 HTTP）", "Residential only needs one residential proxy (SOCKS5 or HTTP)"));
             string text = File.ReadAllText(TemplatePath(chain), Encoding.UTF8).Replace("\r\n", "\n");
 
             if (chain)
@@ -124,7 +124,13 @@ namespace ExitLock
 
         static string WithResidential(string text, Residential res)
         {
-            // Residential SOCKS5.
+            // Residential SOCKS5, or an HTTP(S) proxy: its type (and tls) in the template's entry.
+            if (res.Type != "socks5")
+            {
+                const string entry = "  - name: \"ResidentialSOCKS5\"\n    type: socks5\n";
+                if (text.IndexOf(entry, StringComparison.Ordinal) < 0) throw new InvalidOperationException(L.T("模板结构已变化：找不到住宅节点", "The template changed: the residential node is missing"));
+                text = text.Replace(entry, "  - name: \"ResidentialSOCKS5\"\n    type: " + res.Type + "\n" + (res.Tls ? "    tls: true\n" : ""));
+            }
             text = text.Replace("server: \"<RESIDENTIAL_HOST>\"", "server: " + Yaml.Q(res.Host));
             text = text.Replace("port: <RESIDENTIAL_PORT>", "port: " + res.Port.ToString(CultureInfo.InvariantCulture));
             if (res.Username.Length > 0)

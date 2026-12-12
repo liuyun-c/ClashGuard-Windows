@@ -70,7 +70,7 @@ namespace ExitLock
                 Problem = L.T("海外出口组「", "The overseas exit group \"") + ExitGroup + L.T("」中有重复的节点", "\" has a duplicate node");
                 return;
             }
-            // Members: residential SOCKS5 nodes, and optionally the group the residentials dial
+            // Members: residential SOCKS5 / HTTP nodes, and optionally the group the residentials dial
             // through (「只用跳板」: 本机 → 跳板 → 网站). Jump nodes of that group listed one by one
             // are the legacy form of the same.
             string jumpGroupName = null;
@@ -78,7 +78,7 @@ namespace ExitLock
             foreach (string m in eg.Members)
             {
                 YamlItem p = Proxy(m);
-                string d = p != null && string.Equals(p.Get("type"), "socks5", StringComparison.OrdinalIgnoreCase) ? DialerOf(p) : "";
+                string d = IsSocks(p) ? DialerOf(p) : "";
                 YamlItem dg = d.Length > 0 ? Group(d) : null;
                 if (dg != null) { jumpGroupName = d; jumpMembers.UnionWith(dg.Members); break; }
             }
@@ -107,9 +107,9 @@ namespace ExitLock
                     LegacyJumpExits.Add(m);
                     continue;
                 }
-                if (p == null || !string.Equals(p.Get("type"), "socks5", StringComparison.OrdinalIgnoreCase))
+                if (!IsSocks(p))
                 {
-                    Problem = L.T("海外出口组中的「", "The overseas exit group's \"") + m + L.T("」既不是 SOCKS5 住宅节点，也不是跳板组（海外出口组只能包含住宅和跳板组，不能包含 DIRECT、其他组或其他节点）", "\" is neither a SOCKS5 residential node nor the jump group (the overseas exit group may hold only residentials and the jump group, not DIRECT, other groups or other nodes)");
+                    Problem = L.T("海外出口组中的「", "The overseas exit group's \"") + m + L.T("」既不是 SOCKS5 / HTTP 住宅节点，也不是跳板组（海外出口组只能包含住宅和跳板组，不能包含 DIRECT、其他组或其他节点）", "\" is neither a SOCKS5 / HTTP residential node nor the jump group (the overseas exit group may hold only residentials and the jump group, not DIRECT, other groups or other nodes)");
                     return;
                 }
                 exits.Add(p);
@@ -136,7 +136,7 @@ namespace ExitLock
             _exits = exits;
             _res = exits.Count > 0 ? exits[0] : null;
             foreach (YamlItem p in exits)
-                Exits.Add(new ExitEntry { Name = p.Name, Host = p.Get("server"), Port = p.Port, User = p.Get("username") });
+                Exits.Add(new ExitEntry { Name = p.Name, Host = p.Get("server"), Port = p.Port, User = p.Get("username"), Kind = Residential.KindOf(p.Get("type"), p.Get("tls") == "true") });
             if (_res != null)
             {
                 ExitName = _res.Name;
@@ -229,9 +229,10 @@ namespace ExitLock
             }
         }
 
+        /// <summary>A residential node: SOCKS5, or an HTTP(S) proxy (the name is from when only SOCKS5 was taken).</summary>
         static bool IsSocks(YamlItem p)
         {
-            return p != null && string.Equals(p.Get("type"), "socks5", StringComparison.OrdinalIgnoreCase);
+            return p != null && Residential.IsResidentialType(p.Get("type"));
         }
 
         static bool IsDeadNode(YamlItem p)

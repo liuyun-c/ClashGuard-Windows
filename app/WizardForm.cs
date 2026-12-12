@@ -956,7 +956,7 @@ namespace ExitLock
             _jumpBox = jump;
             p.Controls.Add(jump);
 
-            Section res = Card(L.T("住宅 SOCKS5（必填）", "Residential SOCKS5 (required)"), L.T("host:端口:用户名:密码，或 socks5://用户名:密码@host:端口", "host:port:username:password, or socks5://username:password@host:port"));
+            Section res = Card(L.T("住宅 SOCKS5（必填）", "Residential SOCKS5 (required)"), L.T("host:端口:用户名:密码，或 socks5://用户名:密码@host:端口（HTTP 代理：http:// 或 https://）", "host:port:username:password, or socks5://username:password@host:port (an HTTP proxy: http:// or https://)"));
             _tbRes = Input(res, L.T("host:端口:用户名:密码", "host:port:username:password"));
             _lbRes = Hint(res);
             _resBox = res;
