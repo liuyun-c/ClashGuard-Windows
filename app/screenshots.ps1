@@ -50,12 +50,12 @@ Set-Content -LiteralPath $ops -Encoding UTF8 -Value @(
 )
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir ('ui-main' + $suffix))), 'good', '1140x1130')
+Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir ('ui-main' + $suffix))), 'good', '1140x1200')
 Invoke-Preview @('--preview-nodes', (Q $sampleYaml), (Q (Join-Path $OutDir ('ui-nodes' + $suffix))), (Q $ops))
 Invoke-Preview @('--preview-wizard', '2', (Q (Join-Path $OutDir ('ui-wizard' + $suffix))))
 Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir ('ui-accept' + $suffix))), 'good', '1140x760', 'accept')
 # Leak guards with the location on (Windows and Chrome) and its Turn off location button.
-Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir ('ui-location' + $suffix))), 'location', '1140x1130')
+Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir ('ui-location' + $suffix))), 'location', '1140x1260')
 Remove-Item -LiteralPath $work -Recurse -Force
 foreach ($n in 'ui-main', 'ui-nodes', 'ui-wizard', 'ui-accept', 'ui-location') {
     $f = Get-Item -LiteralPath (Join-Path $OutDir ($n + $suffix))
