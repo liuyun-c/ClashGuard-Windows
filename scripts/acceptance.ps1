@@ -267,7 +267,7 @@ if ($coreHost -and $coreHost.kind -eq 'client') {
 }
 
 # Test 2: last rule is MATCH -> one group; that group holds one or more proxies
-# and no DIRECT; each is a SOCKS5. Several residentials only in a select group
+# and no DIRECT; each is a SOCKS5 (or HTTP, see below). Several residentials only in a select group
 # (one in use, the IP never changes by itself), all taking the same way out.
 # Chained mode: routed through a jump (dialer-proxy). Direct mode: no
 # dialer-proxy. -Mode chain|direct makes the detected mode part of the check.
@@ -318,7 +318,8 @@ foreach ($resName in $groupProxies) {
     if ($resName -eq $jumpGroup) { continue }
     $resEntry = if ($resName -in 'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS') { '' } else { Get-YamlEntry $allProxies $resName }
     $dialerDirect = $resEntry -match '(?m)^\s*dialer-proxy:\s*"?DIRECT"?\s*$'
-    if (-not $resEntry -or $resEntry -notmatch 'type:\s*"?socks5' -or $dialerDirect) { $resOk = $false }
+    # http: the built-in core asks a residential that takes it with HTTP CONNECT (app\ResidentialHttp.cs)
+    if (-not $resEntry -or $resEntry -notmatch 'type:\s*"?(socks5|http)\b' -or $dialerDirect) { $resOk = $false }
     $resModes += $(if ($resEntry -match '(?m)^\s*dialer-proxy:') { 'chain' } else { 'direct' })
 }
 $selectOk = ($groupProxies.Count -le 1) -or ($ov -match '(?m)^\s*type:\s*"?select')

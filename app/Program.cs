@@ -591,6 +591,24 @@ namespace ExitLock
                   CoreHost.WithoutStoredFakeIp(oldComposed.Replace("\n", "\r\n")) == composed.Replace("\n", "\r\n") &&
                   CoreHost.WithoutStoredFakeIp(composed) == composed && CoreHost.WithoutStoredFakeIp("profile:\n  store-fake-ip: true\n") == "profile:\n  store-fake-ip: true\n",
                   "fake-ips not kept on disk");
+            // 住宅握手: a residential HTTP was confirmed for is type http in the core's config, only that
+            // line changing; without the confirmation it is socks5 again; a one-line node stays
+            ProfileEditor resProf = ProfileEditor.Load(profilePath);
+            YamlItem res0 = resProf.ExitItems.FirstOrDefault();
+            string resKey = res0 == null ? "" : ResidentialHttp.Key(res0.Get("server"), res0.Port, res0.Get("username"), res0.Get("password"));
+            string viaHttp = ResidentialHttp.Apply(composed, resProf, new HashSet<string> { resKey });
+            File.WriteAllText(Path.Combine(outDir, "builtin-http.yaml"), viaHttp, new UTF8Encoding(false));
+            string[] cl = composed.Split('\n'), hl = viaHttp.Split('\n');
+            int[] diff = Enumerable.Range(0, Math.Min(cl.Length, hl.Length)).Where(i => cl[i] != hl[i]).ToArray();
+            check(res0 != null && cl.Length == hl.Length && diff.Length == 1 && Regex.IsMatch(hl[diff[0]], @"^\s+type: http$") && Regex.IsMatch(cl[diff[0]], @"^\s+type: socks5$") &&
+                  ResidentialHttp.Apply(viaHttp, resProf, new HashSet<string>()) == composed &&
+                  ResidentialHttp.Apply(composed, resProf, new HashSet<string>()) == composed &&
+                  ResidentialHttp.Apply(viaHttp, resProf, new HashSet<string> { resKey }) == viaHttp &&
+                  ResidentialHttp.Apply(composed.Replace("\n", "\r\n"), resProf, new HashSet<string> { resKey }) == viaHttp.Replace("\n", "\r\n") &&
+                  ResidentialHttp.Key("A.example", 1080, "u", "p") == ResidentialHttp.Key("a.example ", 1080, "u", "p") && ResidentialHttp.Key("a.example", 1080, "u", "p") != ResidentialHttp.Key("a.example", 1080, "u", "q"),
+                  "residential asked with HTTP once confirmed");
+            check(new ProfileEditor(null, Encoding.UTF8.GetBytes("proxies:\n  - {name: R, type: socks5, server: 192.0.2.5, port: 1080}\nproxy-groups:\n  - name: G\n    type: select\n    proxies: [R]\nrules:\n  - MATCH,G\n"))
+                      .WithProxyType("R", "http") == null, "one-line residential left as it is");
 
             // from before the rename (ClashGuard): the markers it wrote are still recognised
             check(CoreHost.ComposeBuiltin(Legacy.ComposedHeader + " written by ClashGuard from profile.yaml\n" + profile, "0123456789abcdef0123456789abcdef", 7897) == composed &&

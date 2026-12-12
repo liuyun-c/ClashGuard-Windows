@@ -165,7 +165,8 @@ namespace ExitLock
             Tick(true);
             StartUpdateChecks();
             ThreadPool.QueueUserWorkItem(_ => Shell.RepairShortcuts());
-            ThreadPool.QueueUserWorkItem(_ => CoreHost.DropStoredFakeIp());
+            // then each residential tried both ways (HTTP asks once, SOCKS5 three times); the core may still be starting
+            ThreadPool.QueueUserWorkItem(_ => { CoreHost.DropStoredFakeIp(); Thread.Sleep(5000); ResidentialHttp.Check(3); });
             ShowOnTaskbar(0);
         }
 

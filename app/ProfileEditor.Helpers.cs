@@ -164,6 +164,38 @@ namespace ExitLock
         }
 
         YamlItem Proxy(string name) { return _proxies.FirstOrDefault(p => p.Name == name); }
+
+        /// <summary>The residential SOCKS5 nodes of the exit group, as written (server, port, username, password).</summary>
+        public IList<YamlItem> ExitItems { get { return _exits.AsReadOnly(); } }
+
+        /// <summary>
+        /// The text with proxy <paramref name="name"/>'s type set to <paramref name="type"/>: only its own
+        /// "type:" line changes. Null when there is no such proxy written in block style.
+        /// </summary>
+        public string WithProxyType(string name, string type)
+        {
+            YamlItem p = _proxies == null ? null : Proxy(name);
+            if (p == null || p.Flow) return null;
+            // the item's keys start after "- " on its first line, or at the first key's indent below a bare "-"
+            int keyCol = -1;
+            for (int i = p.Start; i < p.ContentEnd; i++)
+            {
+                string l = _lines[i];
+                if (Blank(l)) continue;
+                int ind = IndentOf(l);
+                int col = i == p.Start ? ind + 1 + (l.Length > ind + 1 ? IndentOf(l.Substring(ind + 1)) : 0) : ind;
+                if (i == p.Start && col >= l.Length) continue; // "-" alone
+                if (keyCol < 0) keyCol = col;
+                if (col != keyCol) continue;
+                Match m = Regex.Match(l.Substring(col), @"^type\s*:\s*(""[^""]*""|'[^']*'|[^\s#]+)(.*)$");
+                if (!m.Success) continue;
+                if (string.Equals(Scalar(m.Groups[1].Value), type, StringComparison.OrdinalIgnoreCase)) return ToText();
+                var lines = new List<string>(_lines);
+                lines[i] = l.Substring(0, col) + "type: " + type + m.Groups[2].Value;
+                return string.Join(_newline, lines);
+            }
+            return null;
+        }
         YamlItem Group(string name) { return _groups.FirstOrDefault(g => g.Name == name); }
 
         int JumpInsertPoint()

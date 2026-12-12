@@ -431,12 +431,15 @@ namespace ExitLock
             try
             {
                 if (!Current.IsBuiltin || !File.Exists(BuiltinConfigPath)) return;
-                string text = File.ReadAllText(BuiltinConfigPath, Encoding.UTF8);
-                string fixedText = WithoutStoredFakeIp(text);
-                if (fixedText == text) return;
-                string tmp = BuiltinConfigPath + ".new";
-                File.WriteAllText(tmp, fixedText, new UTF8Encoding(false));
-                File.Replace(tmp, BuiltinConfigPath, null);
+                lock (ConfigGate)
+                {
+                    string text = File.ReadAllText(BuiltinConfigPath, Encoding.UTF8);
+                    string fixedText = WithoutStoredFakeIp(text);
+                    if (fixedText == text) return;
+                    string tmp = BuiltinConfigPath + ".new";
+                    File.WriteAllText(tmp, fixedText, new UTF8Encoding(false));
+                    File.Replace(tmp, BuiltinConfigPath, null);
+                }
                 string err = ExitLock.Verge.ReloadConfig(BuiltinConfigPath);
                 App.Log("built-in core: store-fake-ip taken out of its config" + (err == null ? ", reloaded" : "; reload: " + err));
             }
@@ -480,18 +483,30 @@ namespace ExitLock
         {
             try
             {
-                string profile = File.ReadAllText(profilePath, Encoding.UTF8);
+                byte[] bytes = File.ReadAllBytes(profilePath);
+                string profile = new UTF8Encoding(false).GetString(bytes).TrimStart('﻿');
                 string text = ComposeBuiltin(profile, BuiltinSecret(), Current.MixedPort);
-                if (!string.Equals(Path.GetFullPath(profilePath), Path.GetFullPath(BuiltinProfilePath), StringComparison.OrdinalIgnoreCase))
-                    File.Copy(profilePath, BuiltinProfilePath, true);
-                string tmp = BuiltinConfigPath + ".new";
-                File.WriteAllText(tmp, text, new UTF8Encoding(false));
-                if (File.Exists(BuiltinConfigPath)) File.Replace(tmp, BuiltinConfigPath, null);
-                else File.Move(tmp, BuiltinConfigPath);
+                // the residentials HTTP was confirmed for (ResidentialHttp)
+                text = ResidentialHttp.Apply(text, new ProfileEditor(profilePath, bytes), ResidentialHttp.Confirmed());
+                lock (ConfigGate)
+                {
+                    if (!string.Equals(Path.GetFullPath(profilePath), Path.GetFullPath(BuiltinProfilePath), StringComparison.OrdinalIgnoreCase))
+                        File.Copy(profilePath, BuiltinProfilePath, true);
+                    string tmp = BuiltinConfigPath + ".new";
+                    File.WriteAllText(tmp, text, new UTF8Encoding(false));
+                    if (File.Exists(BuiltinConfigPath)) File.Replace(tmp, BuiltinConfigPath, null);
+                    else File.Move(tmp, BuiltinConfigPath);
+                }
             }
             catch (Exception e) { return L.T("无法写入内置内核的配置：", "Could not write the built-in core's config: ") + e.Message; }
             if (progress != null) progress(L.T("正在让内置内核加载新配置…", "Having the built-in core load the new config…"));
-            return ExitLock.Verge.ReloadConfig(BuiltinConfigPath);
+            string err = ExitLock.Verge.ReloadConfig(BuiltinConfigPath);
+            // a residential added or changed here is tried at once, not at the next start
+            if (err == null) System.Threading.ThreadPool.QueueUserWorkItem(_ => ResidentialHttp.Check(1));
+            return err;
         }
+
+        /// <summary>Held while the built-in core's config is read and written in place.</summary>
+        internal static readonly object ConfigGate = new object();
     }
 }
