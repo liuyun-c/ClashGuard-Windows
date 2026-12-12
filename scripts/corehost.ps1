@@ -565,7 +565,7 @@ function Import-WfpGuard([string]$Source, [string]$Dir = 'C:\Program Files\ExitL
 # leaving the PC without protection. Written only when it changes.
 $GoodPlanFile = 'C:\Program Files\ExitLock\plan-good.txt'
 function Save-GoodPlan($Plan, [string]$Path = $GoodPlanFile) {
-    $lines = @('tun=' + $Plan.TunV4, ('boot=' + $(if ($Plan.Boot) { '1' } else { '0' })))
+    $lines = @(('tun=' + $Plan.TunV4), ('boot=' + $(if ($Plan.Boot) { '1' } else { '0' })))
     foreach ($c in $Plan.CorePaths) { $lines += 'core=' + $c }
     foreach ($c in $Plan.DirectPaths) { $lines += 'direct=' + $c }
     try {
