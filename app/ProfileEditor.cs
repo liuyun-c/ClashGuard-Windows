@@ -965,8 +965,16 @@ namespace ExitLock
             // 省流 sends sites to the jump group, which goes: its rules go first.
             bool saver = SaverOn;
             bool jumpOnly = JumpOnlyOption || LegacyJumpExits.Count > 0;
+            // the subscription addresses' rules go to the jump group too: they go first (nothing better without a jump)
+            bool subs = _subLines.Count > 0;
             Mutate(() =>
             {
+                if (subs)
+                {
+                    DeleteSubscriptionLines();
+                    Analyze();
+                    if (Problem != null || _subLines.Count > 0) throw new InvalidOperationException(L.T("改为只用住宅失败：", "Switching to Residential only failed: ") + (Problem ?? L.T("订阅地址规则未能移除", "the subscription address rules could not be removed")));
+                }
                 if (saver)
                 {
                     DeleteSaverLines();
@@ -986,6 +994,7 @@ namespace ExitLock
             });
             if (jumpOnly) Changes[Changes.Count - 1] += L.T("，同时移除出口方式「直连」", ", and the Direct mode goes too");
             if (saver) Changes[Changes.Count - 1] += L.T("，同时关闭省流", ", and saving goes off");
+            if (subs) DropSubscriptionChange();
         }
 
         void SwitchToDirectNow()

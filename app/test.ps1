@@ -367,6 +367,22 @@ $edits = [ordered]@{
     'edit-090-ai-gate' = @($v090Yaml, @('ai-gate=1'), @('aiGroups=claude:Claude,chatgpt:ChatGPT,gemini:Gemini$', 'groups=Jump,Overseas,Claude,ChatGPT,Gemini$', 'changes=1$'))
     'edit-090-ai-gate-auto-jump' = @($v090Yaml, @('auto-jump=1', 'ai-gate=1'), @('aiGroups=claude:Claude,chatgpt:ChatGPT,gemini:Gemini$', 'groups=Jump,JumpAuto,Overseas,Claude,ChatGPT,Gemini$', 'changes=2$'))
     'edit-cn-no-claude-rules' = @($cnYaml, @('check'), @('claudeGroup=$', 'aiGroups=claude:,chatgpt:,gemini:$'))
+    # Subscription addresses through the jump group only (not the residential): a block ExitLock owns, one rule per
+    # distinct host (an IP address as IP-CIDR /32), replaced and not added to, gone with no subscription; none without
+    # a jump group or with only the jump; never a LAN, IPv6, single-label, AI service or exit check host.
+    'edit-subs-one' = @($chainYaml, @('subs=https://sub.example.com/api?token=x'), @('mode=chain', 'subRoutes=\*\.example\.com$', 'routes=192\.x\.x\.5\(exit\)$', 'changes=1$'))
+    'edit-subs-two' = @($chainYaml, @('subs=https://sub.example.com/api?token=x https://203.0.113.40:8443/link https://SUB.example.com/other'),
+        @('subRoutes=\*\.example\.com,203\.x\.x\.40$', 'routes=192\.x\.x\.5\(exit\)$', 'changes=1$'))
+    'edit-subs-resave' = @($chainYaml, @('subs=https://sub.example.com/a https://sub2.example.net/b', 'subs=https://sub.example.com/a https://sub2.example.net/b', 'subs=https://sub2.example.net/b'),
+        @('subRoutes=\*\.example\.net$', 'changes=1$'))
+    'edit-subs-none' = @($chainYaml, @('subs=https://sub.example.com/a', 'subs='), @('subRoutes=$', 'changes=0$'))
+    'edit-subs-direct' = @($directYaml, @('subs=https://sub.example.com/a'), @('mode=direct', 'subRoutes=$', 'changes=0$'))
+    'edit-subs-jumpdeploy' = @($jumpYaml, @('subs=https://sub.example.com/a'), @('mode=jump', 'subRoutes=$', 'changes=0$'))
+    'edit-subs-jump-only-option' = @($chainYaml, @('jump-only=1', 'subs=https://sub.example.com/a'), @('exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$', 'subRoutes=\*\.example\.com$'))
+    'edit-subs-skipped-hosts' = @($chainYaml, @('subs=https://192.168.1.10/s https://claude.ai/s https://localhost/s https://[2001:db8::1]/s https://1.1.1.1/s'), @('subRoutes=$', 'changes=0$'))
+    'edit-subs-to-direct' = @($chainYaml, @('subs=https://sub.example.com/a', 'to-direct=1'), @('mode=direct', 'subRoutes=$', 'proxies=ResidentialSOCKS5$', 'changes=1$'))
+    'edit-subs-saver' = @($chainYaml, @('saver=1', 'subs=https://sub.example.com/a', 'saver=0'), @('saver=off$', 'subRoutes=\*\.example\.com$', 'changes=3$'))
+    'edit-subs-cn' = @($cnYaml, @('subs=https://sub.example.com/a https://198.51.100.60/s'), @('mode=chain', 'subRoutes=\*\.example\.com,198\.x\.x\.60$', 'routes=192\.x\.x\.77\(exit\)$'))
 }
 $editMustFail = [ordered]@{
     'edit-last-jump' = @($chainYaml, @('remove-jump=VLESS-R', 'remove-jump=HY2 Tokyo'))
@@ -446,6 +462,29 @@ $r = Invoke-Edit 'edit-ai-gate-matches-template' $v090Yaml @('ai-gate=1')
 if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($chainYaml))) {
     Write-Host 'FAIL edit-ai-gate-matches-template : the added AI groups and rules differ from the template''s'; $fail++
 } else { Write-Host 'PASS edit-ai-gate-matches-template (byte-identical to the generated profile)' }
+# The subscription rules: right after the AI services' rules, in the order given; the same subscriptions again
+# leave the file as it is; none left takes the block out again (back to the generated profile, byte for byte).
+$subsTwo = Join-Path $work 'edit-subs-two.yaml'
+$subsBlock = '(?m)^  - DOMAIN-SUFFIX,bard\.google\.com,Gemini\r?\n  # ExitLock subscriptions: [^\r\n]*\r?\n  - DOMAIN,sub\.example\.com,Jump # ExitLock subscription\r?\n' +
+    '  - IP-CIDR,203\.0\.113\.40/32,Jump,no-resolve # ExitLock subscription\r?\n  - IP-CIDR,10\.0\.0\.0/8,DIRECT,no-resolve\r?$'
+if ((Test-Path $subsTwo) -and (Get-Content $subsTwo -Raw -Encoding UTF8) -match $subsBlock -and [regex]::Matches((Get-Content $subsTwo -Raw -Encoding UTF8), 'ExitLock subscription').Count -eq 3) {
+    Write-Host 'PASS edit-subs-block (after the AI rules, one rule per host)'
+} else { Write-Host 'FAIL edit-subs-block : the subscription rules are not right after the AI rules, or not once each'; $fail++ }
+$r = Invoke-Edit 'edit-subs-again' $subsTwo @('subs=https://sub.example.com/api?token=y https://203.0.113.40:8443/link')
+$sum = if ($r.Code -eq 0) { Get-Content ($r.Out + '.summary.txt') -Raw -Encoding UTF8 } else { '' }
+if ($r.Code -ne 0 -or $sum -notmatch '(?m)^changes=0\r?$' -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($subsTwo))) {
+    Write-Host 'FAIL edit-subs-again : the same subscriptions again changed the file'; $fail++
+} else { Write-Host 'PASS edit-subs-again (byte-identical, no change)' }
+$r = Invoke-Edit 'edit-subs-removed' $subsTwo @('subs=')
+$sum = if ($r.Code -eq 0) { Get-Content ($r.Out + '.summary.txt') -Raw -Encoding UTF8 } else { '' }
+if ($r.Code -ne 0 -or $sum -notmatch '(?m)^changes=1\r?$' -or $sum -notmatch '(?m)^subRoutes=\r?$' -or
+    [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($chainYaml))) {
+    Write-Host 'FAIL edit-subs-removed : with no subscription left the rules did not go, or more changed'; $fail++
+} else { Write-Host 'PASS edit-subs-removed (byte-identical to the generated profile)' }
+foreach ($k in 'edit-subs-none', 'edit-subs-to-direct') {
+    $o = Join-Path $work "$k.yaml"
+    if ((Test-Path $o) -and (Get-Content $o -Raw -Encoding UTF8) -notmatch 'ExitLock subscription') { Write-Host "PASS $k leaves no subscription rule" } else { Write-Host "FAIL $k : a subscription rule is left"; $fail++ }
+}
 # A profile without a geolocation-!cn rule: NTP, then the UDP REJECT, right above MATCH.
 $r = Invoke-Edit 'edit-cn-udp-guard-order' $cnYaml @('udp-guard=1')
 if ($r.Code -ne 0 -or (Get-Content $r.Out -Raw -Encoding UTF8) -notmatch '(?m)^  - AND,\(\(NETWORK,UDP\),\(DST-PORT,123\)\),DIRECT\r?\n  - NETWORK,UDP,REJECT\r?\n  - MATCH,') {

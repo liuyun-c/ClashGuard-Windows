@@ -92,6 +92,8 @@ namespace ExitLock
                 Dialog.Show(this, L.T("预览模式不写入。改动：\n• ", "Preview mode writes nothing. Changes:\n• ") + string.Join("\n• ", PendingItems()), "ExitLock");
                 return;
             }
+            // the subscription rules for the jumps as they are now (imported, refreshed, deleted)
+            SyncSubscriptionRoutes();
             // Only a jump or exit picked: the profile stays as it is.
             if (!_ed.Dirty) { ApplySwitches(); return; }
             if (_ed.ChangedOnDisk())
