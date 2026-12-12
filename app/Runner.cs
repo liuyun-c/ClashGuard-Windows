@@ -83,7 +83,7 @@ namespace ExitLock
 
         /// <param name="mode">auto, chain or direct (acceptance test 2 checks the profile matches)</param>
         /// <param name="quick">
-        /// Leave the acceptance (about 15 seconds of the run) to the caller, which runs it quietly
+        /// Leave the acceptance (usually under a minute of the run) to the caller, which runs it quietly
         /// afterwards: protection is on as soon as the filters are in.
         /// </param>
         /// <param name="core">deploy.ps1 -Core: keep (default), verge, builtin or client</param>
@@ -100,7 +100,7 @@ namespace ExitLock
                     ? L.T("正在开启断网保护（检查 → 备份 → 浏览器 WebRTC 设置 → 写入过滤规则），约需 10 秒…", "Turning protection on (checks → backup → browser WebRTC settings → filters); about 10 seconds…")
                     : L.T("正在开启断网保护（备份 → 浏览器 WebRTC 设置 → 写入过滤规则 → 普通验收），约需 30 秒…", "Turning protection on (backup → browser WebRTC settings → filters → acceptance); about 30 seconds…"),
                 Success = quick
-                    ? L.T("断网保护已开启。\n普通验收正在后台运行（约 15 秒，不断网），如有未通过的项目将发出提醒。", "Protection is on.\nThe acceptance tests now run in the background (about 15 seconds, no outage); you are told if any fail.")
+                    ? L.T("断网保护已开启。\n普通验收正在后台运行（通常不到 1 分钟，不断网），如有未通过的项目将发出提醒。", "Protection is on.\nThe acceptance tests now run in the background (usually under a minute, no outage); you are told if any fail.")
                     : L.T("断网保护已开启，普通验收全部通过。", "Protection is on, and the acceptance passed."),
                 Failure = L.T("未能全部完成，请查看下方标红的项目和日志中的 FAIL 行。\n如仅验收未通过，断网保护本身可能已开启。", "Not everything finished; see the items in red below and the FAIL lines in the log.\nIf only the acceptance failed, protection itself may already be on."),
             };
@@ -226,7 +226,7 @@ namespace ExitLock
                 Key = "acceptance", Title = L.T("普通验收", "Acceptance"),
                 Script = RepoScript("acceptance.ps1"),
                 Args = "-Mode auto", Elevated = false, ParseTests = true,
-                Running = L.T("正在运行普通验收（不断网），约需 15 秒…", "Running the acceptance (the network stays up); about 15 seconds…"),
+                Running = L.T("正在运行普通验收（不断网），通常不到 1 分钟…", "Running the acceptance (the network stays up); usually under a minute…"),
                 Success = L.T("普通验收全部通过。", "The acceptance passed."),
                 Failure = L.T("有项目未通过，请查看下方标红的项目。", "Some checks failed; see the items in red below."),
             };
@@ -335,6 +335,23 @@ namespace ExitLock
             };
         }
 
+        /// <summary>
+        /// WebRTC → 补全浏览器设置: the browser step of 开启保护 alone (scripts\browsers.ps1's
+        /// Set-BrowserWebRtc): the Chrome and Edge policies, and user.js of each Firefox profile of the
+        /// user in <paramref name="appData"/>.
+        /// </summary>
+        public static ScriptAction BrowsersFix(string appData)
+        {
+            return new ScriptAction
+            {
+                Key = "browsers", Title = L.T("补全浏览器设置", "Fix browser settings"), Script = RepoScript("browsers_fix.ps1"),
+                Args = "-AppData " + Quote(appData), Elevated = true,
+                Running = L.T("正在为 Chrome、Edge 和 Firefox 设置 WebRTC 限制，并关闭它们自带的安全 DNS…", "Setting the WebRTC limits for Chrome, Edge and Firefox, and turning their own secure DNS off…"),
+                Success = L.T("浏览器设置已补全。已打开的浏览器需要重启后生效。", "The browser settings are in place. Browsers already open need a restart first."),
+                Failure = L.T("未完成，请查看日志中的 FAIL 行。", "It did not finish; see the FAIL lines in the log."),
+            };
+        }
+
         /// <param name="listFile">one full .exe path per line; empty for none</param>
         public static ScriptAction DirectApps(string listFile)
         {
@@ -366,7 +383,7 @@ namespace ExitLock
         // Keyed by the scripts' numbers (their logs keep them).
         static readonly Dictionary<int, string> TestNames = new Dictionary<int, string>
         {
-            { 1, L.T("Clash Verge 设置正确（规则模式、TUN、开机自启、关闭 IPv6）", "Clash Verge is set up right (rule mode, TUN, start at login, IPv6 off)") },
+            { 1, L.T("Clash Verge 设置正确（规则模式、TUN、开机自启、关闭 IPv6）", "Clash Verge is set up right (rule mode, TUN, start at login, IPv6 off)") }, // see TestName: named after the core
             { 2, L.T("兜底规则指向海外出口组，出口为住宅（或跳板）", "The final rule points at the overseas exit group, and the exit is the residential (or the jump)") },
             { 3, L.T("国内网站直连，不经过代理", "Domestic sites go direct, not through the proxy") },
             { 4, L.T("各海外检测源看到同一个出口 IP", "Every overseas checker sees the same exit IP") },
@@ -396,7 +413,15 @@ namespace ExitLock
         public static string TestName(int n)
         {
             string name;
-            return TestNames.TryGetValue(n, out name) ? name : "";
+            if (!TestNames.TryGetValue(n, out name)) return "";
+            if (n == 1)
+            {
+                // test 1 checks the settings of the core in use: the built-in core's, or another client's
+                CoreHost host = CoreHost.Current;
+                if (host.IsBuiltin) return L.T("内置内核设置正确（规则模式、TUN、开机自启、关闭 IPv6）", "The built-in core is set up right (rule mode, TUN, start with Windows, IPv6 off)");
+                return CoreHost.For(name);
+            }
+            return name;
         }
 
         readonly ScriptAction _action;
@@ -465,8 +490,7 @@ namespace ExitLock
             _tests.Describe = o =>
             {
                 var t = (TestResult)o;
-                string name;
-                if (!TestNames.TryGetValue(t.Number, out name)) name = "";
+                string name = TestName(t.Number);
                 return new EntryRow
                 {
                     Title = TestLabel(t.Number) + ".  " + name, Detail = t.Detail,

@@ -172,15 +172,56 @@ namespace ExitLock
             Margin = Padding.Empty;
         }
 
-        protected override void OnPaintBackground(PaintEventArgs e) { PaintTo(e.Graphics); }
+        // The background (rounded card, glow) drawn once into a bitmap: the route map's moving dots
+        // repaint over it many times a second. Drawn again when anything it depends on changes.
+        Bitmap _back;
+        string _backKey;
+
+        protected override void OnPaintBackground(PaintEventArgs e) { PaintCached(e.Graphics); }
 
         /// <summary>Paints the card's background behind <paramref name="child"/> into the child's graphics.</summary>
         public void PaintBackFor(Control child, Graphics g)
         {
             GraphicsState st = g.Save();
             g.TranslateTransform(-child.Left, -child.Top);
-            PaintTo(g);
+            PaintCached(g);
             g.Restore(st);
+        }
+
+        void PaintCached(Graphics g)
+        {
+            int w = Width, h = Height;
+            if (w <= 0 || h <= 0) return;
+            // the size, the theme's colors and the tint: a change in any draws the bitmap again
+            string key = w + "x" + h + "|" + Tint.ToArgb() + "|" + Theme.Surface.ToArgb() + "|" + BorderColor.ToArgb() + "|" +
+                         (Parent != null ? Theme.BackOf(Parent) : Theme.Bg).ToArgb() + "|" + Ui.Px(Theme.RadiusLg);
+            if (_back == null || key != _backKey)
+            {
+                Bitmap old = _back;
+                _back = null;
+                if (old != null) old.Dispose();
+                try
+                {
+                    var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                    using (Graphics bg = Graphics.FromImage(bmp)) PaintTo(bg);
+                    _back = bmp;
+                    _backKey = key;
+                }
+                catch (ArgumentException) { PaintTo(g); return; } // too large for a bitmap: draw it directly
+            }
+            InterpolationMode im = g.InterpolationMode;
+            PixelOffsetMode pm = g.PixelOffsetMode;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.DrawImage(_back, new Rectangle(0, 0, w, h), 0, 0, w, h, GraphicsUnit.Pixel);
+            g.InterpolationMode = im;
+            g.PixelOffsetMode = pm;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _back != null) { _back.Dispose(); _back = null; }
+            base.Dispose(disposing);
         }
 
         void PaintTo(Graphics g)
@@ -249,16 +290,70 @@ namespace ExitLock
         string _jump, _jumpType, _res; // the nodes in use, shown under the map
         readonly Timer _timer = new Timer { Interval = 40 };
         float _phase = 0.3f;
+        bool _flows;  // some link shows moving dots
+        Form _form;   // the window whose minimizing stops the dots
 
         public RouteMap()
         {
             _timer.Tick += (s, e) =>
             {
-                Form f = FindForm();
-                if (!Visible || f == null || !f.Visible || f.WindowState == FormWindowState.Minimized) return;
+                if (!Showing()) { _timer.Stop(); return; }
                 _phase = (_phase + 0.01f) % 1f;
-                Invalidate();
+                InvalidateDots();
             };
+        }
+
+        /// <summary>On screen: this and every parent visible, in a window that is shown and not minimized.</summary>
+        bool Showing()
+        {
+            if (IsDisposed || !Visible) return false;
+            Form f = FindForm();
+            return f != null && f.Visible && f.WindowState != FormWindowState.Minimized;
+        }
+
+        /// <summary>
+        /// Runs the dots' timer only while they can be seen: hidden, minimized or on another page
+        /// (the window is only hidden when closed), it stops, and starts again once shown.
+        /// </summary>
+        void UpdateTimer()
+        {
+            bool run = _flows && !Still && Theme.Animations && Showing();
+            if (_timer.Enabled != run) _timer.Enabled = run;
+        }
+
+        /// <summary>Follows the window this map is in, for its minimizing (it reports no visibility change then).</summary>
+        void WatchForm()
+        {
+            Form f = IsDisposed ? null : FindForm();
+            if (f == _form) return;
+            if (_form != null) _form.Resize -= OnFormResize;
+            _form = f;
+            if (_form != null) _form.Resize += OnFormResize;
+        }
+
+        void OnFormResize(object sender, EventArgs e) { UpdateTimer(); }
+
+        protected override void OnParentChanged(EventArgs e)
+        {
+            base.OnParentChanged(e);
+            WatchForm();
+            UpdateTimer();
+        }
+
+        // (also raised when a parent, the page or the window, is shown or hidden)
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            WatchForm();
+            UpdateTimer();
+        }
+
+        /// <summary>Only the band the dots run in: the rest of the map stays as drawn.</summary>
+        void InvalidateDots()
+        {
+            float cy = TopRoom + D / 2f, glow = Ui.Px(3) * 2.4f;
+            int top = (int)Math.Floor(cy - glow) - 2, bottom = (int)Math.Ceiling(cy + glow) + 2;
+            Invalidate(new Rectangle(0, top, Width, bottom - top));
         }
 
         /// <summary>
@@ -272,7 +367,8 @@ namespace ExitLock
             _linkMarks = linkMarks;
             _linkNotes = linkNotes;
             _leak = leak;
-            _timer.Enabled = !Still && Theme.Animations && Array.IndexOf(links, Link.Flow) >= 0;
+            _flows = Array.IndexOf(links, Link.Flow) >= 0;
+            UpdateTimer();
             Height = HeightNeeded();
             Invalidate();
         }
@@ -529,7 +625,12 @@ namespace ExitLock
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) _timer.Dispose();
+            if (disposing)
+            {
+                _timer.Dispose();
+                // the window outlives this map (the overview is built again on a resize)
+                if (_form != null) { _form.Resize -= OnFormResize; _form = null; }
+            }
             base.Dispose(disposing);
         }
     }

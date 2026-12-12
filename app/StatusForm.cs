@@ -63,6 +63,7 @@ namespace ExitLock
         DateTime _recDay = DateTime.Today;
         string _recShown;
         string _diagZip, _diagError;
+        bool _diagBusy;                   // 导出诊断包 is writing the zip (in the background)
 
         // the overview, built for the current width (see Build)
         FlowLayoutPanel _main;
@@ -81,9 +82,13 @@ namespace ExitLock
         StatusLine _tzLine;       // 时区: Taipei, or the exit's own offset
         FlatButton _tzFix;        // 改为台北时区, when it is neither
         bool _tzFixShown;
+        bool _tzFixBusy;          // tzutil is running (in the background)
         StatusLine _locLine;      // 定位: Windows' and the browsers' location off
         FlatButton _locFix;       // 关闭定位, when any of them gives it out
         bool _locFixShown;
+        FlatButton _rtcFix;       // 补全浏览器设置, when a browser's WebRTC setting is missing
+        bool _rtcFixShown;
+        string _rtcTipShown;      // the WebRTC row's tooltip as last set (it holds the per-browser lines)
         Section _exitCard, _protCard;     // side by side when wide: the two columns end on one line
         Section _directCard;              // 直连程序: under 各网站看到的出口
         FlowLayoutPanel _directList;

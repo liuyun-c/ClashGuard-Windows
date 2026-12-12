@@ -129,9 +129,29 @@ namespace ExitLock
                                       "Set Windows to Taipei time (UTC+08:00)?\n\nThe clock stays the same; pages read the zone as Asia/Taipei instead of Asia/Shanghai. Windows Settings → Time & language → Date & time changes it back."),
                     L.T("ExitLock · 改为台北时区", "ExitLock · Use Taipei time"), MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button1, L.T("改为台北时区", "Use Taipei time"), L.T("取消", "Cancel")) != DialogResult.OK) return;
-            Cursor = Cursors.WaitCursor;
-            string err = TimeZoneCheck.SetTaipei();
-            Cursor = Cursors.Default;
+            if (_tzFixBusy) return;
+            // tzutil can take a while (up to 15 s before it counts as not answering): not on the UI thread
+            _tzFixBusy = true;
+            _tzFix.Enabled = false;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            {
+                string err;
+                try { err = TimeZoneCheck.SetTaipei(); }
+                catch (Exception e) { err = e.Message; }
+                try
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    BeginInvoke(new Action(() => TimeZoneFixed(err)));
+                }
+                catch (InvalidOperationException) { } // the window went away meanwhile
+            });
+        }
+
+        /// <summary>After 改为台北时区: what came of it (<paramref name="err"/> null: done).</summary>
+        void TimeZoneFixed(string err)
+        {
+            _tzFixBusy = false;
+            if (_tzFix != null && !_tzFix.IsDisposed) _tzFix.Enabled = true;
             if (err != null)
             {
                 Dialog.Show(this, L.T("未能修改时区：", "The time zone was not changed: ") + err + L.T("\n\n可在 Windows 设置 → 时间和语言 → 日期和时间 中手动选择「(UTC+08:00) 台北」。", "\n\nPick (UTC+08:00) Taipei in Windows Settings → Time & language → Date & time instead."),
@@ -144,10 +164,14 @@ namespace ExitLock
             Draw();
         }
 
-        /// <summary>定位: Windows' location and the browsers' all off is fine; any of them on offers to turn it off.</summary>
-        void SetLocationRow()
+        /// <summary>
+        /// 定位: Windows' location and the browsers' all off is fine; any of them on offers to turn it off.
+        /// Read with the local state, off the UI thread (registry and Firefox files); previews use their sample.
+        /// </summary>
+        void SetLocationRow(LocalState l)
         {
-            LocationCheck.Result r = LocationCheck.Now();
+            LocationCheck.Result r = LocationCheck.Preview != null ? LocationCheck.Now() : l != null ? l.Location : null;
+            if (r == null) r = new LocationCheck.Result { Mark = Mark.Wait, Text = L.T("检查中…", "Checking…") };
             _locLine.Set(r.Mark, r.Text);
             if (_locFixShown != r.OfferFix)
             {
@@ -169,6 +193,20 @@ namespace ExitLock
                     L.T("ExitLock · 关闭定位？", "ExitLock · Turn off location?"), MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button1, L.T("关闭定位", "Turn off"), L.T("取消", "Cancel")) != DialogResult.OK) return;
             _app.RunAction(ScriptAction.LocationOff(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)), this);
+        }
+
+        /// <summary>Puts the browsers' WebRTC and secure DNS settings in place again (scripts\browsers_fix.ps1, elevated).</summary>
+        void FixBrowsers()
+        {
+            if (_app == null) return;
+            if (Dialog.Show(this, L.T("补全浏览器的防泄漏设置，与开启断网保护时所做的相同：\n\n", "Put the browsers' leak settings in place, the same as turning protection on does:\n\n") +
+                                  L.T("• Chrome、Edge：设置策略，WebRTC 只经代理发送 UDP，并关闭浏览器自带的安全 DNS\n", "• Chrome and Edge: a policy so WebRTC sends UDP through the proxy only, and their own secure DNS off\n") +
+                                  L.T("• Firefox：在每个配置文件的 user.js 中加入一段设置，WebRTC 只经中继服务器，并关闭自带的安全 DNS，原有的设置保持不变\n\n", "• Firefox: a few lines in each profile's user.js, so WebRTC goes through relay servers only and its own secure DNS is off; your own lines are kept\n\n") +
+                                  L.T("断网保护不中断。浏览器的改动在重启浏览器后生效；设置中的「恢复到部署前」会还原浏览器的设置。接下来将弹出管理员确认（UAC）。",
+                                      "Protection stays on. The browser changes apply after a browser restart; Restore the pre-install state (Settings) puts the browser settings back. Windows asks for administrator approval (UAC) next."),
+                    L.T("ExitLock · 补全浏览器设置？", "ExitLock · Fix browser settings?"), MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button1, L.T("补全设置", "Fix"), L.T("取消", "Cancel")) != DialogResult.OK) return;
+            _app.RunAction(ScriptAction.BrowsersFix(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)), this);
         }
 
         /// <summary>
@@ -286,9 +324,24 @@ namespace ExitLock
             return off ? L.T("，自带安全 DNS 已关闭", ", own secure DNS off") : L.T("，自带安全 DNS 未关闭（重新开启保护后关闭）", ", own secure DNS on (turned off when protection is turned on again)");
         }
 
+        /// <summary>The WebRTC row's tooltip: what the row checks, then each browser's setting (<paramref name="browsers"/>, may be null).</summary>
+        static string RtcTip(List<string> browsers)
+        {
+            string tip = L.T("每 5 分钟经虚拟网卡向海外 STUN 服务器发送请求（浏览器的 WebRTC、QUIC 正是这样使用 UDP），并以国内 STUN 作对照：海外服务器只应看到住宅出口，或没有响应。", "Every 5 minutes, sends requests through the virtual adapter to overseas STUN servers (the way browsers' WebRTC and QUIC use UDP), with a domestic STUN server for comparison: overseas servers should see only the residential exit, or not answer. ") +
+                         L.T("同时检查部署时为 Chrome、Edge 和 Firefox 设置的 WebRTC 限制。", "It also checks the WebRTC limits set for Chrome, Edge and Firefox at install time.");
+            if (browsers != null && browsers.Count > 0) tip += "\n\n" + string.Join("\n", browsers);
+            return tip;
+        }
+
+        /// <summary>
+        /// WebRTC: the STUN result, then the browsers' settings. All in place: one line naming them (each
+        /// browser's own line in the tooltip); one missing: each browser's line, and 补全浏览器设置 under the row.
+        /// </summary>
         void SetWebRtcRow(ExitState x, LocalState l, bool busy)
         {
-            var lines = new List<string>();
+            var lines = new List<string>();     // one per browser
+            var names = new List<string>();     // the browsers checked
+            var dohOn = new List<string>();     // of them, with their own secure DNS still on
             bool policyOk = true;
             if (l != null)
             {
@@ -296,6 +349,8 @@ namespace ExitLock
                 {
                     bool ok = l.ChromeWebRtc == Browsers.Wanted;
                     policyOk &= ok;
+                    names.Add("Chrome");
+                    if (l.ChromeDoh != Browsers.DohWanted) dohOn.Add("Chrome");
                     lines.Add(L.T("Chrome：", "Chrome: ") + (ok ? L.T("WebRTC 只经代理", "WebRTC through the proxy only") : l.ChromeWebRtc == null ? L.T("WebRTC 未限制", "WebRTC not limited") : L.T("WebRTC 策略为 ", "WebRTC policy is ") + l.ChromeWebRtc) +
                               DohNote(l.ChromeDoh == Browsers.DohWanted));
                 }
@@ -303,6 +358,8 @@ namespace ExitLock
                 {
                     bool ok = l.EdgeWebRtc == Browsers.Wanted;
                     policyOk &= ok;
+                    names.Add("Edge");
+                    if (l.EdgeDoh != Browsers.DohWanted) dohOn.Add("Edge");
                     lines.Add(L.T("Edge：", "Edge: ") + (ok ? L.T("WebRTC 只经代理", "WebRTC through the proxy only") : l.EdgeWebRtc == null ? L.T("WebRTC 未限制", "WebRTC not limited") : L.T("WebRTC 策略为 ", "WebRTC policy is ") + l.EdgeWebRtc) +
                               DohNote(l.EdgeDoh == Browsers.DohWanted));
                 }
@@ -310,13 +367,39 @@ namespace ExitLock
                 {
                     bool ok = l.FirefoxRelayOnly == l.FirefoxProfiles;
                     policyOk &= ok;
+                    names.Add("Firefox");
+                    if (l.FirefoxTrrOff != l.FirefoxProfiles) dohOn.Add("Firefox");
                     lines.Add(L.T("Firefox：", "Firefox: ") + (ok ? L.T("WebRTC 只经中继服务器", "WebRTC through relay servers only") :
                         l.FirefoxRelayOnly == 0 ? L.T("WebRTC 未限制", "WebRTC not limited") : L.T("已限制 " + l.FirefoxRelayOnly + "/" + l.FirefoxProfiles + " 个配置文件", "limited in " + l.FirefoxRelayOnly + "/" + l.FirefoxProfiles + " profiles")) +
                         DohNote(l.FirefoxTrrOff == l.FirefoxProfiles));
                 }
-                if (!policyOk) lines.Add(l.Deployed ? L.T("关闭后重新开启断网保护即可补全浏览器设置", "Turn protection off and on again to put the browser settings in place") : L.T("浏览器设置将在部署时完成", "The browser settings are made at install time"));
             }
-            string tail = lines.Count > 0 ? "\n" + string.Join("\n", lines) : "";
+            // 补全浏览器设置: only once installed (until then the install makes them) and with the scripts at hand
+            bool offerFix = l != null && !policyOk && l.Deployed && Paths.ScriptsDir != null;
+            string tail = "";
+            if (lines.Count > 0)
+            {
+                if (policyOk)
+                    tail = "\n" + string.Join(L.T("、", ", "), names) + L.T(" 已限制", " restricted") +
+                           (dohOn.Count > 0 ? L.T("；" + string.Join("、", dohOn) + " 自带安全 DNS 未关闭", "; own secure DNS on in " + string.Join(", ", dohOn)) : "");
+                else
+                {
+                    tail = "\n" + string.Join("\n", lines);
+                    if (!l.Deployed) tail += "\n" + L.T("浏览器设置将在部署时完成", "The browser settings are made at install time");
+                    else if (!offerFix) tail += "\n" + L.T("关闭后重新开启断网保护即可补全浏览器设置", "Turn protection off and on again to put the browser settings in place");
+                }
+            }
+            if (_rtcFixShown != offerFix)
+            {
+                _rtcFixShown = offerFix;
+                _rtcFix.Visible = offerFix;
+            }
+            string tip = RtcTip(lines);
+            if (tip != _rtcTipShown)
+            {
+                _rtcTipShown = tip;
+                _pageTips.SetToolTip(_rtcLine, tip);
+            }
             bool warnPolicy = !policyOk && l != null && l.Deployed;
             if (x == null || x.Udp == null) { _rtcLine.Set(Mark.Wait, (busy ? L.T("检查中…", "Checking…") : L.T("每 5 分钟检查一次", "Checked every 5 minutes")) + tail); return; }
             StunReply leak = Probe.UdpLeak(x);

@@ -48,7 +48,7 @@ namespace ExitLock
             right.Add(run);
             var quiet = new Section(w, L.T("普通验收 1-9", "Acceptance 1-9"), null, right.ToArray());
             int cw = quiet.ContentWidth;
-            quiet.Add(Ui.Text(L.T("不断网，约需 15 秒，无需管理员权限。检查内核设置与分流规则、国内与海外出口、DNS、断网保护规则与自愈任务、海外 UDP（WebRTC、QUIC）及浏览器的 WebRTC 设置。", "The network stays up; about 15 seconds, no administrator rights needed. Checks the core's settings and routing rules, the domestic and overseas exits, DNS, the protection filters and watchdog, overseas UDP (WebRTC, QUIC) and the browsers' WebRTC settings."),
+            quiet.Add(Ui.Text(L.T("不断网，通常不到 1 分钟，无需管理员权限。检查内核设置与分流规则、国内与海外出口、DNS、断网保护规则与自愈任务、海外 UDP（WebRTC、QUIC）及浏览器的 WebRTC 设置。", "The network stays up; usually under a minute, no administrator rights needed. Checks the core's settings and routing rules, the domestic and overseas exits, DNS, the protection filters and watchdog, overseas UDP (WebRTC, QUIC) and the browsers' WebRTC settings."),
                 cw, Theme.Muted, Ui.Pad(0, 0, 0, 10)));
             FillRun(quiet, cw, r, QuietTests, L.T("尚未运行。点击右上角的「运行」开始。", "Not run yet. Click Run at the top right to start."));
             col.Controls.Add(quiet);
@@ -66,11 +66,14 @@ namespace ExitLock
                 if (RunBusy("disruptive")) Show(_runnerHost);
                 else if (_app != null) _app.RunDisruptive(this);
             });
-            dRun.Enabled = scripts && CoreHost.Current.IsVerge; // it stops and quits Clash Verge
+            bool vergeOnly = !CoreHost.Current.IsVerge;
+            dRun.Enabled = scripts && !vergeOnly; // it stops and quits Clash Verge
             right.Add(dRun);
             var hard = new Section(w, L.T("破坏性验收 1-3", "Disruptive acceptance 1-3"), null, right.ToArray()) { Margin = Padding.Empty };
             hard.Add(Ui.Text(L.T("模拟出口失效、代理服务停止、Clash Verge 界面退出等故障，检查程序是否会绕过代理、使用真实 IP 联网。约需 2-5 分钟，期间短暂断网，每项结束后自动恢复，需要管理员确认。", "Causes faults on purpose (a dead exit, a stopped proxy service, a closed Clash Verge window) and checks that no program goes around the proxy with the real IP. About 2-5 minutes; the network drops for short spells and comes back after each; needs administrator approval."),
-                cw, Theme.Muted, Ui.Pad(0, 0, 0, 10)));
+                cw, Theme.Muted, Ui.Pad(0, 0, 0, vergeOnly ? 4 : 10)));
+            // why 运行… is greyed out with the built-in core or another client
+            if (vergeOnly) hard.Add(Ui.Text(L.T("目前仅支持 Clash Verge", "Clash Verge only for now"), cw, Theme.WarnText, Ui.Pad(0, 0, 0, 10)));
             FillRun(hard, cw, d, DisruptiveTests, L.T("尚未运行。也可以在部署向导的最后一步运行。", "Not run yet. The setup wizard's last step can run it too."));
             col.Controls.Add(hard);
         }
@@ -394,27 +397,49 @@ namespace ExitLock
             else _helpPage.ScrollToEnd();
         }
 
+        /// <summary>
+        /// Writes the zip in the background (it reads the firewall, the adapters and the logs, which can
+        /// take seconds): the button reads 正在导出… meanwhile, and the result shows once it is done.
+        /// </summary>
         void ExportDiagnostics()
         {
-            if (_app == null) { _diagZip = "ExitLock-diagnostics-preview.zip"; _diagError = null; }
-            else
+            if (_diagBusy) return;
+            if (_app == null)
             {
-                Cursor = Cursors.WaitCursor;
-                try
-                {
-                    _diagZip = _app.ExportDiagnosticsZip();
-                    _diagError = null;
-                }
+                _diagZip = "ExitLock-diagnostics-preview.zip";
+                _diagError = null;
+                _helpPage.Rebuild();
+                _helpPage.ScrollToEnd(); // the result is at the bottom
+                return;
+            }
+            _diagBusy = true;
+            _helpPage.Rebuild();
+            _helpPage.ScrollToEnd();
+            TrayApp app = _app;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            {
+                string zip = null, error = null;
+                try { zip = app.ExportDiagnosticsZip(); }
                 catch (Exception e)
                 {
                     App.Log("diagnostics failed: " + e);
-                    _diagZip = null;
-                    _diagError = e.Message;
+                    error = e.Message;
                 }
-                finally { Cursor = Cursors.Default; }
-            }
-            _helpPage.Rebuild();
-            _helpPage.ScrollToEnd(); // the result is at the bottom
+                try
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    BeginInvoke(new Action(() =>
+                    {
+                        _diagBusy = false;
+                        _diagZip = zip;
+                        _diagError = error;
+                        if (_helpPage == null || _helpPage.IsDisposed) return;
+                        _helpPage.Rebuild();
+                        _helpPage.ScrollToEnd(); // the result is at the bottom
+                    }));
+                }
+                catch (InvalidOperationException) { } // the window went away meanwhile
+            });
         }
 
         void FillDiagnostics(FlowLayoutPanel col, int w)
@@ -425,7 +450,7 @@ namespace ExitLock
                 cw, Theme.Text, Ui.Pad(0, 0, 0, 6)));
             what.Add(Ui.Text(L.T("诊断包不含节点配置，密码、节点地址和用户名均已替换，公网 IP 仅保留前两段。发送前可解压查看。", "They hold no node settings: passwords, node addresses and usernames are replaced, and public IPs keep only their first two parts. You can unpack them and look before sending."),
                 cw, Theme.Muted, Ui.Pad(0, 0, 0, 12)));
-            if (_diagZip != null || _diagError != null)
+            if ((_diagZip != null || _diagError != null) && !_diagBusy)
             {
                 var c = new Callout(cw);
                 if (_diagZip != null) c.Set(Mark.Ok, L.T("已保存到桌面：", "Saved to the Desktop: ") + Path.GetFileName(_diagZip));
@@ -433,8 +458,11 @@ namespace ExitLock
                 what.Add(c);
             }
             var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = Padding.Empty };
-            row.Controls.Add(Btn(_diagZip == null ? L.T("导出到桌面", "Export to Desktop") : L.T("再导出一份", "Export again"), ButtonKind.Primary, Theme.GlyphPackage, ExportDiagnostics));
-            if (_diagZip != null)
+            FlatButton export = Btn(_diagBusy ? L.T("正在导出…", "Exporting…") : _diagZip == null ? L.T("导出到桌面", "Export to Desktop") : L.T("再导出一份", "Export again"),
+                ButtonKind.Primary, Theme.GlyphPackage, ExportDiagnostics);
+            export.Enabled = !_diagBusy;
+            row.Controls.Add(export);
+            if (_diagZip != null && !_diagBusy)
             {
                 string zip = _diagZip;
                 row.Controls.Add(Btn(L.T("在文件夹中显示", "Show in folder"), ButtonKind.Secondary, Theme.GlyphFolder, () => Shell.RevealInExplorer(zip)));

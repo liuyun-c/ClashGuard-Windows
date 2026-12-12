@@ -215,11 +215,18 @@ namespace ExitLock
             _protCard.Add(leakHead);
             _dnsLine = AddRow(_protCard, "DNS", llw);
             _rtcLine = AddRow(_protCard, "WebRTC", llw);
+            _rtcFix = new FlatButton(L.T("补全浏览器设置…", "Fix browser settings…"), ButtonKind.Secondary, Theme.GlyphGlobe) { Margin = Ui.Pad(0, 2, 0, 4), Visible = false };
+            _rtcFix.Margin = new Padding(llw, _rtcFix.Margin.Top, 0, _rtcFix.Margin.Bottom);
+            _rtcFix.Click += (s, e) => FixBrowsers();
+            _protCard.Add(_rtcFix);
+            _rtcFixShown = false; // a new, hidden button: SetWebRtcRow shows it again
             _tzLine = AddRow(_protCard, L.T("时区", "Time zone"), llw);
             _tzFix = new FlatButton(L.T("改为台北时区…", "Use Taipei time…"), ButtonKind.Secondary, Theme.GlyphClock) { Margin = Ui.Pad(0, 2, 0, 4), Visible = false };
             _tzFix.Margin = new Padding(llw, _tzFix.Margin.Top, 0, _tzFix.Margin.Bottom);
             _tzFix.Click += (s, e) => FixTimeZone();
+            _tzFix.Enabled = !_tzFixBusy;
             _protCard.Add(_tzFix);
+            _tzFixShown = false; // a new, hidden button: SetTimeZoneRow shows it again
             _locLine = AddRow(_protCard, L.T("定位", "Location"), llw);
             _locFix = new FlatButton(L.T("关闭定位…", "Turn off location…"), ButtonKind.Secondary, Theme.GlyphPin2) { Margin = Ui.Pad(0, 2, 0, 4), Visible = false };
             _locFix.Margin = new Padding(llw, _locFix.Margin.Top, 0, _locFix.Margin.Bottom);
@@ -233,8 +240,8 @@ namespace ExitLock
                                            "A site given the location permission can read, through the browser, the real position Windows finds (from the Wi-Fi networks nearby, not the IP), which the proxy does not hide. Checks Windows' location service, and whether Chrome, Edge and Firefox keep the location from sites."));
             _pageTips.SetToolTip(_dnsLine, L.T("DNS 泄漏测试（bash.ws，每 30 分钟一次）：经代理访问几个一次性域名，查看是哪些 DNS 服务器解析了它们；出现国内 DNS 服务器即为泄漏。", "DNS leak test (bash.ws, every 30 minutes): looks up a few one-off domains through the proxy and sees which DNS servers resolved them; a domestic DNS server means a leak. ") +
                                            L.T("另外通过一个随机域名确认本机 DNS 由 Clash 接管（fake-ip），查询不会直接发给运营商。", "A random domain also confirms that Clash handles this PC's DNS (fake-ip), so queries do not go straight to the ISP."));
-            _pageTips.SetToolTip(_rtcLine, L.T("每 5 分钟经虚拟网卡向海外 STUN 服务器发送请求（浏览器的 WebRTC、QUIC 正是这样使用 UDP），并以国内 STUN 作对照：海外服务器只应看到住宅出口，或没有响应。", "Every 5 minutes, sends requests through the virtual adapter to overseas STUN servers (the way browsers' WebRTC and QUIC use UDP), with a domestic STUN server for comparison: overseas servers should see only the residential exit, or not answer. ") +
-                                           L.T("同时检查部署时为 Chrome、Edge 和 Firefox 设置的 WebRTC 限制。", "It also checks the WebRTC limits set for Chrome, Edge and Firefox at install time."));
+            _rtcTipShown = RtcTip(null);
+            _pageTips.SetToolTip(_rtcLine, _rtcTipShown);
 
             // the programs set to go direct, around the proxy and with the real IP
             _directAdd = new FlatButton(L.T("添加程序…", "Add program…"), ButtonKind.Ghost, Theme.GlyphAdd) { Margin = Padding.Empty };
@@ -525,7 +532,7 @@ namespace ExitLock
             SetTypeRow(x, busy);
             SetExit(_rDomestic, x == null ? null : x.Domestic, busy, false);
             SetTimeZoneRow(x);
-            SetLocationRow();
+            SetLocationRow(l);
 
             DrawProtection(l);
             ShowWizardNav();

@@ -447,20 +447,47 @@ namespace ExitLock
             export.Click += (s, e) =>
             {
                 if (_app == null) { result.Set(Mark.Ok, L.T("已保存到桌面：ExitLock-diagnostics-preview.zip", "Saved to the Desktop: ExitLock-diagnostics-preview.zip")); return; }
-                Cursor = Cursors.WaitCursor;
-                try
+                // written in the background (reading the firewall, the adapters and the logs can take seconds)
+                string again = zip != null ? L.T("再导出一份", "Export again") : L.T("导出诊断包", "Export diagnostics");
+                export.Enabled = false;
+                export.Text = L.T("正在导出…", "Exporting…");
+                reveal.Visible = false;
+                result.Set(null, "");
+                TrayApp app = _app;
+                ThreadPool.QueueUserWorkItem(_ =>
                 {
-                    zip = _app.ExportDiagnosticsZip();
-                    result.Set(Mark.Ok, L.T("已保存到桌面：", "Saved to the Desktop: ") + Path.GetFileName(zip));
-                    export.Text = L.T("再导出一份", "Export again");
-                    reveal.Visible = true;
-                }
-                catch (Exception ex)
-                {
-                    App.Log("diagnostics failed: " + ex);
-                    result.Set(Mark.Fail, L.T("导出失败：", "Export failed: ") + ex.Message);
-                }
-                finally { Cursor = Cursors.Default; }
+                    string made = null;
+                    Exception err = null;
+                    try { made = app.ExportDiagnosticsZip(); }
+                    catch (Exception ex)
+                    {
+                        App.Log("diagnostics failed: " + ex);
+                        err = ex;
+                    }
+                    try
+                    {
+                        if (export.IsDisposed || !export.IsHandleCreated) return;
+                        export.BeginInvoke((Action)(() =>
+                        {
+                            if (export.IsDisposed) return;
+                            export.Enabled = true;
+                            if (made != null)
+                            {
+                                zip = made;
+                                result.Set(Mark.Ok, L.T("已保存到桌面：", "Saved to the Desktop: ") + Path.GetFileName(zip));
+                                export.Text = L.T("再导出一份", "Export again");
+                                reveal.Visible = true;
+                            }
+                            else
+                            {
+                                export.Text = again;
+                                reveal.Visible = zip != null;
+                                result.Set(Mark.Fail, L.T("导出失败：", "Export failed: ") + (err == null ? "" : err.Message));
+                            }
+                        }));
+                    }
+                    catch (InvalidOperationException) { } // the page went away meanwhile
+                });
             };
             reveal.Click += (s, e) => { if (zip != null) Shell.RevealInExplorer(zip); };
             FlowLayoutPanel row = Row(export, reveal);
@@ -1092,7 +1119,7 @@ namespace ExitLock
             }
             DialogResult r = Dialog.Show(this,
                 L.T("迁移文件中有以下直连程序，是否在本机同样设为直连？\n", "The migration file has these direct programs. Let them go direct on this PC too?\n") +
-                string.Join("\n", here.Select(f => "• " + DirectApps.Name(f) + "（" + f + "）")) +
+                string.Join("\n", here.Select(f => "• " + DirectApps.Name(f) + L.T("（", " (") + f + L.T("）", ")"))) +
                 (missing.Count > 0 ? L.T("\n\n本机未找到（可稍后手动添加）：\n", "\n\nNot on this PC (add them later by hand):\n") + string.Join("\n", missing.Select(f => "• " + f)) : "") +
                 L.T("\n\n直连程序不受断网保护限制，对方可能看到真实 IP。接下来将弹出管理员确认（UAC）。", "\n\nDirect programs are not held by protection, so the other side may see the real IP. Windows asks for administrator approval (UAC) next."),
                 L.T("ExitLock · 恢复直连程序？", "ExitLock · Restore the direct programs?"), MessageBoxButtons.YesNo, MessageBoxIcon.Question,

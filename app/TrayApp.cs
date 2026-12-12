@@ -720,8 +720,8 @@ namespace ExitLock
                 return;
             }
             Balloon(8000, L.T("Clash Verge 已更新到 " + to, "Clash Verge was updated to " + to),
-                L.T("正在自动运行普通验收（不断网，约 15 秒），检查断网保护和防泄漏设置是否仍然有效。",
-                    "Running the quiet acceptance tests now (no outage, about 15 seconds) to check that protection and the leak settings still hold."),
+                L.T("正在自动运行普通验收（不断网，通常不到 1 分钟），检查断网保护和防泄漏设置是否仍然有效。",
+                    "Running the quiet acceptance tests now (no outage, usually under a minute) to check that protection and the leak settings still hold."),
                 ToolTipIcon.Info, OpenAcceptance);
         }
 
@@ -1051,7 +1051,7 @@ namespace ExitLock
             if (old != null) old.Dispose();
             bool paused = deployed && l.Paused;
             // One item: off while protected, resume while paused, on otherwise (on a fresh machine it opens the wizard).
-            _miToggle.Text = on ? L.T("关闭断网保护（临时）…", "Turn protection off (for now)…") : paused ? L.T("立即恢复断网保护", "Resume protection now") : deployed ? "开启断网保护" : "开始部署…";
+            _miToggle.Text = on ? L.T("关闭断网保护（临时）…", "Turn protection off (for now)…") : paused ? L.T("立即恢复断网保护", "Resume protection now") : deployed ? L.T("开启断网保护", "Turn protection on") : L.T("开始部署…", "Start setup…");
             _miToggle.Enabled = on ? deployed : Paths.ScriptsDir != null;
             _miPause.Visible = on && !l.VergeQuit;
             _miPause.Enabled = Paths.ScriptsDir != null;
@@ -1610,8 +1610,14 @@ namespace ExitLock
             DateTime at;
             Release cached = Updater.Cached(out at);
             if (Updater.AutoCheck && Updater.IsNewer(cached)) _update = cached;
-            string last = Updater.TakeLastResult();
-            if (last != null) App.Log("update: " + last);
+            // what the last update did (apply.ps1 wrote it in update.log): said once, in a balloon
+            Updater.UpdateResult last = Updater.TakeLastResult();
+            if (last != null)
+            {
+                App.Log("update result: " + last.Line);
+                Post(() => Balloon(last.Done ? 8000 : 15000, last.Title, last.Text, last.Done ? ToolTipIcon.Info : ToolTipIcon.Warning,
+                    last.Done ? (Action)null : () => Shell.Open(Updater.ReleasesPage)));
+            }
             _updateTimer = new Timer { Interval = 90 * 1000 };
             _updateTimer.Tick += (s, e) =>
             {
@@ -1673,11 +1679,7 @@ namespace ExitLock
         {
             Release r = _update;
             if (r == null || _updateBusy) return;
-            if (_runner != null && !_runner.IsDisposed && _runner.Busy)
-            {
-                Dialog.Show(owner, L.T("上一个操作（", "The previous task (") + _runner.Action.Title + L.T("）尚未结束，请等待完成后再更新。", ") has not finished yet. Wait for it, then update."), "ExitLock");
-                return;
-            }
+            if (!CanUpdateNow(owner)) return;
             string why = Updater.CannotReplace();
             if (why != null)
             {
@@ -1701,6 +1703,8 @@ namespace ExitLock
                     DialogResult res = f.ShowDialog();
                     if (res == DialogResult.OK && f.Folder != null)
                     {
+                        // a run may have started during the download: the exit would be refused then
+                        if (!CanUpdateNow(owner)) return;
                         Updater.Apply(f.Folder, r);
                         ExitThread();
                         return;
@@ -1719,6 +1723,25 @@ namespace ExitLock
                 Dialog.Show(owner, e.Message, L.T("ExitLock · 更新失败", "ExitLock · Update failed"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally { _updateBusy = false; }
+        }
+
+        /// <summary>
+        /// Nothing runs that keeps ExitLock from exiting for the update: a run in its window, or the
+        /// acceptance run in the background. Says so when something does.
+        /// </summary>
+        bool CanUpdateNow(IWin32Window owner)
+        {
+            if (_runner != null && !_runner.IsDisposed && _runner.Busy)
+            {
+                Dialog.Show(owner, L.T("上一个操作（", "The previous task (") + _runner.Action.Title + L.T("）尚未结束，请等待完成后再更新。", ") has not finished yet. Wait for it, then update."), "ExitLock");
+                return false;
+            }
+            if (_quiet != null)
+            {
+                Dialog.Show(owner, L.T("普通验收正在后台运行（通常不到 1 分钟），请等待完成后再更新。", "The acceptance tests are running in the background (usually under a minute). Wait for them, then update."), "ExitLock");
+                return false;
+            }
+            return true;
         }
 
         protected override void ExitThreadCore()

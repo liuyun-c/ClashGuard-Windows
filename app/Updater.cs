@@ -8,6 +8,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -309,28 +310,62 @@ namespace ExitLock
             }
         }
 
+        /// <summary>The single-instance mutex ExitLock holds while it runs (Program.Main); the update waits for it.</summary>
+        public const string InstanceMutex = @"Local\ExitLockTray";
+
         /// <summary>
-        /// Starts the script that waits for this process to exit, copies <paramref name="src"/> over
-        /// this folder and starts the new ExitLock. The caller exits right after.
+        /// Starts the script that waits for this process to exit (its single-instance mutex let go,
+        /// 3 minutes at most), copies <paramref name="src"/> over this folder and starts the new
+        /// ExitLock. It writes what came of it to update.log, which the next start reports
+        /// (<see cref="TakeLastResult"/>). The caller makes sure it can exit, then exits right after.
         /// </summary>
         public static void Apply(string src, Release r, string startArgs = null)
         {
             string dst = Paths.ExeDir;
             int pid = Process.GetCurrentProcess().Id;
+            string step = "update " + App.Version + " -> " + r.Tag;
             var sb = new StringBuilder();
-            sb.AppendLine("# ExitLock " + App.Version + " -> " + r.Tag + ": copies the new release over the program folder, then starts it.");
+            sb.AppendLine("# ExitLock " + App.Version + " -> " + r.Tag + ": waits for ExitLock to exit, copies the new release over the program folder, then starts it.");
+            sb.AppendLine("$ErrorActionPreference = 'Continue'");
             sb.AppendLine("$log = " + Q(LogPath));
             sb.AppendLine("function Write-UpdateLog($m) { Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $m) -Encoding UTF8 }");
             sb.AppendLine("$src = " + Q(src));
             sb.AppendLine("$dst = " + Q(dst));
-            sb.AppendLine("Wait-Process -Id " + pid + " -Timeout 60 -ErrorAction SilentlyContinue");
+            sb.AppendLine("$step = " + Q(step));
+            sb.AppendLine("Write-UpdateLog ($step + ': waiting for ExitLock to exit')");
+            // ExitLock holds its single-instance mutex for as long as it runs: wait until it lets go.
+            // (Abandoned, when the process ended without letting go, counts as let go too.)
+            sb.AppendLine("$deadline = (Get-Date).AddMinutes(3)");
+            sb.AppendLine("$free = $false");
+            sb.AppendLine("while (-not $free -and (Get-Date) -lt $deadline) {");
+            sb.AppendLine("    $m = $null");
+            sb.AppendLine("    try { $m = [System.Threading.Mutex]::OpenExisting(" + Q(InstanceMutex) + ") }");
+            sb.AppendLine("    catch {");
+            sb.AppendLine("        $e = $_.Exception");
+            sb.AppendLine("        while ($e.InnerException) { $e = $e.InnerException }");
+            sb.AppendLine("        if ($e -is [System.Threading.WaitHandleCannotBeOpenedException]) { $free = $true } else { Start-Sleep -Seconds 1 }");
+            sb.AppendLine("        continue");
+            sb.AppendLine("    }");
+            sb.AppendLine("    try { if ($m.WaitOne(5000)) { $free = $true; try { $m.ReleaseMutex() } catch { } } }");
+            sb.AppendLine("    catch { $free = $true; try { $m.ReleaseMutex() } catch { } }");
+            sb.AppendLine("    finally { $m.Dispose() }");
+            sb.AppendLine("}");
+            sb.AppendLine("if (-not $free) {");
+            sb.AppendLine("    Write-UpdateLog ($step + ': FAILED (ExitLock did not exit within 3 minutes; nothing was copied)')");
+            sb.AppendLine("    exit 1");
+            sb.AppendLine("}");
+            // the mutex goes a moment before the process (and its lock on the exe)
+            sb.AppendLine("Wait-Process -Id " + pid + " -Timeout 30 -ErrorAction SilentlyContinue");
             sb.AppendLine("Start-Sleep -Milliseconds 800");
+            sb.AppendLine("$global:LASTEXITCODE = $null");
             sb.AppendLine("& robocopy.exe $src $dst /E /R:10 /W:1 /NP /NFL /NDL /NJH /NJS | Out-Null");
             sb.AppendLine("$code = $LASTEXITCODE");
-            sb.AppendLine("if ($code -lt 8) { Write-UpdateLog ('updated " + App.Version + " -> " + r.Tag + " (robocopy ' + $code + ')') }");
-            sb.AppendLine("else { Write-UpdateLog ('update " + App.Version + " -> " + r.Tag + " FAILED (robocopy ' + $code + ')') }");
-            sb.AppendLine("Start-Process -FilePath (Join-Path $dst 'ExitLock.exe') -WorkingDirectory $dst" +
-                          (string.IsNullOrEmpty(startArgs) ? "" : " -ArgumentList " + Q(startArgs)));
+            // robocopy: 0-7 copied (or nothing to copy), 8 and up some files failed
+            sb.AppendLine("if ($null -ne $code -and $code -lt 8) { Write-UpdateLog ($step + ': OK (robocopy ' + $code + ')') }");
+            sb.AppendLine("else { Write-UpdateLog ($step + ': FAILED (robocopy ' + $code + ')') }");
+            sb.AppendLine("try { Start-Process -FilePath (Join-Path $dst 'ExitLock.exe') -WorkingDirectory $dst" +
+                          (string.IsNullOrEmpty(startArgs) ? "" : " -ArgumentList " + Q(startArgs)) + " -ErrorAction Stop }");
+            sb.AppendLine("catch { Write-UpdateLog ('could not start ExitLock: ' + $_.Exception.Message) }");
             string ps = Path.Combine(WorkDir, "apply.ps1");
             File.WriteAllText(ps, sb.ToString(), new UTF8Encoding(true)); // with a BOM: Windows PowerShell reads non-ASCII paths right
             var psi = new ProcessStartInfo(Paths.PowerShellExe,
@@ -342,18 +377,99 @@ namespace ExitLock
             App.Log("update: applying " + r.Tag + " from " + src);
         }
 
-        /// <summary>What the last update did, for the log line on the next start (then forgotten).</summary>
-        public static string TakeLastResult()
+        /// <summary>What the last update did, as apply.ps1 wrote it in update.log.</summary>
+        public sealed class UpdateResult
+        {
+            public bool Ok;
+            public string From = "", To = "", Detail = "", Line = "";
+
+            /// <summary>This program is the version the update was going to.</summary>
+            public bool Arrived
+            {
+                get
+                {
+                    Version cur = Current, to = ParseVersion(To);
+                    return cur != null && to != null && cur == to;
+                }
+            }
+
+            /// <summary>Done: the copy went through and this is the new version.</summary>
+            public bool Done { get { return Ok && Arrived; } }
+
+            public string Title
+            {
+                get
+                {
+                    if (Done) return L.T("已更新到 ", "Updated to ") + To;
+                    if (Arrived) return L.T("更新到 " + To + " 未完全完成", "The update to " + To + " did not fully finish");
+                    return L.T("更新未完成，仍为 v", "The update did not finish; still v") + App.Version;
+                }
+            }
+
+            public string Text
+            {
+                get
+                {
+                    if (Done) return L.T("ExitLock 已重新启动，节点和设置均已保留。", "ExitLock started again; nodes and settings are kept.");
+                    string why;
+                    Match m = Regex.Match(Detail, @"^robocopy (\d+)");
+                    if (Detail.StartsWith("ExitLock did not exit", StringComparison.Ordinal))
+                        why = L.T("ExitLock 未能在 3 分钟内退出，没有复制任何文件。", "ExitLock did not exit within 3 minutes, so nothing was copied.");
+                    else if (m.Success)
+                        why = L.T("部分文件未能复制（robocopy " + m.Groups[1].Value + "），可能正被其他程序占用。", "Some files could not be copied (robocopy " + m.Groups[1].Value + "); another program may have had them open.");
+                    else if (Ok) why = L.T("程序仍是旧版本。", "The program is still the old version.");
+                    else why = L.T("文件复制失败。", "Copying the files failed.");
+                    return why + L.T("点击打开发布页，可手动下载新版本并解压覆盖。", " Click to open the release page, download the new version and unpack it over this one.");
+                }
+            }
+        }
+
+        // update 0.9.1 -> v0.9.2: OK (robocopy 1)   /   ...: FAILED (robocopy 8)   (this version's apply.ps1)
+        static readonly Regex ResultLine = new Regex(@"^\S+ \S+ update (\S+) -> (\S+): (OK|FAILED)(?: \((.*)\))?\s*$");
+        // updated 0.9.0 -> v0.9.1 (robocopy 1)   /   update 0.9.0 -> v0.9.1 FAILED (robocopy 8)   (earlier versions' apply.ps1)
+        static readonly Regex OldResultLine = new Regex(@"^\S+ \S+ (updated|update) (\S+) -> (\S+) (FAILED )?\((robocopy \d+)\)\s*$");
+        const string SeenMark = "result seen by ";
+
+        /// <summary>
+        /// What the last update did, once: read from update.log and marked as seen there, so the next
+        /// start does not report it again. Null when there is nothing new.
+        /// </summary>
+        public static UpdateResult TakeLastResult()
         {
             try
             {
                 if (!File.Exists(LogPath)) return null;
                 var fi = new FileInfo(LogPath);
-                if ((DateTime.Now - fi.LastWriteTime).TotalMinutes > 10) return null;
-                string[] l = File.ReadAllLines(LogPath);
-                return l.Length == 0 ? null : l[l.Length - 1];
+                if ((DateTime.Now - fi.LastWriteTime).TotalDays > 7) return null;
+                string[] lines = File.ReadAllLines(LogPath);
+                UpdateResult r = null;
+                for (int i = lines.Length - 1; i >= 0 && r == null; i--)
+                {
+                    string l = lines[i];
+                    if (l.Contains(SeenMark)) return null;
+                    Match m = ResultLine.Match(l);
+                    if (m.Success)
+                    {
+                        r = new UpdateResult { From = m.Groups[1].Value, To = m.Groups[2].Value, Ok = m.Groups[3].Value == "OK", Detail = m.Groups[4].Value, Line = l };
+                        continue;
+                    }
+                    m = OldResultLine.Match(l);
+                    if (m.Success)
+                    {
+                        // an earlier version's apply.ps1, which left no mark: only right after it ran
+                        if ((DateTime.Now - fi.LastWriteTime).TotalMinutes > 10) return null;
+                        r = new UpdateResult { From = m.Groups[2].Value, To = m.Groups[3].Value, Ok = m.Groups[1].Value == "updated" && m.Groups[4].Value.Length == 0, Detail = m.Groups[5].Value, Line = l };
+                    }
+                }
+                if (r == null) return null;
+                File.AppendAllText(LogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + SeenMark + App.Version + "\r\n", new UTF8Encoding(false));
+                return r;
             }
-            catch { return null; }
+            catch (Exception e)
+            {
+                App.Log("update result: " + e.Message);
+                return null;
+            }
         }
 
         static string Q(string s) { return "'" + s.Replace("'", "''") + "'"; }
