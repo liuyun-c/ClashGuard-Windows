@@ -6,9 +6,11 @@ namespace ExitLock
 {
     /// <summary>
     /// 定位: a site the user lets read the location gets the real position from Windows (Wi-Fi
-    /// networks nearby), whatever exit the proxy shows; the proxy cannot hide it. Off when Windows'
-    /// location is off, or each browser keeps it from sites (Chrome and Edge policies, Firefox
-    /// geo.enabled in user.js). Only reads local settings; scripts\location_off.ps1 turns it off.
+    /// networks nearby), whatever exit the proxy shows; the proxy cannot hide it. Off only when every
+    /// source is off: Windows' location, and each browser keeping it from sites (Chrome and Edge
+    /// policies, Firefox geo.enabled in user.js). A browser can find the position by itself through
+    /// its maker's location service, so Windows off alone does not count. Only reads local settings;
+    /// scripts\location_off.ps1 turns it off.
     /// </summary>
     static class LocationCheck
     {
